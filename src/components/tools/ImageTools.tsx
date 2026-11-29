@@ -6,6 +6,7 @@ import JSZip from "jszip";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { AlertTriangle, ArrowDown, ArrowUp, Check, Download, Globe, IdCard, LayoutGrid, Loader2, Mail, Phone, Printer, Type, Upload, Wifi, X } from "lucide-react";
 import { loadSample } from "@/lib/samples";
+import { trackQrEvent } from "@/lib/analytics";
 import { PresetPicker } from "@/components/tools/PresetPicker";
 
 import { fitToTarget } from "@/lib/fit-size";
@@ -454,6 +455,7 @@ export function QrGenerator() {
   const [logo, setLogo] = useState<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
+  const lastQrFailureRef = useRef<string | null>(null);
 
   const value =
     type === "wifi" ? `WIFI:T:${enc};S:${ssid};P:${pass};;`
@@ -475,6 +477,23 @@ export function QrGenerator() {
   }
 
   useEffect(() => {
+    if (!qrError) {
+      lastQrFailureRef.current = null;
+      return;
+    }
+
+    const failureKey = `invalid_input:${type}:${value}`;
+
+    if (lastQrFailureRef.current === failureKey) return;
+
+    lastQrFailureRef.current = failureKey;
+
+    trackQrEvent("qr_generation_failed", {
+      reason: "invalid_input",
+    });
+  }, [qrError, type, value]);
+
+  useEffect(() => {
     const c = canvasRef.current;
     if (!c) return;
 
@@ -485,15 +504,28 @@ export function QrGenerator() {
 
     try {
       drawQr(c, value, { fg, bg, size, level, shape, corner, frame, logo });
+      lastQrFailureRef.current = null;
     } catch {
       c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+
+      const failureKey = `generation_error:${type}:${value}`;
+
+      if (lastQrFailureRef.current !== failureKey) {
+        lastQrFailureRef.current = failureKey;
+
+        trackQrEvent("qr_generation_failed", {
+          reason: "generation_error",
+        });
+      }
     }
-  }, [value, fg, bg, size, level, shape, corner, frame, logo, qrError]);
+  }, [value, type, fg, bg, size, level, shape, corner, frame, logo, qrError]);
 
   const downloadPng = () => {
     const c = canvasRef.current;
     if (!c || qrError) return;
+
     download(c.toDataURL("image/png"), "qr-code.png");
+    trackQrEvent("qr_downloaded", { format: "png" });
   };
 
   const downloadSvg = async () => {
@@ -508,6 +540,7 @@ export function QrGenerator() {
         type: "svg",
       });
       download(new Blob([svg], { type: "image/svg+xml" }), "qr-code.svg");
+      trackQrEvent("qr_downloaded", { format: "svg" });
     } catch {
       // Invalid content is handled by qrError.
     }
@@ -521,7 +554,10 @@ export function QrGenerator() {
             key={id}
             type="button"
             aria-pressed={type === id}
-            onClick={() => setType(id)}
+            onClick={() => {
+              setType(id);
+              trackQrEvent("qr_type_selected", { type: id });
+            }}
             className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${
               type === id
                 ? "border-[#000000] bg-[#E8DFCA]/60 text-[#000000]"
@@ -543,7 +579,10 @@ export function QrGenerator() {
             key={m}
             type="button"
             aria-pressed={mode === m}
-            onClick={() => setMode(m)}
+            onClick={() => {
+              setMode(m);
+              trackQrEvent("qr_mode_selected", { mode: m });
+            }}
             className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${
               mode === m
                 ? "bg-[#000000] text-[#FFFFFF] shadow-xs"
@@ -776,7 +815,16 @@ export function QrGenerator() {
           {!plainSvg && <p className="text-center text-xs text-[#4A4740]">SVG export is available for the classic square style without a frame or logo.</p>}
           {qrError && <p role="alert" className="text-center text-sm text-red-700">{qrError}</p>}
           <p className="text-center text-xs text-[#4A4740]">Updates live as you type — scan it with your phone to test.</p>
-          <Btn variant="ghost" onClick={() => setMode("print")}><Printer className="h-4 w-4" aria-hidden="true" />Print this design</Btn>
+          <Btn
+            variant="ghost"
+            onClick={() => {
+              setMode("print");
+              trackQrEvent("qr_mode_selected", { mode: "print" });
+            }}
+          >
+            <Printer className="h-4 w-4" aria-hidden="true" />
+            Print this design
+          </Btn>
         </div>
       </div>
       )}
