@@ -142,4 +142,16 @@ describe("url-policy: validateTargetUrl", () => {
       expect(res.host).toContain("xn--");
     }
   });
+
+  it("rejects trailing-dot FQDN bypasses for localhost, internal, self-origin, and shorteners", () => {
+    expect(validateTargetUrl("http://localhost./").ok).toBe(false);
+    expect(validateTargetUrl("http://metadata.google.internal./computeMetadata/v1/").ok).toBe(false);
+    expect(validateTargetUrl("https://sub.local./").ok).toBe(false);
+    expect(
+      validateTargetUrl("https://marvedge.com./go/abc", { siteHost: "marvedge.com" }).ok,
+    ).toBe(false);
+    expect(
+      validateTargetUrl("https://bit.ly./xyz", { blockShortenerChains: true }).ok,
+    ).toBe(false);
+  });
 });

@@ -136,7 +136,10 @@ export function validateTargetUrl(input: string, opts?: ValidateUrlOptions): Val
     return { ok: false, reason: "URL must contain a valid host" };
   }
 
-  const host = rawHost.toLowerCase();
+  const host = rawHost.toLowerCase().replace(/\.+$/, "");
+  if (!host) {
+    return { ok: false, reason: "URL must contain a valid host" };
+  }
 
   // 8. Reject private, loopback, and internal hostnames
   if (
