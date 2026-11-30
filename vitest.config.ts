@@ -10,6 +10,7 @@ export default defineConfig({
     // Backend link tests run under Node environment via vitest.node.config.ts
     exclude: [
       "src/test/links-admin.test.ts",
+      "src/test/links-adversarial-security.test.ts",
       "src/test/links-audit-log.test.ts",
       "src/test/links-blocklist.test.ts",
       "src/test/links-blocklist-sync.test.ts",

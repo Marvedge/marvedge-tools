@@ -17,6 +17,7 @@ export default defineConfig({
     globals: true,
     include: [
       "src/test/links-admin.test.ts",
+      "src/test/links-adversarial-security.test.ts",
       "src/test/links-audit-log.test.ts",
       "src/test/links-blocklist.test.ts",
       "src/test/links-blocklist-sync.test.ts",
