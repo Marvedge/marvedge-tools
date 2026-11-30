@@ -142,7 +142,7 @@ export function Btn({
       type="button"
       onClick={onClick}
       disabled={disabled || busy}
-      className={`${variant === "primary" ? "btn-primary" : "btn-ghost"} cursor-pointer disabled:pointer-events-none disabled:opacity-50`}
+      className={`${variant === "primary" ? "btn-primary" : "btn-ghost"} cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:pointer-events-none disabled:opacity-50`}
     >
       {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
       {children}

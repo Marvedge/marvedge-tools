@@ -7,9 +7,112 @@
  */
 
 import type { VideoMetadata, ProbeOptions } from "./types";
+import { validateInputFileSize } from "./memory-guard";
 
 /** Default timeout in milliseconds for reading video metadata */
 export const DEFAULT_PROBE_TIMEOUT_MS = 6000;
+
+/**
+ * Checks whether the current browser environment can natively decode HEVC/H.265 video.
+ * Modern Safari (iOS/macOS) and modern Edge/Chrome (with hardware/OS HEVC support) return true.
+ */
+export function canBrowserDecodeHevc(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    const v = document.createElement("video");
+    if (!v || typeof v.canPlayType !== "function") return false;
+    const hvc1 = v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"');
+    const hev1 = v.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"');
+    const hevcMime = v.canPlayType("video/hevc");
+    const quicktimeHevc = v.canPlayType('video/quicktime; codecs="hvc1"');
+    return (
+      hvc1 === "probably" ||
+      hvc1 === "maybe" ||
+      hev1 === "probably" ||
+      hev1 === "maybe" ||
+      hevcMime === "probably" ||
+      hevcMime === "maybe" ||
+      quicktimeHevc === "probably" ||
+      quicktimeHevc === "maybe"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface FileValidationResult {
+  valid: boolean;
+  error?: string;
+  warning?: string;
+}
+
+/**
+ * Validates whether an uploaded file is a supported video format before attempting
+ * browser video decoding. Rejects PDFs, images, documents, audio, and non-video files.
+ */
+export function validateVideoFile(file: File | Blob): FileValidationResult {
+  if (!file || !(file instanceof Blob)) {
+    return { valid: false, error: "Invalid input: Expected a valid File or Blob." };
+  }
+
+  if (file.size === 0) {
+    return { valid: false, error: "The selected file is empty (0 bytes). Please upload a valid MP4 video." };
+  }
+
+  const mime = file.type ? file.type.toLowerCase().trim() : "";
+  const fileName = "name" in file && typeof file.name === "string" ? file.name.toLowerCase() : "";
+
+  // 1. Explicit check for common non-video extensions (pdf, images, docs, audio, archives)
+  const nonVideoExtRegex =
+    /\.(pdf|jpe?g|png|gif|webp|svg|bmp|ico|tiff|txt|md|json|csv|zip|tar|gz|exe|docx?|xlsx?|pptx?|mp3|wav|ogg|aac|flac|m4a)$/i;
+  if (fileName && nonVideoExtRegex.test(fileName)) {
+    return {
+      valid: false,
+      error: "Unsupported file type. Please upload a valid MP4 video.",
+    };
+  }
+
+  // 2. Explicit check for non-video MIME types (image, audio, application documents, text)
+  if (
+    mime.startsWith("image/") ||
+    mime.startsWith("audio/") ||
+    mime.startsWith("text/") ||
+    mime === "application/pdf" ||
+    mime === "application/json" ||
+    mime === "application/zip" ||
+    mime === "application/x-zip-compressed" ||
+    mime.includes("officedocument") ||
+    mime.includes("msword")
+  ) {
+    return {
+      valid: false,
+      error: "Unsupported file type. Please upload a valid MP4 video.",
+    };
+  }
+
+  // 3. Must have a video MIME type or a recognized video extension
+  const videoExtRegex = /\.(mp4|mov|webm|m4v|mkv|ogv|avi)$/i;
+  const isVideoMime = mime.startsWith("video/");
+  const hasVideoExt = fileName ? videoExtRegex.test(fileName) : false;
+
+  if (!isVideoMime && !hasVideoExt) {
+    return {
+      valid: false,
+      error: "Unsupported file type. Please upload a valid MP4 video.",
+    };
+  }
+
+  // 4. File size boundary safeguard
+  const sizeCheck = validateInputFileSize(file);
+  if (!sizeCheck.valid) {
+    return {
+      valid: false,
+      error: sizeCheck.error,
+    };
+  }
+
+  return { valid: true, warning: sizeCheck.warning };
+}
 
 /**
  * Probes an input video file or blob and extracts its essential metadata.
@@ -85,6 +188,23 @@ export function probeVideo(file: File | Blob, options?: ProbeOptions): Promise<V
 
     const effectiveMime = mime || "video/mp4";
 
+    const isHevcDetected =
+      fileName.endsWith(".hevc") ||
+      fileName.endsWith(".h265") ||
+      effectiveMime.includes("hvc1") ||
+      effectiveMime.includes("hev1") ||
+      effectiveMime === "video/hevc";
+
+    // If file is explicitly an HEVC container/stream and the browser environment cannot decode it,
+    // reject early with a clear, actionable error instructing the user to use standard H.264 MP4.
+    if (isHevcDetected && !canBrowserDecodeHevc()) {
+      return reject(
+        new Error(
+          "This video is encoded in HEVC/H.265, which your browser cannot decode. Please export or convert your video to standard H.264 MP4 and try again.",
+        ),
+      );
+    }
+
     // 2. Allocate Object URL
     let objectUrl: string;
     try {
@@ -136,11 +256,11 @@ export function probeVideo(file: File | Blob, options?: ProbeOptions): Promise<V
       if (isSettled) return;
       isSettled = true;
       cleanup();
-      reject(
-        new Error(
-          `Video probe timed out after ${timeoutMs}ms. The file may be corrupt, incomplete, or unreadable.`,
-        ),
-      );
+      const timeoutMsg =
+        isHevcDetected && !canBrowserDecodeHevc()
+          ? "Video probe timed out. Your browser appears unable to decode HEVC/H.265 media. Please convert the file to standard H.264 MP4 and try again."
+          : `Video probe timed out after ${timeoutMs}ms. The file may be corrupt, incomplete, or unreadable. Please ensure the file is a valid H.264 MP4 clip.`;
+      reject(new Error(timeoutMsg));
     }, timeoutMs);
 
     // 6. Metadata Event Handler
@@ -178,15 +298,10 @@ export function probeVideo(file: File | Blob, options?: ProbeOptions): Promise<V
 
       // Detect potential HEVC or unsupported container flags from file name or MIME
       let codecWarning: string | undefined;
-      const isHevcDetected =
-        fileName.endsWith(".hevc") ||
-        fileName.endsWith(".h265") ||
-        effectiveMime.includes("hvc1") ||
-        effectiveMime.includes("hev1");
 
       if (isHevcDetected) {
         codecWarning =
-          "This file appears to use HEVC/H.265 compression. Playback and GIF conversion may fail on browsers without native hardware HEVC decoding.";
+          "This video uses HEVC/H.265 compression. Playback is supported in your current browser, but standard H.264 MP4 is recommended for universal cross-browser compatibility.";
       }
 
       // Inspect audio presence where non-standard browser properties exist
@@ -229,16 +344,24 @@ export function probeVideo(file: File | Blob, options?: ProbeOptions): Promise<V
       isSettled = true;
 
       const mediaError = video.error;
-      let message = "Could not decode video file.";
+      const browserSupportsHevc = canBrowserDecodeHevc();
+      let message = "Could not decode this video. The file appears to be corrupted or in an unreadable format.";
 
-      if (mediaError) {
+      if (isHevcDetected && !browserSupportsHevc) {
+        message =
+          "This video is encoded in HEVC/H.265, which your browser cannot decode. Please export or convert your video to standard H.264 MP4 and try again.";
+      } else if (mediaError) {
         // Standard HTML5 MediaError codes: 1 = ABORTED, 2 = NETWORK, 3 = DECODE, 4 = SRC_NOT_SUPPORTED
         switch (mediaError.code) {
           case 4:
-            message = "Video format or codec is not supported by your browser.";
+            message = !browserSupportsHevc
+              ? "Video format or codec is not supported by your browser. If this video was recorded on an iPhone or uses HEVC/H.265, please export or convert it to standard H.264 MP4 and try again."
+              : "Could not decode this video. The file appears to be corrupted or in an unreadable format.";
             break;
           case 3:
-            message = "Video decoding failed. The media data may be corrupt.";
+            message = isHevcDetected
+              ? "Video decoding failed. The media data may be corrupt or encoded in an unsupported codec (such as HEVC/H.265). Please convert the clip to standard H.264 MP4 and try again."
+              : "Could not decode this video. The file appears to be corrupted or in an unreadable format.";
             break;
           case 2:
             message = "A network error occurred while loading the video.";
@@ -247,6 +370,9 @@ export function probeVideo(file: File | Blob, options?: ProbeOptions): Promise<V
             message = "Video loading was aborted.";
             break;
         }
+      } else if (isHevcDetected) {
+        message =
+          "Could not decode this HEVC/H.265 video. Please convert the file to standard H.264 MP4 and try again.";
       }
 
       cleanup();

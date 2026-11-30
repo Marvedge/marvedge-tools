@@ -189,4 +189,97 @@ describe("Memory Guard — estimateMemoryBudget", () => {
     expect(nanBudget.isSafe).toBe(false);
     expect(nanBudget.code).toBe("INVALID_BUDGET");
   });
+
+  describe("Centralized Video Configuration & Safeguards — validateInputFileSize", () => {
+    // 350 MB file (exceeds 300 MB desktop limit)
+    const threeHundredFiftyMb = 350 * 1024 * 1024;
+    // 250 MB file (under desktop 300 MB limit, exceeds 200 MB warning)
+    const twoHundredFiftyMb = 250 * 1024 * 1024;
+    // 170 MB file (exceeds 155 MB mobile limit)
+    const oneHundredSeventyMb = 170 * 1024 * 1024;
+    // 50 MB normal video file
+    const fiftyMbBytes = 50 * 1024 * 1024;
+
+    it("verifies VIDEO_CONFIG centralized constants", async () => {
+      const { VIDEO_CONFIG, DEFAULT_THRESHOLD_MB, MOBILE_SAFE_THRESHOLD_MB } = await import(
+        "@/lib/video-core/memory-guard"
+      );
+      expect(VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB).toBe(300);
+      expect(VIDEO_CONFIG.MOBILE_INPUT_MAX_MB).toBe(155);
+      expect(VIDEO_CONFIG.LARGE_FILE_WARNING_MB).toBe(200);
+      expect(VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB).toBe(250);
+      expect(VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB).toBe(150);
+
+      expect(DEFAULT_THRESHOLD_MB).toBe(250);
+      expect(MOBILE_SAFE_THRESHOLD_MB).toBe(150);
+    });
+
+    it("rejects 350 MB input video file upfront on desktop (300 MB limit)", async () => {
+      const { validateInputFileSize, MAX_DESKTOP_INPUT_FILE_SIZE_BYTES } = await import(
+        "@/lib/video-core/memory-guard"
+      );
+      const mockFile = { size: threeHundredFiftyMb } as File;
+      const result = validateInputFileSize(mockFile, false);
+
+      expect(result.valid).toBe(false);
+      expect(result.maxAllowedBytes).toBe(MAX_DESKTOP_INPUT_FILE_SIZE_BYTES);
+      expect(result.error).toContain("350.0 MB");
+      expect(result.error).toContain("exceeds the maximum in-browser processing limit of 300 MB");
+    });
+
+    it("accepts valid video file under 300 MB on desktop with advisory warning when > 200 MB", async () => {
+      const { validateInputFileSize } = await import("@/lib/video-core/memory-guard");
+      const mockFile = { size: twoHundredFiftyMb } as File;
+      const result = validateInputFileSize(mockFile, false);
+
+      expect(result.valid).toBe(true);
+      expect(result.warning).toBeDefined();
+      expect(result.warning).toContain("250 MB");
+      expect(result.warning).toContain("Seeking and GIF conversion may take longer");
+    });
+
+    it("strictly rejects 170 MB on mobile devices (155 MB limit)", async () => {
+      const { validateInputFileSize, MAX_MOBILE_INPUT_FILE_SIZE_BYTES } = await import(
+        "@/lib/video-core/memory-guard"
+      );
+      const mockFile = { size: oneHundredSeventyMb } as File;
+      const result = validateInputFileSize(mockFile, true);
+
+      expect(result.valid).toBe(false);
+      expect(result.maxAllowedBytes).toBe(MAX_MOBILE_INPUT_FILE_SIZE_BYTES);
+      expect(result.error).toContain("155 MB on mobile devices");
+    });
+
+    it("accepts normal 50 MB video files without warning or error on both desktop and mobile", async () => {
+      const { validateInputFileSize } = await import("@/lib/video-core/memory-guard");
+      const mockFile = { size: fiftyMbBytes } as File;
+
+      const desktopResult = validateInputFileSize(mockFile, false);
+      expect(desktopResult.valid).toBe(true);
+      expect(desktopResult.error).toBeUndefined();
+      expect(desktopResult.warning).toBeUndefined();
+
+      const mobileResult = validateInputFileSize(mockFile, true);
+      expect(mobileResult.valid).toBe(true);
+      expect(mobileResult.error).toBeUndefined();
+      expect(mobileResult.warning).toBeUndefined();
+    });
+
+    it("clarifies that the 250 MB guard measures decoded RGBA frame memory and GIF accumulation, NOT file size", () => {
+      // 10s of 480x270 at 15 FPS = 150 frames
+      // Raw RGBA: 480 * 270 * 4 * 150 = 77.76 MB raw frames
+      // Peak memory is well under 250 MB even if source file is large
+      const result = estimateMemoryBudget({
+        width: 480,
+        height: 270,
+        fps: 15,
+        duration: 10,
+        thresholdMegabytes: 250,
+      });
+
+      expect(result.isSafe).toBe(true);
+      expect(result.estimatedPeakMegabytes).toBeLessThan(50);
+      expect(result.thresholdMegabytes).toBe(250);
+    });
+  });
 });

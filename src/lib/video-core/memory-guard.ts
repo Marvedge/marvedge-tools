@@ -6,20 +6,97 @@
  * terminations on constrained devices.
  */
 
-import type { MemoryBudgetOptions, MemoryBudgetEstimate } from "./types";
+import type { MemoryBudgetOptions, MemoryBudgetEstimate, InputFileSizeCheckResult } from "./types";
+
+// ============================================================================
+// CENTRALIZED VIDEO CONFIGURATION (SINGLE SOURCE OF TRUTH)
+// ============================================================================
 
 /**
- * Original task T-00012 specification designated a 250 MB memory ceiling.
- * In our streaming Web Worker architecture, frames are extracted and transferred
- * sequentially, keeping the active main-thread footprint minimal.
- *
- * For mobile Safari and constrained devices, an aggressive 150 MB ceiling is available
- * via `thresholdMegabytes: MOBILE_SAFE_THRESHOLD_MB`.
- * By default, we honor the original 250 MB specification (`DEFAULT_THRESHOLD_MB = 250`).
+ * Centralized video input limits and working-memory budgets.
+ * All video tools (MP4 to GIF, Shared Video Core, etc.) import from this central configuration.
+ * Future limit adjustments require changing only the relevant MB values here.
  */
-export const ORIGINAL_SPEC_THRESHOLD_MB = 250;
-export const MOBILE_SAFE_THRESHOLD_MB = 150;
-export const DEFAULT_THRESHOLD_MB = 250;
+export const VIDEO_CONFIG = {
+  /** Desktop maximum input file size in Megabytes (upload limit) */
+  DESKTOP_INPUT_MAX_MB: 300,
+  /** Mobile maximum input file size in Megabytes (upload limit) */
+  MOBILE_INPUT_MAX_MB: 155,
+  /** Advisory threshold in Megabytes to warn user about large files */
+  LARGE_FILE_WARNING_MB: 200,
+
+  /** Desktop working-memory budget in Megabytes for decoded RGBA frames & encoder buffers */
+  DESKTOP_MEMORY_BUDGET_MB: 250,
+  /** Mobile working-memory budget in Megabytes for constrained WebKit/Blink runtimes */
+  MOBILE_MEMORY_BUDGET_MB: 150,
+} as const;
+
+/** Input file size limits in bytes derived from central configuration */
+export const MAX_DESKTOP_INPUT_FILE_SIZE_BYTES =
+  VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB * 1024 * 1024; // 300 MB
+export const MAX_MOBILE_INPUT_FILE_SIZE_BYTES =
+  VIDEO_CONFIG.MOBILE_INPUT_MAX_MB * 1024 * 1024; // 155 MB
+export const LARGE_INPUT_FILE_WARNING_BYTES =
+  VIDEO_CONFIG.LARGE_FILE_WARNING_MB * 1024 * 1024; // 200 MB
+
+/** Working memory budget thresholds in Megabytes (separate from file size) */
+export const DEFAULT_THRESHOLD_MB = VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB; // 250 MB
+export const MOBILE_SAFE_THRESHOLD_MB = VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB; // 150 MB
+export const ORIGINAL_SPEC_THRESHOLD_MB = VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB;
+
+/**
+ * Evaluates whether an input video file or blob is within safe size boundaries
+ * for in-browser processing on the current device platform.
+ */
+export function validateInputFileSize(
+  file: File | Blob,
+  isMobile = isMobileBrowser(),
+): InputFileSizeCheckResult {
+  const size = file?.size ?? 0;
+  const maxMb = isMobile
+    ? VIDEO_CONFIG.MOBILE_INPUT_MAX_MB
+    : VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB;
+  const maxBytes = isMobile
+    ? MAX_MOBILE_INPUT_FILE_SIZE_BYTES
+    : MAX_DESKTOP_INPUT_FILE_SIZE_BYTES;
+
+  if (size > maxBytes) {
+    const sizeMb = (size / (1024 * 1024)).toFixed(1);
+    return {
+      valid: false,
+      fileSizeBytes: size,
+      maxAllowedBytes: maxBytes,
+      isMobile,
+      error: `File size (${sizeMb} MB) exceeds the maximum in-browser processing limit of ${maxMb} MB${
+        isMobile ? " on mobile devices" : ""
+      }. Please trim or compress your video before uploading.`,
+    };
+  }
+
+  const warning =
+    size >= LARGE_INPUT_FILE_WARNING_BYTES
+      ? `Large video file (${(size / (1024 * 1024)).toFixed(0)} MB). Seeking and GIF conversion may take longer.`
+      : undefined;
+
+  return {
+    valid: true,
+    fileSizeBytes: size,
+    maxAllowedBytes: maxBytes,
+    isMobile,
+    warning,
+  };
+}
+
+/**
+ * Detects whether the current environment is running on a mobile browser
+ * (iOS Safari, Android Chrome, iPadOS, etc.) with strict memory boundaries.
+ */
+export function isMobileBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const isTouchMac = navigator.maxTouchPoints > 1 && /Macintosh/.test(ua);
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) || isTouchMac;
+}
 
 /** Minimum supported dimension for export in pixels */
 export const MIN_DIMENSION = 16;

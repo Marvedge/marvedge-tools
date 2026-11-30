@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { probeVideo } from "@/lib/video-core/probe";
+import { probeVideo, canBrowserDecodeHevc } from "@/lib/video-core/probe";
 
 describe("Video Prober — probeVideo", () => {
   let createdUrl: string | null = null;
@@ -23,6 +23,19 @@ describe("Video Prober — probeVideo", () => {
     vi.restoreAllMocks();
   });
 
+  it("evaluates browser HEVC decoding support via canBrowserDecodeHevc", () => {
+    const canPlaySpy = vi.spyOn(HTMLMediaElement.prototype, "canPlayType");
+
+    canPlaySpy.mockReturnValue("");
+    expect(canBrowserDecodeHevc()).toBe(false);
+
+    canPlaySpy.mockImplementation((type: string) => {
+      if (type.includes("hvc1")) return "probably";
+      return "";
+    });
+    expect(canBrowserDecodeHevc()).toBe(true);
+  });
+
   it("rejects invalid, null or non-blob inputs", async () => {
     // @ts-expect-error testing invalid input
     await expect(probeVideo(null)).rejects.toThrow("Expected a valid File or Blob");
@@ -43,8 +56,9 @@ describe("Video Prober — probeVideo", () => {
 
     const probePromise = probeVideo(mockFile);
 
-    // Find the created video element
-    const videoInstance = createElementSpy.mock.results[0]?.value as HTMLVideoElement;
+    // Find the created video element (last created element)
+    const elements = createElementSpy.mock.results.map((r) => r.value as HTMLVideoElement);
+    const videoInstance = elements[elements.length - 1]!;
     expect(videoInstance).toBeDefined();
 
     // Mock video properties as decoded by browser
@@ -70,17 +84,34 @@ describe("Video Prober — probeVideo", () => {
     expect(revokedUrl).toBe(createdUrl);
   });
 
-  it("detects HEVC/H.265 files and attaches an advisory warning", async () => {
+  it("rejects HEVC/H.265 files with an actionable error when browser lacks decoding support", async () => {
+    // Default JSDOM returns "" for canPlayType -> canBrowserDecodeHevc() is false
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("");
+
+    const hevcFile = new File(["dummy hevc content"], "record.hevc", { type: "video/hevc" });
+    await expect(probeVideo(hevcFile)).rejects.toThrow(
+      "This video is encoded in HEVC/H.265, which your browser cannot decode. Please export or convert your video to standard H.264 MP4 and try again.",
+    );
+  });
+
+  it("probes HEVC/H.265 files and attaches advisory warning when browser supports HEVC", async () => {
+    // Mock browser supporting HEVC (e.g. Safari or Chrome with HEVC)
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => {
+      if (type.includes("hvc1") || type.includes("hevc")) return "probably";
+      return "";
+    });
+
     const hevcFile = new File(["dummy hevc content"], "record.hevc", { type: "video/mp4" });
 
     const createElementSpy = vi.spyOn(document, "createElement");
     const probePromise = probeVideo(hevcFile);
 
-    const videoInstance = createElementSpy.mock.results[0]?.value as HTMLVideoElement;
+    const elements = createElementSpy.mock.results.map((r) => r.value as HTMLVideoElement);
+    const videoInstance = elements[elements.length - 1]!;
     Object.defineProperty(videoInstance, "duration", { value: 3.5, configurable: true });
     Object.defineProperty(videoInstance, "videoWidth", { value: 1920, configurable: true });
     Object.defineProperty(videoInstance, "videoHeight", { value: 1080, configurable: true });
-    videoInstance.canPlayType = vi.fn().mockReturnValue("maybe");
+    videoInstance.canPlayType = vi.fn().mockReturnValue("probably");
 
     videoInstance.onloadedmetadata?.(new Event("loadedmetadata"));
 
@@ -88,6 +119,7 @@ describe("Video Prober — probeVideo", () => {
 
     expect(metadata.codecWarning).toBeDefined();
     expect(metadata.codecWarning).toContain("HEVC/H.265");
+    expect(metadata.codecWarning).toContain("standard H.264 MP4 is recommended");
   });
 
   it("rejects videos with invalid dimensions (0x0) and cleans up", async () => {
@@ -96,7 +128,8 @@ describe("Video Prober — probeVideo", () => {
     const createElementSpy = vi.spyOn(document, "createElement");
     const probePromise = probeVideo(mockFile);
 
-    const videoInstance = createElementSpy.mock.results[0]?.value as HTMLVideoElement;
+    const elements = createElementSpy.mock.results.map((r) => r.value as HTMLVideoElement);
+    const videoInstance = elements[elements.length - 1]!;
     Object.defineProperty(videoInstance, "duration", { value: 10.0, configurable: true });
     Object.defineProperty(videoInstance, "videoWidth", { value: 0, configurable: true });
     Object.defineProperty(videoInstance, "videoHeight", { value: 0, configurable: true });
@@ -113,7 +146,8 @@ describe("Video Prober — probeVideo", () => {
     const createElementSpy = vi.spyOn(document, "createElement");
     const probePromise = probeVideo(mockFile);
 
-    const videoInstance = createElementSpy.mock.results[0]?.value as HTMLVideoElement;
+    const elements = createElementSpy.mock.results.map((r) => r.value as HTMLVideoElement);
+    const videoInstance = elements[elements.length - 1]!;
     Object.defineProperty(videoInstance, "duration", { value: Number.NaN, configurable: true });
     Object.defineProperty(videoInstance, "videoWidth", { value: 640, configurable: true });
     Object.defineProperty(videoInstance, "videoHeight", { value: 360, configurable: true });
@@ -124,13 +158,14 @@ describe("Video Prober — probeVideo", () => {
     expect(revokedUrl).toBe(createdUrl);
   });
 
-  it("handles decode errors properly and cleans up object URL", async () => {
+  it("handles decode errors properly and provides actionable advice", async () => {
     const mockFile = new File(["corrupt video"], "corrupt.mp4", { type: "video/mp4" });
 
     const createElementSpy = vi.spyOn(document, "createElement");
     const probePromise = probeVideo(mockFile);
 
-    const videoInstance = createElementSpy.mock.results[0]?.value as HTMLVideoElement;
+    const elements = createElementSpy.mock.results.map((r) => r.value as HTMLVideoElement);
+    const videoInstance = elements[elements.length - 1]!;
     Object.defineProperty(videoInstance, "error", {
       value: { code: 4 }, // 4 = MEDIA_ERR_SRC_NOT_SUPPORTED
       configurable: true,
@@ -139,7 +174,7 @@ describe("Video Prober — probeVideo", () => {
     videoInstance.onerror?.(new Event("error"));
 
     await expect(probePromise).rejects.toThrow(
-      "Video format or codec is not supported by your browser",
+      "standard H.264 MP4 and try again",
     );
     expect(revokedUrl).toBe(createdUrl);
   });
