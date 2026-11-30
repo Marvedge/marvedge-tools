@@ -162,6 +162,18 @@ export function LinkShortener() {
         </button>
       </div>
 
+      <p className="text-xs text-[#4A4740]">
+        By shortening a link, you agree to our{" "}
+        <a href="/terms" className="underline hover:text-[#000000]">
+          Terms of Service
+        </a>{" "}
+        and{" "}
+        <a href="/abuse-policy" className="underline hover:text-[#000000]">
+          Abuse Policy
+        </a>
+        .
+      </p>
+
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {OPTS.map(({ id, label, Icon }) => (
           <button

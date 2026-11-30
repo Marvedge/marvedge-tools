@@ -84,6 +84,8 @@ function passwordForm(
       <a href="/report?code=${encodeURIComponent(code)}">Report Abuse</a>
       &nbsp;·&nbsp;
       <a href="/abuse-policy">Abuse Policy</a>
+      &nbsp;·&nbsp;
+      <a href="/terms">Terms</a>
     </p>
   </div>
 </body>
@@ -138,6 +140,8 @@ function pendingReviewPage(code: string, url: string, nonce: string): string {
       <a href="/report?code=${encodeURIComponent(code)}">Report Abuse</a>
       &nbsp;·&nbsp;
       <a href="/abuse-policy">Abuse Policy</a>
+      &nbsp;·&nbsp;
+      <a href="/terms">Terms</a>
     </p>
   </div>
 </body>
@@ -161,6 +165,7 @@ function errorPage(title: string, message: string, nonce: string): string {
     p{font-size:.85rem;color:#4A4740;margin-bottom:1.25rem}
     a{color:#537190;font-weight:600;text-decoration:underline}
     .icon{font-size:2.5rem;margin-bottom:1rem}
+    .links{margin-top:1rem;font-size:.75rem;color:#4A4740}
   </style>
 </head>
 <body>
@@ -169,6 +174,13 @@ function errorPage(title: string, message: string, nonce: string): string {
     <h1>${escHtml(title)}</h1>
     <p>${escHtml(message)}</p>
     <a href="/">Back to Marvedge Tools</a>
+    <p class="links">
+      <a href="/report">Report Abuse</a>
+      &nbsp;·&nbsp;
+      <a href="/abuse-policy">Abuse Policy</a>
+      &nbsp;·&nbsp;
+      <a href="/terms">Terms</a>
+    </p>
   </div>
 </body>
 </html>`;
