@@ -8,6 +8,10 @@
     {
       "path": "/api/cron/audit-cleanup",
       "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/cron/rate-limit-cleanup",
+      "schedule": "0 * * * *"
     }
   ]
 }
