@@ -21,6 +21,7 @@ export default defineConfig({
       "src/test/links-redirect.test.ts",
       "src/test/links-reporting-api.test.ts",
       "src/test/links-reserved.test.ts",
+      "src/test/links-security-headers.test.ts",
       "src/test/links-service.test.ts",
       "src/test/links-slug.test.ts",
       "src/test/links-token.test.ts",
