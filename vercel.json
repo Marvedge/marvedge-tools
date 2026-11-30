@@ -4,6 +4,10 @@
     {
       "path": "/api/cron/blocklist-sync",
       "schedule": "0 */6 * * *"
+    },
+    {
+      "path": "/api/cron/audit-cleanup",
+      "schedule": "0 3 * * *"
     }
   ]
 }

@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { getOrCreateRequestId, recordAuditEvent } from "./audit-log.server";
 import { getReporterIdentity, type ReporterIdentity } from "./ip.server";
 import { LIMITS, rateLimit, type RateLimitResult } from "./ratelimit.server";
 import { validatePostOrigin } from "./redirect-decision";
@@ -273,14 +274,21 @@ export async function handlePublicReportPost(
     }
   }
 
-  console.info(
-    JSON.stringify({
-      event: "public_report_filed",
-      code,
-      reason: parsed.data.reason,
-      escalated,
-      is_unverified: identity.kind !== "ip",
-    }),
+  await recordAuditEvent(
+    {
+      actorType: "anonymous",
+      actorIdHash: actorKey,
+      eventType: "report.submitted",
+      linkId: code,
+      requestId: getOrCreateRequestId(req),
+      ipHash: identity.kind === "ip" ? identity.hash : null,
+      metadata: {
+        reason: parsed.data.reason,
+        escalated,
+        is_unverified: identity.kind !== "ip",
+      },
+    },
+    db,
   );
 
   return reportJson({ ok: true, message: UNIFORM_ACCEPTED_MESSAGE }, 202);

@@ -4,6 +4,7 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
+import { getOrCreateRequestId, recordAuditEvent } from "./audit-log.server";
 import { getClientIp, hashIp } from "./ip.server";
 import { LIMITS, rateLimit, type RateLimitResult } from "./ratelimit.server";
 
@@ -82,6 +83,17 @@ export async function requireAdminAuth(
     );
 
     if (!rlRes.allowed) {
+      await recordAuditEvent(
+        {
+          actorType: "admin",
+          eventType: "auth.admin_rate_limited",
+          requestId: getOrCreateRequestId(req),
+          ipHash,
+          level: "warn",
+          metadata: { reason: "missing_key" },
+        },
+        db,
+      );
       return {
         ok: false,
         response: jsonResponse(
@@ -125,6 +137,17 @@ export async function requireAdminAuth(
     );
 
     if (!rlRes.allowed) {
+      await recordAuditEvent(
+        {
+          actorType: "admin",
+          eventType: "auth.admin_rate_limited",
+          requestId: getOrCreateRequestId(req),
+          ipHash,
+          level: "warn",
+          metadata: { reason: "missing_key" },
+        },
+        db,
+      );
       return {
         ok: false,
         response: jsonResponse(

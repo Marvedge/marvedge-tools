@@ -18,6 +18,7 @@ import {
 } from "./blocklist";
 import { createSafeBrowsingProvider } from "./reputation.server";
 import { LIMITS, rateLimit, type RateLimitResult } from "./ratelimit.server";
+import { getOrCreateRequestId, recordAuditEvent } from "./audit-log.server";
 import {
   getClientIp,
   hashIp,
@@ -227,6 +228,17 @@ export async function createShortLinkService(
     return { ok: false, error: "server_error" };
   }
   if (blCheck.blocked) {
+    await recordAuditEvent(
+      {
+        actorType: "anonymous",
+        eventType: "link.blocked_at_creation",
+        requestId: getOrCreateRequestId(req),
+        ipHash,
+        level: "warn",
+        metadata: { target_host: valRes.host, reason: "blocklist" },
+      },
+      db,
+    );
     return { ok: false, error: "blocked_domain" };
   }
 
@@ -416,6 +428,18 @@ export async function resolveShortLinkService(
     }
     if (blRes.blocked) {
       await db.from("short_links").update({ status: "blocked" }).eq("code", input.code);
+      await recordAuditEvent(
+        {
+          actorType: "system",
+          eventType: "redirect.blocked_by_blocklist",
+          linkId: input.code,
+          requestId: getOrCreateRequestId(req),
+          ipHash,
+          level: "warn",
+          metadata: { target_host: row.target_host },
+        },
+        db,
+      );
       await trySetResponseStatus(410, deps);
       await trySetResponseHeader("Cache-Control", "no-store", deps);
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
@@ -441,6 +465,18 @@ export async function resolveShortLinkService(
       { failClosed: true, db },
     );
     if (!rlPw.allowed) {
+      await recordAuditEvent(
+        {
+          actorType: "anonymous",
+          eventType: "password.rate_limited",
+          linkId: input.code,
+          requestId: getOrCreateRequestId(req),
+          ipHash,
+          level: "warn",
+          metadata: { retry_after: rlPw.retryAfter },
+        },
+        db,
+      );
       await trySetResponseStatus(429, deps);
       await trySetResponseHeader("Retry-After", String(rlPw.retryAfter), deps);
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
@@ -449,6 +485,17 @@ export async function resolveShortLinkService(
 
     const pwRes = await verifyPassword(input.password, row.password_hash);
     if (!pwRes.ok) {
+      await recordAuditEvent(
+        {
+          actorType: "anonymous",
+          eventType: "password.failed",
+          linkId: input.code,
+          requestId: getOrCreateRequestId(req),
+          ipHash,
+          level: "warn",
+        },
+        db,
+      );
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
       return { status: "wrong" };
     }
