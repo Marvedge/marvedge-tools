@@ -17,6 +17,7 @@ export default defineConfig({
       "src/test/links-password.test.ts",
       "src/test/links-ratelimit.test.ts",
       "src/test/links-redirect.test.ts",
+      "src/test/links-reporting-api.test.ts",
       "src/test/links-reserved.test.ts",
       "src/test/links-service.test.ts",
       "src/test/links-slug.test.ts",
