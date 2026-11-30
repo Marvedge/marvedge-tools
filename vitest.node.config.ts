@@ -19,6 +19,7 @@ export default defineConfig({
       "src/test/links-admin.test.ts",
       "src/test/links-blocklist.test.ts",
       "src/test/links-ip.test.ts",
+      "src/test/links-migration-sql.test.ts",
       "src/test/links-password.test.ts",
       "src/test/links-ratelimit.test.ts",
       "src/test/links-redirect.test.ts",
