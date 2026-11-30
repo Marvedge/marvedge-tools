@@ -3,11 +3,18 @@
 Task T-00033 / T-00034 / T-00035 — Supabase-backed link shortener at `/link-shortener`.
 Short links are served from `/go/[code]` as real HTTP 302 redirects.
 
-For the full design, API contract, and verification checklist, see:
+For the full design, API contract, security architecture, and verification checklist, see:
 
-- [`DESIGN.md`](./DESIGN.md)
-- [`openapi.yaml`](./openapi.yaml)
+- [`DESIGN.md`](./DESIGN.md) & [`openapi.yaml`](./openapi.yaml)
+- [`ABUSE-PROTECTION.md`](./ABUSE-PROTECTION.md) & [`DEPLOYMENT.md`](./DEPLOYMENT.md)
+- [`THREAT-MODEL.md`](./THREAT-MODEL.md), [`T-00036-BASELINE.md`](./T-00036-BASELINE.md), [`BLOCKLIST-SOURCES.md`](./BLOCKLIST-SOURCES.md), [`SECURITY-REVIEW.md`](./SECURITY-REVIEW.md)
 - [`VERIFY.md`](./VERIFY.md)
+
+### Task Summaries (Reviewer Entry Points)
+
+- [`T-00034-backend.md`](./T-00034-backend.md) — Backend, DB migrations, HTTP redirect, admin APIs (PR #8 merged)
+- [`T-00035-frontend.md`](./T-00035-frontend.md) — Frontend creator token UI & device-scoped dashboard
+- [`T-00036-abuse-protection.md`](./T-00036-abuse-protection.md) — Abuse protection hardening & release readiness
 
 ## Environment setup
 
@@ -101,14 +108,15 @@ For more curl examples and DB security checks, see [`VERIFY.md`](./VERIFY.md).
 | Pending-review interstitial | Warns visitors before redirecting to unreviewed links |
 | Admin moderation | Approve / block / soft-delete via admin API |
 
-## T-00036 release blockers (not yet implemented)
+## T-00036 abuse-protection status
 
-The following items are required before the feature is considered safe for general public release:
+Implemented on `feat/t-00036-abuse-protection` (pending live-Supabase & manual verification in [`VERIFY.md`](./VERIFY.md) and PR review):
 
-- [ ] Rate-limit cleanup scheduler (pg_cron job or Netlify scheduled function to prune `rate_limit_counters`)
-- [ ] `/terms` and `/abuse-policy` pages (linked from redirect interstitials)
-- [ ] CSP headers on inline HTML pages in `app/go/[code]/route.ts`
-- [ ] Blocklist feed automation (admin-managed; currently manual only)
+- [x] Rate-limit cleanup scheduler (`/api/cron/rate-limit-cleanup` + `cleanup_rate_limits_batch`)
+- [x] `/terms` and `/abuse-policy` pages (linked from create form, footer, `/report`, and `/go/[code]`)
+- [x] Per-request nonce CSP & security headers (`proxy.ts`, `/go/[code]`, `/api/security/csp-report`)
+- [x] Automated blocklist feed ingestion (`/api/cron/blocklist-sync` + `blocklist_entries`)
+- [ ] Live-Supabase & manual verification (`VERIFY.md`) and legal counsel review of draft policies
 
 ## Deployment checklist
 

@@ -97,3 +97,11 @@
 8. **Stage 8 — Database Hardening Migration & `openapi.yaml` Sync:** Add any new numbered migrations (RLS, deny-by-default, constraints, indexes, rollback notes) and update `openapi.yaml`.
 9. **Stage 9 — Final Verification Gate:** `pnpm typecheck`, `pnpm test:links`, `pnpm test`, `pnpm build`, `pnpm audit`, bundle grep to verify `SUPABASE_SERVICE_ROLE_KEY` never reaches client bundles.
 10. **Stage 10–11 — Manual Verification Guide (`VERIFY.md`) & Stop:** Update `VERIFY.md` with T-00036 manual/live-Supabase steps and stop for user confirmation.
+
+---
+
+## 5. Final State (Updated 2026-11-30)
+
+All implementation stages (Stages 1–10) are complete on `feat/t-00036-abuse-protection`:
+- **Automated suite:** `pnpm typecheck` (`0`), `pnpm test:links` (18 files, 226 tests), `pnpm test` (13 files, 155 tests), `pnpm build` (`0`), `pnpm audit` (`0` vulnerabilities), `.next/static` secret grep (`0` matches).
+- **Remaining gate:** Stage 11 manual & live-Supabase verification (`VERIFY.md`) pending user execution.
