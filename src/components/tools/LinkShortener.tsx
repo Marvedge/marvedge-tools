@@ -14,7 +14,7 @@ import {
 import QRCode from "qrcode";
 import { createShortLink } from "@/lib/links.functions";
 import { CopyBtn, ErrorNote, Field, Panel, inputCls } from "./ui";
-import { formatLinkError } from "./link-shortener/links-ui-helpers";
+import { formatSafeCreateError } from "./link-shortener/links-ui-helpers";
 import { useCreatorLinks } from "./link-shortener/useCreatorLinks";
 import { CreatorTokenNotice } from "./link-shortener/CreatorTokenNotice";
 import { CreatorLinkManager } from "./link-shortener/CreatorLinkManager";
@@ -104,7 +104,7 @@ export function LinkShortener() {
         },
       });
       if (!r.ok) {
-        return setErr(formatLinkError(r.error, r.retryAfter));
+        return setErr(formatSafeCreateError(r.error, r.retryAfter));
       }
       const formattedExpiry = expiresAt
         ? `Expires ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(expiresAt))}`
@@ -123,7 +123,7 @@ export function LinkShortener() {
         setLatestNotice({ token: r.creatorToken, code: r.code });
       }
     } catch (e) {
-      setErr(formatLinkError(e instanceof Error ? e.message : "server_error"));
+      setErr(formatSafeCreateError(e instanceof Error ? e.message : "server_error"));
     } finally {
       setBusy(false);
     }
