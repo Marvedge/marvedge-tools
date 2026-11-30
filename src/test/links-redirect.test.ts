@@ -4,7 +4,7 @@ import {
   validatePostOrigin,
   type RedirectLinkState,
 } from "@/lib/links/redirect-decision";
-import { handleGoPostService } from "@/lib/links/service.server";
+import { handleGoPostService, resolveShortLinkService } from "@/lib/links/service.server";
 import { hashPassword } from "@/lib/links/password";
 
 describe("redirect-decision: decideRedirect matrix", () => {
@@ -379,6 +379,56 @@ describe("handleGoPostService (Native POST handler on /go/:code)", () => {
 
     const res = await handleGoPostService(req, "exp-link", { db, req });
     expect(res.status).toBe(410);
+    expect(db.clicks).toHaveLength(0);
+  });
+
+  it("rate-limits action=continue POST requests and returns 429", async () => {
+    const db = createMockDb({
+      "flagged-link": {
+        code: "flagged-link",
+        url: "https://example.com/target",
+        target_host: "example.com",
+        status: "pending_review",
+        expires_at: null,
+        password_hash: null,
+      },
+    });
+
+    const body = new FormData();
+    body.set("action", "continue");
+    const req = new Request("https://marvedge.com/go/flagged-link", {
+      method: "POST",
+      headers: {
+        host: "marvedge.com",
+        origin: "https://marvedge.com",
+      },
+      body,
+    });
+
+    const res = await handleGoPostService(req, "flagged-link", {
+      db,
+      req,
+      rateLimitFn: async () => ({ allowed: false, remaining: 0, retryAfter: 42 }),
+    });
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("42");
+    expect(db.clicks).toHaveLength(0);
+  });
+
+  it("blocks redirect if stored DB URL has unsafe scheme or CRLF", async () => {
+    const db = createMockDb({
+      "bad-scheme": {
+        code: "bad-scheme",
+        url: "javascript:alert(1)",
+        target_host: null,
+        status: "active",
+        expires_at: null,
+        password_hash: null,
+      },
+    });
+
+    const res = await resolveShortLinkService({ code: "bad-scheme" }, { db });
+    expect(res.status).toBe("blocked");
     expect(db.clicks).toHaveLength(0);
   });
 });

@@ -72,6 +72,18 @@ async function trySetResponseHeader(
   deps?.responseHeaders?.set(name, value);
 }
 
+function isSafeRedirectUrl(url: string): boolean {
+  if (typeof url !== "string" || url.length === 0 || url.length > 2048) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x20\x7F]/.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 1. createShortLink
 // ---------------------------------------------------------------------------
@@ -146,15 +158,20 @@ export async function createShortLinkService(
     return { ok: false, error: "invalid_url" };
   }
 
-  // 3. Blocklist check
+  // 3. Blocklist check (fail closed on DB error)
   try {
-    const { data: blockedRows } = await db.from("blocked_domains").select("domain");
+    const { data: blockedRows, error: blocklistErr } = await db
+      .from("blocked_domains")
+      .select("domain");
+    if (blocklistErr) {
+      return { ok: false, error: "server_error" };
+    }
     const blockedList = (blockedRows ?? []).map((r: { domain: string }) => r.domain);
     if (isBlockedHost(valRes.host, blockedList)) {
       return { ok: false, error: "blocked_domain" };
     }
   } catch {
-    // If blocklist lookup fails, proceed safely
+    return { ok: false, error: "server_error" };
   }
 
   const repRes = await reputation.check(valRes.url);
@@ -384,7 +401,15 @@ export async function resolveShortLinkService(
     }
   }
 
-  // 7. Return destination or pending interstitial
+  // 7. Defense-in-depth redirect target re-validation before Location/interstitial emission
+  if (!isSafeRedirectUrl(row.url)) {
+    await trySetResponseStatus(410, deps);
+    await trySetResponseHeader("Cache-Control", "no-store", deps);
+    await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
+    return { status: "blocked" };
+  }
+
+  // 8. Return destination or pending interstitial
   if (row.status === "pending_review") {
     await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
     return { status: "pending_review", url: row.url };
@@ -423,6 +448,24 @@ export async function handleGoPostService(
   if (action === "continue") {
     const db = await getAdminDb(deps);
     const now = deps?.now ? deps.now() : new Date();
+    const rl = deps?.rateLimitFn ?? rateLimit;
+    const ip = getClientIp(req);
+    const ipHash = ip ? hashIp(ip) : "anonymous";
+    const rlRes = await rl(
+      `resolve:${ipHash}`,
+      LIMITS.resolve.windowSeconds,
+      LIMITS.resolve.limit,
+      { failClosed: false, db },
+    );
+    if (!rlRes.allowed) {
+      return new Response("Too many requests. Please try again later.", {
+        status: 429,
+        headers: {
+          "Retry-After": String(rlRes.retryAfter),
+          "X-Robots-Tag": "noindex",
+        },
+      });
+    }
 
     const { data: row } = await db.from("short_links").select("*").eq("code", code).maybeSingle();
 
@@ -461,6 +504,13 @@ export async function handleGoPostService(
       } catch {
         // Proceed on DB error
       }
+    }
+
+    if (!isSafeRedirectUrl(row.url)) {
+      return new Response("This link has been blocked", {
+        status: 410,
+        headers: { "X-Robots-Tag": "noindex" },
+      });
     }
 
     try {
