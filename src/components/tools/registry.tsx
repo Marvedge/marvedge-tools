@@ -18,6 +18,10 @@ const PdfTool = lazy(() => import("./ImageTools").then((m) => ({ default: m.PdfT
 
 const LinkShortener = lazy(() => import("./LinkShortener").then((m) => ({ default: m.LinkShortener })));
 
+const SubtitleGenerator = lazy(() => import("./AiTools").then((m) => ({ default: m.SubtitleGenerator })));
+const YoutubeTitleGenerator = lazy(() => import("./AiTools").then((m) => ({ default: m.YoutubeTitleGenerator })));
+const ContentRepurposer = lazy(() => import("./ContentRepurposer").then((m) => ({ default: m.ContentRepurposer })));
+
 // Loading spinner shown while a tool chunk loads
 function ToolFallback() {
   return (
@@ -68,6 +72,12 @@ export function ToolWorkspace({ slug }: { slug: string }): ReactNode {
         return <LinkShortener />;
       case "video-aspect-ratio":
         return <AspectRatio />;
+      case "subtitle-generator":
+        return <SubtitleGenerator />;
+      case "youtube-title-generator":
+        return <YoutubeTitleGenerator />;
+      case "content-repurposer":
+        return <ContentRepurposer />;
       default:
         return <AiToolPlaceholder slug={slug} />;
     }

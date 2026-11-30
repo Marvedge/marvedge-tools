@@ -1,9 +1,12 @@
+
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
   experimental: {
     agentFeedback: true,
+    serverActions: {
+      bodySizeLimit: "40mb",
+    },
   },
   cacheComponents: true,
   partialPrefetching: true,
