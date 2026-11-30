@@ -60,6 +60,11 @@ function passwordForm(
       <input type="password" name="password" placeholder="Enter password" required autofocus autocomplete="current-password">
       <button type="submit">Unlock &amp; Continue</button>
     </form>
+    <p style="margin-top:1rem;text-align:center;font-size:.75rem;color:#4A4740">
+      <a href="/report?code=${encodeURIComponent(code)}" style="color:#537190;text-decoration:underline">Report Abuse</a>
+      &nbsp;·&nbsp;
+      <a href="/abuse-policy" style="color:#537190;text-decoration:underline">Abuse Policy</a>
+    </p>
   </div>
 </body>
 </html>`;
@@ -106,6 +111,11 @@ function pendingReviewPage(code: string, url: string): string {
         <button type="submit" class="btn-continue">Continue to Destination</button>
       </form>
     </div>
+    <p style="margin-top:1rem;text-align:center;font-size:.75rem;color:#4A4740">
+      <a href="/report?code=${encodeURIComponent(code)}" style="color:#537190;text-decoration:underline">Report Abuse</a>
+      &nbsp;·&nbsp;
+      <a href="/abuse-policy" style="color:#537190;text-decoration:underline">Abuse Policy</a>
+    </p>
   </div>
 </body>
 </html>`;

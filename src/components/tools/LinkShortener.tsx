@@ -296,6 +296,21 @@ export function LinkShortener() {
         onAddManual={addLink}
         onUpdateStored={updateStoredLink}
       />
+
+      <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[#D6CCB5]/70 pt-4 text-xs text-[#4A4740]">
+        <span>Short links are subject to automated safety and abuse checks.</span>
+        <div className="flex items-center gap-4">
+          <a href="/report" className="underline hover:text-[#000000]">
+            Report Abuse
+          </a>
+          <a href="/abuse-policy" className="underline hover:text-[#000000]">
+            Abuse Policy
+          </a>
+          <a href="/terms" className="underline hover:text-[#000000]">
+            Terms
+          </a>
+        </div>
+      </footer>
     </Panel>
   );
 }
