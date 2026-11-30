@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import TermsPage from "../../app/terms/page";
 import AbusePolicyPage from "../../app/abuse-policy/page";
 import { ReportAbuseForm } from "@/components/tools/link-shortener/ReportAbuseForm";
+import { LinkShortener } from "@/components/tools/LinkShortener";
+import { CreatorLinkManager } from "@/components/tools/link-shortener/CreatorLinkManager";
 
 function renderHtml(element: React.ReactElement): HTMLDivElement {
   const html = renderToStaticMarkup(element);
@@ -54,5 +56,27 @@ describe("Terms, Abuse Policy, and Report pages (T-00036)", () => {
     const links = Array.from(container.querySelectorAll("a"));
     expect(links.some((a) => a.getAttribute("href") === "/abuse-policy")).toBe(true);
     expect(links.some((a) => a.getAttribute("href") === "/terms")).toBe(true);
+  });
+
+  it("renders LinkShortener with consent notice and policy/report links", () => {
+    const container = renderHtml(<LinkShortener />);
+    expect(container.textContent).toMatch(/By shortening a link, you agree to our/i);
+    const links = Array.from(container.querySelectorAll("a"));
+    expect(links.some((a) => a.getAttribute("href") === "/terms")).toBe(true);
+    expect(links.some((a) => a.getAttribute("href") === "/abuse-policy")).toBe(true);
+    expect(links.some((a) => a.getAttribute("href") === "/report")).toBe(true);
+  });
+
+  it("renders CreatorLinkManager empty state cleanly", () => {
+    const container = renderHtml(
+      <CreatorLinkManager
+        links={[]}
+        onRemove={() => {}}
+        onAddManual={() => {}}
+        onUpdateStored={() => {}}
+      />,
+    );
+    expect(container.textContent).toMatch(/Manage Your Short Links/i);
+    expect(container.textContent).toMatch(/No saved links on this device/i);
   });
 });
