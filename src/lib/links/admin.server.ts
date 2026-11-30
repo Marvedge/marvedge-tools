@@ -5,6 +5,7 @@ import { getSupabaseAdmin } from "@/lib/supabase/admin";
  */
 
 import { z } from "zod";
+import { sharedBlocklistCache } from "./blocklist";
 import { jsonResponse, requireAdminAuth, type AdminAuthDeps } from "./admin-auth.server";
 
 export interface AdminServiceDeps extends AdminAuthDeps {
@@ -221,9 +222,10 @@ export async function updateLinkStatusService(
   if (newStatus === "blocked" && addDomain && row.target_host) {
     try {
       await db.from("blocked_domains").insert({
-        domain: row.target_host.toLowerCase().trim(),
+        domain: row.target_host.toLowerCase().trim().replace(/\.+$/, ""),
         source: "admin",
       });
+      sharedBlocklistCache.invalidate();
     } catch {
       // Ignore conflict / duplicate
     }
@@ -257,7 +259,7 @@ function normalizeDomain(input: string): string {
   // Strip port if provided
   const portIdx = cleaned.indexOf(":");
   if (portIdx !== -1) cleaned = cleaned.substring(0, portIdx);
-  return cleaned;
+  return cleaned.replace(/\.+$/, "");
 }
 
 const addBlockedDomainSchema = z.object({
@@ -322,6 +324,7 @@ export async function addBlockedDomainService(
       500,
     );
   }
+  sharedBlocklistCache.invalidate();
 
   console.info(
     JSON.stringify({
@@ -374,6 +377,7 @@ export async function removeBlockedDomainService(
       500,
     );
   }
+  sharedBlocklistCache.invalidate();
 
   console.info(
     JSON.stringify({
