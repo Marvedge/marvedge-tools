@@ -431,4 +431,32 @@ describe("handleGoPostService (Native POST handler on /go/:code)", () => {
     expect(res.status).toBe("blocked");
     expect(db.clicks).toHaveLength(0);
   });
+
+  it("fails closed (410 blocked) on redirect when blocklist DB check errors", async () => {
+    const db = createMockDb({
+      "ok-link": {
+        code: "ok-link",
+        url: "https://example.com/target",
+        target_host: "example.com",
+        status: "active",
+        expires_at: null,
+        password_hash: null,
+      },
+    });
+    const failingDb = {
+      ...db,
+      from: (table: string) => {
+        if (table === "blocked_domains") {
+          return {
+            select: async () => ({ data: null, error: { message: "db_error" } }),
+          };
+        }
+        return db.from(table);
+      },
+    };
+
+    const res = await resolveShortLinkService({ code: "ok-link" }, { db: failingDb });
+    expect(res.status).toBe("blocked");
+    expect(db.clicks).toHaveLength(0);
+  });
 });
