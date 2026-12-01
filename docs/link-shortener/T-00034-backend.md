@@ -1,40 +1,69 @@
 # T-00034: Link Shortener Backend & Security Migration
 
 ## Status
-Merged into `upstream/master` via PR #8 (`c335908` from `feat/t-00034-link-shortener-backend`). Live Supabase manual checks were handed off with `VERIFY.md`; remaining release blockers were handed to **T-00036** and resolved there.
+
+Merged into `upstream/master` via **PR #8** (`c335908` from `Meera2906/feat/t-00034-link-shortener-backend`). Live Supabase manual checks (`VERIFY.md` Scenarios 1–14) remain pending against staging/production; the four release blockers handed to **T-00036** are now implemented on `feat/t-00036-abuse-protection`.
 
 ## Context
-The Link Shortener was originally built in TanStack Start (`Final_tools_Marv`) and needed to run in the Next.js 16 App Router repository (`marvedge-tools`) while preserving the approved security design (`DESIGN.md`) and OpenAPI contract (`openapi.yaml`).
+
+The Link Shortener backend was originally implemented in TanStack Start (`Final_tools_Marv`) and needed to be migrated to the Next.js 16 App Router repository (`marvedge-tools`) while preserving the approved security architecture (`DESIGN.md`) and API contract (`openapi.yaml`).
 
 ## Decision
-Reuse the tested security/service modules (`src/lib/links/*`) verbatim where framework-agnostic, replace `createServerFn` with thin `"use server"` actions preserving the `{ data }` call signature, implement `/go/[code]` as a Next.js App Router HTTP route handler, and run backend Vitest suites in a dedicated Node config (`vitest.node.config.ts`).
+
+Keep the framework-agnostic security and service layer (`src/lib/links/*.ts`) intact, replace `createServerFn` with Next.js `"use server"` actions in `src/lib/links.functions.ts` preserving the `{ data }` response contract, serve HTTP 302 redirects and password/interstitial HTML forms from `app/go/[code]/route.ts`, and execute Node-only backend Vitest suites via `vitest.node.config.ts`.
 
 ## What Was Implemented
 
 | Item | Where (file/route/migration) | Test evidence |
 |---|---|---|
-| Supabase migrations & RLS | `supabase/migrations/202611260001..0003_*.sql` | `pnpm test:links` (service/ratelimit/redirect suites) |
-| Server-only Supabase client | `src/lib/supabase/admin.ts` | `pnpm build` + `pnpm test:links` |
-| Link service & security modules | `src/lib/links/*.ts` (url-policy, ip, reserved, token, slug, password, blocklist, ratelimit, redirect-decision, service) | `src/test/links-*.test.ts` (11 files, 112 tests) |
-| Next.js Server Actions | `src/lib/links.functions.ts` | `pnpm typecheck` & `pnpm build` |
-| HTTP 302 redirect & password route | `app/go/[code]/route.ts` | `src/test/links-redirect.test.ts` (20 tests) |
-| Admin moderation HTTP routes | `app/api/admin/links/{reports,status,blocked-domains}/route.ts` | `src/test/links-admin.test.ts` (19 tests) |
+| Core schema, RLS, indexes & RPC hardening (`short_links`, `link_reports`, `blocked_domains`, `rate_limits`, `rate_limit_hit`, `register_click`, `submit_link_report`, `admin_restore_link`, `cleanup_rate_limits`) | `supabase/migrations/202611260001_create_short_links.sql`, `202611260002_harden_short_links.sql`, `202611260003_fix_rate_limit_window.sql` | `pnpm test:links` (service/ratelimit/redirect suites) |
+| Server-only Supabase service-role client | `src/lib/supabase/admin.ts` | `pnpm build` & `pnpm test:links` |
+| Link creation, resolution, expiry & status lifecycle | `src/lib/links/service.server.ts`, `src/lib/links/slug.ts`, `src/lib/links/reserved.ts`, `src/lib/links/token.ts` | `src/test/links-service.test.ts`, `links-slug.test.ts`, `links-reserved.test.ts`, `links-token.test.ts` |
+| Password hashing (`scrypt`, `N=16384`) & attempt lockout | `src/lib/links/password.ts`, `src/lib/links/service.server.ts` | `src/test/links-password.test.ts` (5 tests) |
+| URL safety checks & domain blocklist | `src/lib/links/url-policy.ts`, `src/lib/links/blocklist.ts` | `src/test/links-url-policy.test.ts`, `links-blocklist.test.ts` |
+| Fixed-window atomic rate limiting & IP hashing | `src/lib/links/ratelimit.server.ts`, `src/lib/links/ip.server.ts` | `src/test/links-ratelimit.test.ts`, `links-ip.test.ts` |
+| Next.js Server Actions (`createShortLink`, `resolveShortLink`, `getLinkInfo`, `updateLink`, `disableLink`, `reportLink`) | `src/lib/links.functions.ts` | `pnpm typecheck` & `pnpm build` |
+| HTTP 302 redirect, password unlock & interstitial route | `app/go/[code]/route.ts`, `src/lib/links/redirect-decision.ts` | `src/test/links-redirect.test.ts` (20 tests at PR #8) |
+| Admin moderation APIs (`GET`/`PATCH` reports, `POST` status, `GET`/`POST`/`DELETE` blocked-domains) | `app/api/admin/links/reports/route.ts`, `status/route.ts`, `blocked-domains/route.ts`, `src/lib/links/admin.server.ts`, `admin-auth.server.ts` | `src/test/links-admin.test.ts` (19 tests) |
 
 ## Configuration and Operations
-Requires `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_API_KEY`, `IP_HASH_SALT`, and `PUBLIC_SITE_URL`, with optional `REPORTING_SESSION_SECRET` and `BLOCK_SHORTENER_CHAINS`. SQL migrations `202611260001`–`202611260003` must be applied in order before deploy.
+
+- **Environment variables (names only):**
+  - Required: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_API_KEY`, `IP_HASH_SALT`, `PUBLIC_SITE_URL`
+  - Optional: `REPORTING_SESSION_SECRET`, `BLOCK_SHORTENER_CHAINS`
+- **Migration order (apply ALL migrations before deploying code):**
+  1. `supabase/migrations/202611260001_create_short_links.sql`
+  2. `supabase/migrations/202611260002_harden_short_links.sql`
+  3. `supabase/migrations/202611260003_fix_rate_limit_window.sql`
+  4. (Followed by `202611300001_abuse_protection_schema.sql` in T-00036)
 
 ## Residual Risks and Follow-ups
-The four release blockers identified at the close of T-00034 (rate-limit cleanup scheduler, `/terms` & `/abuse-policy` pages, CSP headers, and automated blocklist ingestion) were handed to **T-00036** and are now implemented on `feat/t-00036-abuse-protection`.
+
+The four release blockers identified in T-00034 were handed to **T-00036** and resolved on `feat/t-00036-abuse-protection`:
+1. **Rate-limit cleanup scheduler** — **Resolved in T-00036** (`/api/cron/rate-limit-cleanup` + `cleanup_rate_limits_batch`).
+2. **Terms & Abuse Policy pages** — **Resolved in T-00036** (`/terms` and `/abuse-policy`).
+3. **CSP & security headers** — **Resolved in T-00036** (`proxy.ts` per-request nonce CSP + `/go/[code]` `script-src 'none'`).
+4. **Automated blocklist ingestion** — **Resolved in T-00036** (`/api/cron/blocklist-sync` + `blocklist_entries`).
+
+Live Supabase RLS and `curl` verification (`VERIFY.md` Scenarios 1–14) remain pending manual execution.
 
 ## Validation
-- Automated (on T-00034 PR #8): `pnpm typecheck` passed, `pnpm test:links` **11 files / 112 tests passed**, `pnpm test` **9 files / 50 tests passed**, `pnpm build` passed.
-- Live Supabase & `curl` scenarios (`VERIFY.md` Scenarios 1–14): Pending manual verification against production/staging Supabase.
+
+- **Automated (on T-00034 PR #8):**
+  - `pnpm typecheck`: passed (`tsc --noEmit`, exit `0`)
+  - `pnpm test:links`: **11 test files, 112 tests passed**
+  - `pnpm test`: **9 test files, 50 tests passed**
+  - `pnpm build`: passed
+- **Live Supabase / manual (`VERIFY.md` Scenarios 1–14):** Not yet executed against live Supabase.
 
 ## Related Documents
+
 - [`DESIGN.md`](./DESIGN.md)
 - [`openapi.yaml`](./openapi.yaml)
 - [`VERIFY.md`](./VERIFY.md)
-- [`DEPLOYMENT.md`](./DEPLOYMENT.md)
+- [`T-00035-frontend.md`](./T-00035-frontend.md)
+- [`T-00036-abuse-protection.md`](./T-00036-abuse-protection.md)
 
 ## Outcome
-T-00034 delivered the complete Next.js 16 backend, SQL schema, HTTP redirect route, and admin APIs into `upstream/master` (PR #8). Full public release remained gated on T-00035 (frontend) and T-00036 (abuse-protection blockers).
+
+T-00034 delivered the Next.js 16 Link Shortener backend, SQL migrations with RLS, `/go/[code]` redirect handler, and `/api/admin/links/*` moderation endpoints into `upstream/master` (PR #8). Public launch remained gated on T-00035 (frontend) and T-00036 (abuse protection).
