@@ -388,10 +388,10 @@ export async function syncSingleFeed(
       throw new Error(`sanity_threshold_not_met:${parsedItems.length}`);
     }
 
-    // Batch upsert in chunks of 2000 with bounded concurrency (4)
+    // Batch upsert in chunks of 1000 with bounded concurrency (2) and per-batch retry
     let upserted = 0;
-    const BATCH_SIZE = 2000;
-    const CONCURRENCY = 4;
+    const BATCH_SIZE = 1000;
+    const CONCURRENCY = 2;
     const batches: Array<Array<Record<string, unknown>>> = [];
     for (let i = 0; i < parsedItems.length; i += BATCH_SIZE) {
       batches.push(
@@ -407,22 +407,30 @@ export async function syncSingleFeed(
       );
     }
 
+    const upsertBatchWithRetry = async (batch: Array<Record<string, unknown>>) => {
+      let lastDetail = "";
+      for (let attempt = 0; attempt <= 2; attempt++) {
+        try {
+          const { error: upsertErr } = await db
+            .from("blocklist_entries")
+            .upsert(batch, { onConflict: "entry_type,value_normalized,source" });
+          if (!upsertErr) return;
+          lastDetail = [upsertErr.code, upsertErr.message].filter(Boolean).join(":");
+        } catch (err) {
+          lastDetail = err instanceof Error ? err.message : String(err);
+        }
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 300 * Math.pow(3, attempt)));
+        }
+      }
+      throw new Error(lastDetail ? `blocklist_upsert_failed:${lastDetail}` : "blocklist_upsert_failed");
+    };
+
     for (let i = 0; i < batches.length; i += CONCURRENCY) {
       const wave = batches.slice(i, i + CONCURRENCY);
-      const results = await Promise.all(
-        wave.map((batch) =>
-          db
-            .from("blocklist_entries")
-            .upsert(batch, { onConflict: "entry_type,value_normalized,source" }),
-        ),
-      );
-      for (let j = 0; j < results.length; j++) {
-        const upsertErr = results[j]?.error;
-        if (upsertErr) {
-          const detail = [upsertErr.code, upsertErr.message].filter(Boolean).join(":");
-          throw new Error(detail ? `blocklist_upsert_failed:${detail}` : "blocklist_upsert_failed");
-        }
-        upserted += wave[j].length;
+      await Promise.all(wave.map((batch) => upsertBatchWithRetry(batch)));
+      for (const batch of wave) {
+        upserted += batch.length;
       }
     }
 
