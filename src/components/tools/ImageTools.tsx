@@ -989,15 +989,55 @@ export function QrGenerator() {
             : text;
   const plainSvg = shape === "square" && corner === "square" && frame === "none" && !logo;
 
+  let qrError = "";
+  if (!value.trim()) {
+    qrError = "Enter content to generate a QR code.";
+  } else {
+    try {
+      QRCode.create(value, { errorCorrectionLevel: level });
+    } catch {
+      qrError = "This content is too long or invalid for a QR code. Please shorten or check it.";
+    }
+  }
+
   useEffect(() => {
     const c = canvasRef.current;
-    if (!c || !value.trim()) return;
-    try { drawQr(c, value, { fg, bg, size, level, shape, corner, frame, logo }); } catch { /* invalid content — keep last frame */ }
-  }, [value, fg, bg, size, level, shape, corner, frame, logo]);
+    if (!c) return;
 
-  const downloadPng = () => { const c = canvasRef.current; if (c) download(c.toDataURL("image/png"), "qr-code.png"); };
-  const downloadSvg = async () => download(new Blob([await QRCode.toString(value, { width: size, margin: 2, color: { dark: fg, light: bg }, errorCorrectionLevel: level, type: "svg" })], { type: "image/svg+xml" }), "qr-code.svg");
+    if (qrError) {
+      c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+      return;
+    }
 
+    try {
+      drawQr(c, value, { fg, bg, size, level, shape, corner, frame, logo });
+    } catch {
+      c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+    }
+  }, [value, fg, bg, size, level, shape, corner, frame, logo, qrError]);
+
+  const downloadPng = () => {
+    const c = canvasRef.current;
+    if (!c || qrError) return;
+    download(c.toDataURL("image/png"), "qr-code.png");
+  };
+
+  const downloadSvg = async () => {
+    if (qrError || !plainSvg) return;
+
+    try {
+      const svg = await QRCode.toString(value, {
+        width: size,
+        margin: 2,
+        color: { dark: fg, light: bg },
+        errorCorrectionLevel: level,
+        type: "svg",
+      });
+      download(new Blob([svg], { type: "image/svg+xml" }), "qr-code.svg");
+    } catch {
+      // Invalid content is handled by qrError.
+    }
+  };
   return (
     <Panel>
       {/* type tabs */}
@@ -1247,10 +1287,11 @@ export function QrGenerator() {
               <canvas ref={canvasRef} className="w-56 rounded-lg" aria-label="QR code preview" />
             </div>
             <div className="flex flex-wrap justify-center gap-2">
-              <DownloadBtn onClick={downloadPng}>PNG</DownloadBtn>
-              <Btn variant="ghost" onClick={() => { if (plainSvg) void downloadSvg(); }} disabled={!plainSvg}>SVG</Btn>
+              <DownloadBtn onClick={downloadPng} disabled={!!qrError}>PNG</DownloadBtn>
+              <Btn variant="ghost" onClick={() => { if (plainSvg) void downloadSvg(); }} disabled={!plainSvg || !!qrError}>SVG</Btn>
             </div>
             {!plainSvg && <p className="text-center text-xs text-[#4A4740]">SVG export is available for the classic square style without a frame or logo.</p>}
+            {qrError && <p role="alert" className="text-center text-sm text-red-700">{qrError}</p>}
             <p className="text-center text-xs text-[#4A4740]">Updates live as you type — scan it with your phone to test.</p>
             <Btn variant="ghost" onClick={() => setMode("print")}><Printer className="h-4 w-4" aria-hidden="true" />Print this design</Btn>
           </div>

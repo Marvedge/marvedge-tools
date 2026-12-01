@@ -153,12 +153,14 @@ export function Btn({
 export function DownloadBtn({
   onClick,
   children = "Download",
+  disabled = false,
 }: {
   onClick: () => void;
   children?: ReactNode;
+  disabled?: boolean;
 }) {
   return (
-    <Btn onClick={onClick}>
+    <Btn onClick={onClick} disabled={disabled}>
       <Download className="h-4 w-4" aria-hidden="true" />
       {children}
     </Btn>
