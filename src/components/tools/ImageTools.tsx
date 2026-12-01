@@ -9,7 +9,16 @@ import { loadSample } from "@/lib/samples";
 import { PresetPicker } from "@/components/tools/PresetPicker";
 
 import { fitToTarget } from "@/lib/fit-size";
-import { cornerRadii, drawModule, drawQr, type QrCorner, type QrFrame, type QrShape } from "@/lib/qr-render";
+import {
+  cornerRadii,
+  drawModule,
+  drawQr,
+  getQrContrastRatio,
+  isQrForegroundLighter,
+  type QrCorner,
+  type QrFrame,
+  type QrShape,
+} from "@/lib/qr-render";
 import { QrPrintLayout } from "./QrPrinter";
 import { QrCollage } from "./QrCollage";
 import {
@@ -1080,7 +1089,15 @@ export function QrGenerator() {
       </div>
 
       {mode === "print" ? (
-        <QrPrintLayout value={value} fg={fg} bg={bg} shape={shape} corner={corner} logo={logo} />
+        <QrPrintLayout
+          value={value}
+          fg={fg}
+          bg={bg}
+          shape={shape}
+          corner={corner}
+          logo={logo}
+          level={level}
+        />
       ) : mode === "collage" ? (
         <QrCollage value={value} fg={fg} bg={bg} shape={shape} corner={corner} logo={logo} />
       ) : (
@@ -1239,6 +1256,21 @@ export function QrGenerator() {
                         <input type="color" value={bg} onChange={(e) => setBg(e.target.value)} aria-label="Custom background color" className="h-9 w-12 cursor-pointer rounded-lg border border-[#D6CCB5]" />
                       </div>
                     </Field>
+                    {(getQrContrastRatio(fg, bg) < 4.5 ||
+                      isQrForegroundLighter(fg, bg)) && (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-3 text-sm text-[#9F2D18]"
+                      >
+                        <div className="flex items-center gap-2 font-semibold">
+                          <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                          QR colors may reduce scanning reliability.
+                        </div>
+                        <p className="mt-1">
+                          Use a darker code color and a lighter background.
+                        </p>
+                      </div>
+                    )}
                     <Field label={`Size · ${size}px`}><input type="range" min={128} max={1024} step={32} value={size} onChange={(e) => setSize(+e.target.value)} className={rangeCls} /></Field>
                   </div>
                 </div>
