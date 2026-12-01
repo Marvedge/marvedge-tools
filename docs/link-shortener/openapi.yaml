@@ -898,7 +898,7 @@ components:
       scheme: bearer
       description: Scheduled cron authentication using Authorization Bearer CRON_SECRET (fails closed 503 if unset).
 
-# T-00036 Additions (Public Reporting, Moderation State Machine, Cron & CSP Reporting)
+# T-00040 Additions (Public Reporting, Moderation State Machine, Cron & CSP Reporting)
 x-t00036-paths:
   /api/links/report:
     post:

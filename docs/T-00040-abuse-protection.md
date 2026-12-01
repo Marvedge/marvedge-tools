@@ -1,12 +1,14 @@
-# T-00036: Link Shortener Abuse Protection
+# T-00040: Link Shortener Abuse Protection
+
+> Task ID updated from `T-00036` → `T-00040` (branch `feat/t-00036-abuse-protection`).
 
 ## Status
 
-Implemented on `feat/t-00036-abuse-protection` (stacked on `feat/t-00035-link-shortener-frontend`); **pending manual & live-Supabase verification (`VERIFY.md` Scenarios 21–34) and PR review**.
+In Progress on `feat/t-00036-abuse-protection` (depends on **T-00038** PR #8 and **T-00039** PR #14); **pending manual & live-Supabase verification (`VERIFY.md` Scenarios 21–34) and PR review**.
 
 ## Context
 
-An unauthenticated link shortener is a high-value target for phishing, malware distribution, spam, SSRF/open-redirect laundering, slug enumeration, credential brute force, and DoS. Without automated abuse controls, the Link Shortener cannot ship to production. **T-00036** also resolves all four release blockers carried forward from **T-00034**:
+An unauthenticated link shortener is a high-value target for phishing, malware distribution, spam, SSRF/open-redirect laundering, slug enumeration, credential brute force, and DoS. Without automated abuse controls, the Link Shortener cannot ship to production. **T-00040** also resolves all four release blockers carried forward from **T-00038**:
 1. Rate-limit cleanup scheduler (`cleanup_rate_limits` had no caller).
 2. `/terms` and `/abuse-policy` pages.
 3. Content-Security-Policy (CSP) and security headers (`proxy.ts` + `/go/[code]`).
@@ -15,13 +17,13 @@ An unauthenticated link shortener is a high-value target for phishing, malware d
 ## Decision
 
 Implement defense-in-depth across the edge (`proxy.ts`, `/go/[code]`), application (`src/lib/links/*`), and PostgreSQL (`supabase/migrations/202611300001_abuse_protection_schema.sql`):
-- **Normalized URL safety engine + blocklist checked at creation AND redirect time:** Strict WHATWG URL parsing, SSRF/IP-literal/localhost/userinfo/non-standard port rejection, punycode `pending_review` flagging, and blocklist lookup against `blocked_domains` + `blocklist_entries` with 30s TTL cache invalidated on admin/cron updates.
+- **Normalized URL safety engine + blocklist checked at creation AND redirect time:** Strict WHATWG URL parsing, SSRF/IP-literal/localhost/userinfo/non-standard port rejection, punycode `pending_review` flagging, and indexed blocklist lookup against `blocked_domains` + `blocklist_entries` (`domain`/`domain_suffix` candidates, `value_hash` for exact URL/hash, and `ip`/`cidr`/`url_prefix`).
 - **Fail-closed vs. fail-open trade-offs:**
   - **Fail-closed on DB blocklist errors** (creation & redirect): `resolveShortLinkService` and `handleGoPostService` return `410 blocked` if `blocked_domains`/`blocklist_entries` queries fail, prioritizing user safety over availability during DB outages.
   - **Fail-closed on missing production secrets:** `CRON_SECRET` (`503`), `ADMIN_API_KEY` (`500`), `REPORTING_SESSION_SECRET`/`IP_HASH_SALT`, and `LOG_IP_SALT` throw/reject in production if unset.
   - **Fail-closed on sensitive rate-limit storage errors:** `create`, `password`, `report`, `creatorManage`, and `adminFailed` fail closed on `rate_limit_hit` errors.
   - **Fail-open external reputation (`REPUTATION_FAIL_CLOSED=false` default):** Optional Google Safe Browsing hook uses a 1500ms timeout and 60s circuit breaker so third-party outages do not halt link creation.
-- **Automated blocklist ingestion via cron:** Fixed HTTPS `FEED_REGISTRY` only (licensed/opt-in feeds; no unlicensed scraping), `CRON_SECRET` Bearer timing-safe auth, streaming `5 MiB` cap, `10s` timeout, `redirect: "manual"`, `ETag`/`304`, and `minSanityCount` guard against accidental wipes.
+- **Automated blocklist ingestion via cron:** Fixed HTTPS `FEED_REGISTRY` only (licensed/opt-in feeds; no unlicensed scraping), `CRON_SECRET` Bearer timing-safe auth, streaming `5 MiB` cap, `10s` timeout, `redirect: "manual"`, `ETag`/`304`, `minSanityCount` guard against accidental wipes, and batched concurrent upserts (`2000` rows/batch, concurrency `4`).
 - **Public reporting & admin moderation state machine:** Anti-enumeration `202` parity, UTC-day dedupe, auto-flag at `AUTO_FLAG_REPORT_THRESHOLD` (`3`) distinct verified-IP reports, strict `409` state-machine transitions, retroactive `block_domain`, and `moderation_actions` ledger.
 - **Structured redacted logging & append-only audit:** Strip CR/LF/control chars, redact passwords/tokens/cookies/Bearer/query+fragments/raw IPs, HMAC-SHA256 IP hashing (`LOG_IP_SALT`), and DB trigger preventing `UPDATE`/`DELETE` on `audit_log`.
 - **Fixed-window rate limiting & batched cleanup:** Epoch-aligned `floor()` windows trade minor boundary-burst tolerance for zero-lock single-row atomic upserts; `/api/cron/rate-limit-cleanup` bounds runtime via `cleanup_rate_limits_batch`.
@@ -31,10 +33,10 @@ Implement defense-in-depth across the edge (`proxy.ts`, `/go/[code]`), applicati
 
 ### Baseline and Gaps
 
-| Area | Before T-00036 (Baseline) | Added by T-00036 |
+| Area | Before T-00040 (Baseline) | Added by T-00040 |
 |---|---|---|
 | **URL & SSRF policy** | `validateTargetUrl` existed, but trailing-dot FQDNs (`localhost.`, `metadata.google.internal.`) bypassed host checks; no redirect-time URL re-validation (`HIGH-1`, `HIGH-3`). | `normalizeAndValidateUrl`, trailing-dot stripping, percent-encoded host / octal / hex / decimal / IPv6-mapped rejection, `isSafeRedirectUrl()` before `Location` emission. |
-| **Blocklist & reputation** | `blocked_domains` (2 `.test` seeds) + `noopReputationProvider`; `createShortLinkService` failed open on DB error (`HIGH-3`). | `blocklist_entries` (`domain`, `domain_suffix`, `url_exact`, `url_prefix`, `url_hash`, `ip`, `cidr`), 30s TTL cache, fail-closed creation & redirect rechecks, optional Safe Browsing hook, `/api/cron/blocklist-sync`. |
+| **Blocklist & reputation** | `blocked_domains` (2 `.test` seeds) + `noopReputationProvider`; `createShortLinkService` failed open on DB error (`HIGH-3`). | `blocklist_entries` (`domain`, `domain_suffix`, `url_exact`, `url_prefix`, `url_hash`, `ip`, `cidr`), indexed candidate lookups, fail-closed creation & redirect rechecks, optional Safe Browsing hook, `/api/cron/blocklist-sync`. |
 | **Reporting & moderation** | `reportLinkService` server action existed without public UI/HTTP route or retroactive domain-block state machine. | `POST /api/links/report`, `/report` UI, interstitial report links, `POST /api/admin/links/moderate`, `GET /api/admin/links/reports/[id]`, `abuse_reports`, `moderation_actions`. |
 | **Rate-limit cleanup & IP** | `cleanup_rate_limits()` had no cron caller; `getSessionKey()` fell back to `DEV_FALLBACK_SALT` in prod (`HIGH-2`); `action=continue` had no rate limit (`HIGH-3`). | `/api/cron/rate-limit-cleanup` (`cleanup_rate_limits_batch`), fail-closed `getSessionKey()` in prod, `resolve` rate limit on `action=continue`. |
 | **CSP & security headers** | No `proxy.ts`, no CSP, no `X-Frame-Options`, no `X-Content-Type-Options`. | `proxy.ts` per-request nonce CSP, `/go/[code]` `script-src 'none'` + `style-src 'nonce-...'`, HSTS, `X-Frame-Options: DENY`, `/api/security/csp-report`. |
@@ -62,8 +64,8 @@ Implement defense-in-depth across the edge (`proxy.ts`, `/go/[code]`), applicati
 |---|---|---|
 | Abuse protection schema, RLS, indexes, `cleanup_rate_limits_batch` & `audit_log` immutability trigger | `supabase/migrations/202611300001_abuse_protection_schema.sql` | `src/test/links-migration-sql.test.ts` (5 tests) |
 | URL normalization & SSRF hardening | `src/lib/links/url-policy.ts`, `src/lib/links/ip.server.ts` | `src/test/links-url-policy.test.ts` (53 tests), `links-ip.test.ts` (14 tests) |
-| Blocklist matcher (`domain`, `domain_suffix`, `url_exact`, `url_prefix`, `url_hash`, `ip`, `cidr`), 30s cache, redirect-time recheck & Safe Browsing hook | `src/lib/links/blocklist.ts`, `reputation.server.ts`, `service.server.ts` | `src/test/links-blocklist.test.ts` (26 tests), `links-redirect.test.ts` (21 tests), `links-service.test.ts` |
-| Scheduled threat-feed ingestion (`ETag`/`304`, sanity threshold, `5 MiB`/`10s` cap, `redirect: "manual"`) | `src/lib/links/blocklist-sync.server.ts`, `app/api/cron/blocklist-sync/route.ts`, `vercel.json` | `src/test/links-blocklist-sync.test.ts` (9 tests) |
+| Blocklist matcher (`domain`, `domain_suffix`, `url_exact`, `url_prefix`, `url_hash`, `ip`, `cidr`), indexed lookup, redirect-time recheck & Safe Browsing hook | `src/lib/links/blocklist.ts`, `reputation.server.ts`, `service.server.ts` | `src/test/links-blocklist.test.ts` (26 tests), `links-redirect.test.ts` (21 tests), `links-service.test.ts` |
+| Scheduled threat-feed ingestion (`ETag`/`304`, sanity threshold, `5 MiB`/`10s` cap, `redirect: "manual"`, concurrent batched upserts) | `src/lib/links/blocklist-sync.server.ts`, `app/api/cron/blocklist-sync/route.ts`, `vercel.json` | `src/test/links-blocklist-sync.test.ts` (9 tests) |
 | Public reporting endpoint (`POST /api/links/report`), anti-enumeration, dedupe & `/report` UI | `src/lib/links/reporting.server.ts`, `app/api/links/report/route.ts`, `app/report/page.tsx`, `src/components/tools/link-shortener/ReportAbuseForm.tsx` | `src/test/links-reporting-api.test.ts` (5 tests) |
 | Admin moderation state machine, report detail & retroactive `block_domain` | `src/lib/links/admin.server.ts`, `app/api/admin/links/moderate/route.ts`, `app/api/admin/links/reports/[id]/route.ts` | `src/test/links-admin.test.ts` (19 tests), `links-moderation.test.ts` (3 tests) |
 | Redacted structured logging, HMAC IP hash & retention purge cron | `src/lib/links/audit-log.server.ts`, `app/api/cron/audit-cleanup/route.ts` | `src/test/links-audit-log.test.ts` (9 tests) |
@@ -75,7 +77,7 @@ Implement defense-in-depth across the edge (`proxy.ts`, `/go/[code]`), applicati
 
 All tables in `202611300001_abuse_protection_schema.sql` enable **Row-Level Security (RLS)**, `REVOKE ALL` from `PUBLIC`/`anon`/`authenticated`, and `GRANT ALL` to `service_role` only:
 - `blocklist_entries`: `id`, `entry_type` (`domain|domain_suffix|url_exact|url_prefix|ip|cidr|url_hash`), `value_normalized`, `value_hash`, `source`, `category`, `severity`, `added_at`, `expires_at`, `active`, `UNIQUE(entry_type, value_normalized, source)`.
-- `blocklist_sync_runs`: `id`, `source`, `started_at`, `finished_at`, `status`, `fetched_count`, `inserted_count`, `deactivated_count`, `etag`, `last_modified`, `error`.
+- `blocklist_sync_runs`: `id`, `source`, `started_at`, `finished_at`, `status`, `fetched`, `inserted`, `updated`, `removed`, `etag`, `last_modified`, `error`.
 - `abuse_reports`: `id`, `short_link_id`, `code`, `reason`, `details`, `reporter_contact`, `reporter_ip_hash`, `reporter_session_hash`, `day_bucket`, `status` (`open|triaged|resolved_actioned|resolved_dismissed|duplicate`), `created_at`, `updated_at`.
 - `moderation_actions`: `id`, `short_link_id`, `code`, `report_id`, `action`, `previous_status`, `new_status`, `reason`, `actor`, `created_at`.
 - `audit_log` (**append-only**): `id`, `created_at`, `request_id`, `event_type`, `actor_type`, `actor_id`, `ip_hash`, `link_id`, `target_host`, `outcome`, `metadata` (JSONB). Protected by DB trigger `prevent_audit_log_mutation()` blocking `UPDATE` and `DELETE`.
@@ -127,12 +129,12 @@ All tables in `202611300001_abuse_protection_schema.sql` enable **Row-Level Secu
 
 ## Related Documents
 
-- [`DESIGN.md`](./DESIGN.md)
-- [`openapi.yaml`](./openapi.yaml)
-- [`VERIFY.md`](./VERIFY.md)
-- [`T-00034-backend.md`](./T-00034-backend.md)
-- [`T-00035-frontend.md`](./T-00035-frontend.md)
+- [`DESIGN.md`](./link-shortener/DESIGN.md)
+- [`openapi.yaml`](./link-shortener/openapi.yaml)
+- [`VERIFY.md`](./link-shortener/VERIFY.md)
+- [`T-00038-backend.md`](./T-00038-backend.md)
+- [`T-00039-frontend.md`](./T-00039-frontend.md)
 
 ## Outcome
 
-T-00036 resolves all security and abuse-protection blockers for the Link Shortener with defense-in-depth across URL validation, fail-closed blocklist enforcement, licensed threat-feed ingestion, public reporting/moderation, redacted append-only auditing, rate-limit cleanup, nonce CSP, and policy pages. Link Shortener launches last (in **T-00041**) after manual verification passes.
+T-00040 resolves all security and abuse-protection blockers for the Link Shortener with defense-in-depth across URL validation, fail-closed blocklist enforcement, licensed threat-feed ingestion, public reporting/moderation, redacted append-only auditing, rate-limit cleanup, nonce CSP, and policy pages.

@@ -1,8 +1,10 @@
-# T-00034: Link Shortener Backend & Security Migration
+# T-00038: Link Shortener Backend & Security Migration
+
+> Task ID updated from `T-00034` → `T-00038` (architecture design `T-00033` → `T-00037`, PR #7 merged).
 
 ## Status
 
-Merged into `upstream/master` via **PR #8** (`c335908` from `Meera2906/feat/t-00034-link-shortener-backend`). Live Supabase manual checks (`VERIFY.md` Scenarios 1–14) remain pending against staging/production; the four release blockers handed to **T-00036** are now implemented on `feat/t-00036-abuse-protection`.
+Completed and merged into `upstream/master` via **PR #8** (`c335908` from `Meera2906/feat/t-00034-link-shortener-backend`). Live Supabase manual checks (`VERIFY.md` Scenarios 1–14) remain pending against staging/production; the four release blockers handed to **T-00040** (formerly `T-00036`) are now implemented on `feat/t-00036-abuse-protection`.
 
 ## Context
 
@@ -16,9 +18,9 @@ Keep the framework-agnostic security and service layer (`src/lib/links/*.ts`) in
 
 | Item | Where (file/route/migration) | Test evidence |
 |---|---|---|
-| Core schema, RLS, indexes & RPC hardening (`short_links`, `link_reports`, `blocked_domains`, `rate_limits`, `rate_limit_hit`, `register_click`, `submit_link_report`, `admin_restore_link`, `cleanup_rate_limits`) | `supabase/migrations/202611260001_create_short_links.sql`, `202611260002_harden_short_links.sql`, `202611260003_fix_rate_limit_window.sql` | `pnpm test:links` (service/ratelimit/redirect suites) |
+| Supabase migrations & RLS (`short_links`, `link_reports`, `blocked_domains`, `rate_limits`, `rate_limit_hit`, `register_click`, `submit_link_report`, `admin_restore_link`, `cleanup_rate_limits`) | `supabase/migrations/202611260001_create_short_links.sql`, `202611260002_harden_short_links.sql`, `202611260003_fix_rate_limit_window.sql` | `pnpm test:links` (service/ratelimit/redirect suites) |
 | Server-only Supabase service-role client | `src/lib/supabase/admin.ts` | `pnpm build` & `pnpm test:links` |
-| Link creation, resolution, expiry & status lifecycle | `src/lib/links/service.server.ts`, `src/lib/links/slug.ts`, `src/lib/links/reserved.ts`, `src/lib/links/token.ts` | `src/test/links-service.test.ts`, `links-slug.test.ts`, `links-reserved.test.ts`, `links-token.test.ts` |
+| Link service, slug, reserved slugs & creator token | `src/lib/links/service.server.ts`, `src/lib/links/slug.ts`, `src/lib/links/reserved.ts`, `src/lib/links/token.ts` | `src/test/links-service.test.ts`, `links-slug.test.ts`, `links-reserved.test.ts`, `links-token.test.ts` |
 | Password hashing (`scrypt`, `N=16384`) & attempt lockout | `src/lib/links/password.ts`, `src/lib/links/service.server.ts` | `src/test/links-password.test.ts` (5 tests) |
 | URL safety checks & domain blocklist | `src/lib/links/url-policy.ts`, `src/lib/links/blocklist.ts` | `src/test/links-url-policy.test.ts`, `links-blocklist.test.ts` |
 | Fixed-window atomic rate limiting & IP hashing | `src/lib/links/ratelimit.server.ts`, `src/lib/links/ip.server.ts` | `src/test/links-ratelimit.test.ts`, `links-ip.test.ts` |
@@ -35,21 +37,21 @@ Keep the framework-agnostic security and service layer (`src/lib/links/*.ts`) in
   1. `supabase/migrations/202611260001_create_short_links.sql`
   2. `supabase/migrations/202611260002_harden_short_links.sql`
   3. `supabase/migrations/202611260003_fix_rate_limit_window.sql`
-  4. (Followed by `202611300001_abuse_protection_schema.sql` in T-00036)
+  4. (Followed by `202611300001_abuse_protection_schema.sql` in **T-00040**)
 
 ## Residual Risks and Follow-ups
 
-The four release blockers identified in T-00034 were handed to **T-00036** and resolved on `feat/t-00036-abuse-protection`:
-1. **Rate-limit cleanup scheduler** — **Resolved in T-00036** (`/api/cron/rate-limit-cleanup` + `cleanup_rate_limits_batch`).
-2. **Terms & Abuse Policy pages** — **Resolved in T-00036** (`/terms` and `/abuse-policy`).
-3. **CSP & security headers** — **Resolved in T-00036** (`proxy.ts` per-request nonce CSP + `/go/[code]` `script-src 'none'`).
-4. **Automated blocklist ingestion** — **Resolved in T-00036** (`/api/cron/blocklist-sync` + `blocklist_entries`).
+The four release blockers identified in **T-00038** were handed to **T-00040** and resolved on `feat/t-00036-abuse-protection`:
+1. **Rate-limit cleanup scheduler** — **Resolved in T-00040** (`/api/cron/rate-limit-cleanup` + `cleanup_rate_limits_batch`).
+2. **Terms & Abuse Policy pages** — **Resolved in T-00040** (`/terms` and `/abuse-policy`).
+3. **CSP & security headers** — **Resolved in T-00040** (`proxy.ts` per-request nonce CSP + `/go/[code]` `script-src 'none'`).
+4. **Automated blocklist ingestion** — **Resolved in T-00040** (`/api/cron/blocklist-sync` + `blocklist_entries`).
 
 Live Supabase RLS and `curl` verification (`VERIFY.md` Scenarios 1–14) remain pending manual execution.
 
 ## Validation
 
-- **Automated (on T-00034 PR #8):**
+- **Automated (on T-00038 PR #8):**
   - `pnpm typecheck`: passed (`tsc --noEmit`, exit `0`)
   - `pnpm test:links`: **11 test files, 112 tests passed**
   - `pnpm test`: **9 test files, 50 tests passed**
@@ -58,12 +60,12 @@ Live Supabase RLS and `curl` verification (`VERIFY.md` Scenarios 1–14) remain 
 
 ## Related Documents
 
-- [`DESIGN.md`](./DESIGN.md)
-- [`openapi.yaml`](./openapi.yaml)
-- [`VERIFY.md`](./VERIFY.md)
-- [`T-00035-frontend.md`](./T-00035-frontend.md)
-- [`T-00036-abuse-protection.md`](./T-00036-abuse-protection.md)
+- [`DESIGN.md`](./link-shortener/DESIGN.md)
+- [`openapi.yaml`](./link-shortener/openapi.yaml)
+- [`VERIFY.md`](./link-shortener/VERIFY.md)
+- [`T-00039-frontend.md`](./T-00039-frontend.md)
+- [`T-00040-abuse-protection.md`](./T-00040-abuse-protection.md)
 
 ## Outcome
 
-T-00034 delivered the Next.js 16 Link Shortener backend, SQL migrations with RLS, `/go/[code]` redirect handler, and `/api/admin/links/*` moderation endpoints into `upstream/master` (PR #8). Public launch remained gated on T-00035 (frontend) and T-00036 (abuse protection).
+T-00038 delivered the Next.js 16 Link Shortener backend, SQL migrations with RLS, `/go/[code]` redirect handler, and `/api/admin/links/*` moderation endpoints into `upstream/master` (PR #8). Public launch remained gated on T-00039 (frontend, PR #14) and T-00040 (abuse protection).

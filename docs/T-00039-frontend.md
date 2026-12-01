@@ -1,12 +1,14 @@
-# T-00035: Link Shortener Frontend & Creator Dashboard
+# T-00039: Link Shortener Frontend & Creator Dashboard
+
+> Task ID updated from `T-00035` → `T-00039`.
 
 ## Status
 
-Implemented and pushed on `origin/feat/t-00035-link-shortener-frontend` (`0e72ffb`); **PR pending merge into `master`**. Depends on **T-00034** (merged in PR #8). Serves as the base branch for **T-00036**.
+Completed and merged via **PR #14** (`https://github.com/Marvedge/marvedge-tools/pull/14`, from `feat/t-00035-link-shortener-frontend`). Depends on **T-00038** (PR #8 merged). **T-00040** security and abuse-protection requirements remain the final release gate.
 
 ## Context
 
-Accountless users creating short links needed an immediate way to capture their one-time creator token, manage their created links from the same browser without authentication accounts, inspect click counts or download QR codes, and get inline feedback when entering a wrong password on `/go/[code]`.
+Accountless users creating short links needed an immediate way to receive their one-time creator token, manage their created links from the same browser without accounts, inspect click statistics or download QR codes, import creator keys across devices, and get inline feedback when entering an incorrect password on `/go/[code]`.
 
 ## Decision
 
@@ -25,17 +27,17 @@ Port the creator token notice, `localStorage`-backed device dashboard (`mrv_crea
 
 ## Configuration and Operations
 
-- No new environment variables or SQL migrations beyond **T-00034**.
+- No new environment variables or SQL migrations beyond **T-00038**.
 - Creator tokens are persisted client-side in `localStorage` under `mrv_creator_links`; lost tokens cannot be recovered by the server.
 
 ## Residual Risks and Follow-ups
 
-- `localStorage` token storage is sensitive to XSS on the same origin; mitigated by strict per-request nonce CSP and `script-src 'none'` on `/go/[code]` implemented in **T-00036**.
+- `localStorage` token storage is sensitive to XSS on the same origin; mitigated by strict per-request nonce CSP and `script-src 'none'` on `/go/[code]` implemented in **T-00040**.
 - Browser UI walkthrough Scenarios 15–20 in `VERIFY.md` remain pending manual confirmation.
 
 ## Validation
 
-- **Automated (on `feat/t-00035-link-shortener-frontend`):**
+- **Automated (on T-00039 PR #14):**
   - `pnpm typecheck`: passed (`tsc --noEmit`, exit `0`)
   - `pnpm test:links`: **11 test files, 112 tests passed**
   - `pnpm test`: **10 test files, 68 tests passed** (includes `18` tests in `src/test/links-ui-helpers.test.ts`)
@@ -44,12 +46,12 @@ Port the creator token notice, `localStorage`-backed device dashboard (`mrv_crea
 
 ## Related Documents
 
-- [`DESIGN.md`](./DESIGN.md)
-- [`openapi.yaml`](./openapi.yaml)
-- [`VERIFY.md`](./VERIFY.md)
-- [`T-00034-backend.md`](./T-00034-backend.md)
-- [`T-00036-abuse-protection.md`](./T-00036-abuse-protection.md)
+- [`DESIGN.md`](./link-shortener/DESIGN.md)
+- [`openapi.yaml`](./link-shortener/openapi.yaml)
+- [`VERIFY.md`](./link-shortener/VERIFY.md)
+- [`T-00038-backend.md`](./T-00038-backend.md)
+- [`T-00040-abuse-protection.md`](./T-00040-abuse-protection.md)
 
 ## Outcome
 
-T-00035 delivered the client-side Link Shortener UX, one-time creator token notice, device-scoped dashboard (copy, import, disable/re-enable, expiry, password, forget, click stats, QR download), and inline `401` password retry flow on `feat/t-00035-link-shortener-frontend`.
+T-00039 delivered and merged the client-side Link Shortener UX, one-time creator token notice, device-scoped dashboard (copy, import, disable/re-enable, expiry, password, forget, click stats, QR download), and inline `401` password retry flow (PR #14).
