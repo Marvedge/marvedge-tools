@@ -60,6 +60,23 @@ function stripWww(host: string): string {
   return host.startsWith("www.") ? host.slice(4) : host;
 }
 
+/**
+ * Returns the normalized host and all parent-domain suffixes (with and without `www.`)
+ * for indexed blocklist_entries lookup.
+ */
+export function getDomainCandidates(rawHost: string): string[] {
+  const norm = normalizeDomain(rawHost);
+  if (!norm) return [];
+  const candidates = new Set<string>();
+  for (const h of [norm, stripWww(norm)]) {
+    const parts = h.split(".").filter(Boolean);
+    for (let i = 0; i < parts.length; i++) {
+      candidates.add(parts.slice(i).join("."));
+    }
+  }
+  return Array.from(candidates);
+}
+
 function parseIPv4ToInt(ip: string): number | null {
   const parts = ip.split(".");
   if (parts.length !== 4) return null;
@@ -89,7 +106,7 @@ function matchIPv4Cidr(ip: string, cidr: string): boolean {
 /**
  * Normalizes a URL for exact/prefix comparison (lowercase scheme+host, strip trailing dot & default port).
  */
-function normalizeTargetForBlocklist(rawUrl: string): { url: string; host: string; hash: string } {
+export function normalizeTargetForBlocklist(rawUrl: string): { url: string; host: string; hash: string } {
   try {
     const parsed = new URL(rawUrl);
     const host = normalizeDomain(parsed.hostname);

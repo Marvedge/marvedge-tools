@@ -388,48 +388,81 @@ export async function syncSingleFeed(
       throw new Error(`sanity_threshold_not_met:${parsedItems.length}`);
     }
 
-    // Batch upsert in chunks of 500
+    // Batch upsert in chunks of 2000 with bounded concurrency (4)
     let upserted = 0;
-    const BATCH_SIZE = 500;
+    const BATCH_SIZE = 2000;
+    const CONCURRENCY = 4;
+    const batches: Array<Array<Record<string, unknown>>> = [];
     for (let i = 0; i < parsedItems.length; i += BATCH_SIZE) {
-      const batch = parsedItems.slice(i, i + BATCH_SIZE).map((item) => ({
-        entry_type: item.entry_type,
-        value_normalized: item.value_normalized,
-        value_hash: item.value_hash,
-        source: feed.id,
-        category: feed.category,
-        severity: feed.severity,
-        active: true,
-      }));
-      const { error: upsertErr } = await db
-        .from("blocklist_entries")
-        .upsert(batch, { onConflict: "entry_type,value_normalized,source" });
-      if (upsertErr) {
-        throw new Error("blocklist_upsert_failed");
+      batches.push(
+        parsedItems.slice(i, i + BATCH_SIZE).map((item) => ({
+          entry_type: item.entry_type,
+          value_normalized: item.value_normalized,
+          value_hash: item.value_hash,
+          source: feed.id,
+          category: feed.category,
+          severity: feed.severity,
+          active: true,
+        })),
+      );
+    }
+
+    for (let i = 0; i < batches.length; i += CONCURRENCY) {
+      const wave = batches.slice(i, i + CONCURRENCY);
+      const results = await Promise.all(
+        wave.map((batch) =>
+          db
+            .from("blocklist_entries")
+            .upsert(batch, { onConflict: "entry_type,value_normalized,source" }),
+        ),
+      );
+      for (let j = 0; j < results.length; j++) {
+        const upsertErr = results[j]?.error;
+        if (upsertErr) {
+          const detail = [upsertErr.code, upsertErr.message].filter(Boolean).join(":");
+          throw new Error(detail ? `blocklist_upsert_failed:${detail}` : "blocklist_upsert_failed");
+        }
+        upserted += wave[j].length;
       }
-      upserted += batch.length;
     }
 
     // Deactivate stale entries for this source no longer present in the feed
     let removed = 0;
     try {
       const activeSet = new Set(parsedItems.map((p) => `${p.entry_type}:${p.value_normalized}`));
-      const { data: existingRows } = await db
-        .from("blocklist_entries")
-        .select("id, entry_type, value_normalized")
-        .eq("source", feed.id)
-        .eq("active", true);
-      const staleIds = (existingRows ?? [])
-        .filter(
-          (r: { id: string; entry_type: string; value_normalized: string }) =>
-            !activeSet.has(`${r.entry_type}:${r.value_normalized}`),
-        )
-        .map((r: { id: string }) => r.id);
-
-      if (staleIds.length > 0) {
-        await db.from("blocklist_entries").update({ active: false }).in("id", staleIds);
-        removed = staleIds.length;
+      const existingRows: Array<{ id: string; entry_type: string; value_normalized: string }> = [];
+      const PAGE_SIZE = 1000;
+      for (let offset = 0; ; offset += PAGE_SIZE) {
+        const query = db
+          .from("blocklist_entries")
+          .select("id, entry_type, value_normalized")
+          .eq("source", feed.id)
+          .eq("active", true);
+        const { data: pageRows } =
+          typeof query.range === "function"
+            ? await query.range(offset, offset + PAGE_SIZE - 1)
+            : await query;
+        const rows = (pageRows ?? []) as Array<{
+          id: string;
+          entry_type: string;
+          value_normalized: string;
+        }>;
+        existingRows.push(...rows);
+        if (typeof query.range !== "function" || rows.length < PAGE_SIZE) {
+          break;
+        }
       }
+
+      const staleIds = existingRows
+        .filter((r) => !activeSet.has(`${r.entry_type}:${r.value_normalized}`))
+        .map((r) => r.id);
+
+      const DEACTIVATE_CHUNK = 200;
+      for (let i = 0; i < staleIds.length; i += DEACTIVATE_CHUNK) {
+        const chunk = staleIds.slice(i, i + DEACTIVATE_CHUNK);
+        await db.from("blocklist_entries").update({ active: false }).in("id", chunk);
+      }
+      removed = staleIds.length;
     } catch {
       // Non-fatal stale deactivation error
     }

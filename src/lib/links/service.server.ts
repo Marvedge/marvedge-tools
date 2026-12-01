@@ -10,9 +10,10 @@ import { generateUniqueSlug } from "./slug";
 import { hashPassword, verifyPassword } from "./password";
 import { generateCreatorToken, verifyCreatorToken } from "./token";
 import {
+  getDomainCandidates,
   isBlockedHost,
   matchBlocklist,
-  sharedBlocklistCache,
+  normalizeTargetForBlocklist,
   type BlocklistEntry,
   type UrlReputationProvider,
 } from "./blocklist";
@@ -110,9 +111,49 @@ async function checkTargetBlocklist(
       return { ok: true, blocked: true };
     }
 
-    // Check structured blocklist_entries (using short-TTL cache in production when !deps?.db)
-    let entries: BlocklistEntry[] | null = !deps?.db ? sharedBlocklistCache.get() : null;
-    if (!entries) {
+    // Check structured blocklist_entries.
+    // In production (!deps?.db), query indexed candidates directly so large threat feeds
+    // (100k+ rows) are never truncated by PostgREST's 1,000-row default page limit.
+    let entries: BlocklistEntry[] | null = null;
+    if (!deps?.db) {
+      const domainCandidates = getDomainCandidates(target.host);
+      const { hash: urlHash } = normalizeTargetForBlocklist(target.url);
+      const selectCols =
+        "entry_type, value_normalized, value_hash, source, category, severity, active, expires_at";
+
+      const [domainRes, urlHashRes, otherRes] = await Promise.all([
+        domainCandidates.length > 0
+          ? db
+              .from("blocklist_entries")
+              .select(selectCols)
+              .eq("active", true)
+              .in("entry_type", ["domain", "domain_suffix"])
+              .in("value_normalized", domainCandidates)
+          : Promise.resolve({ data: [], error: null }),
+        db
+          .from("blocklist_entries")
+          .select(selectCols)
+          .eq("active", true)
+          .eq("value_hash", urlHash)
+          .in("entry_type", ["url_exact", "url_hash"]),
+        db
+          .from("blocklist_entries")
+          .select(selectCols)
+          .eq("active", true)
+          .in("entry_type", ["url_prefix", "ip", "cidr"])
+          .limit(1000),
+      ]);
+
+      if (domainRes.error || urlHashRes.error || otherRes.error) {
+        return { ok: false };
+      }
+
+      entries = [
+        ...(domainRes.data ?? []),
+        ...(urlHashRes.data ?? []),
+        ...(otherRes.data ?? []),
+      ] as BlocklistEntry[];
+    } else {
       try {
         const { data: entryRows, error: entriesErr } = await db
           .from("blocklist_entries")
@@ -123,9 +164,6 @@ async function checkTargetBlocklist(
           return { ok: false };
         }
         entries = (entryRows ?? []) as BlocklistEntry[];
-        if (!deps?.db) {
-          sharedBlocklistCache.set(entries);
-        }
       } catch (err) {
         // Unit-test mock DBs that only implement blocked_domains throw "Unexpected table"
         const msg = err instanceof Error ? err.message : "";
