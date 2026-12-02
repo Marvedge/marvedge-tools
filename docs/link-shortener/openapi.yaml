@@ -893,3 +893,55 @@ components:
       in: header
       name: x-tanstack-csrf-token
       description: Global TanStack Start CSRF token attached by client middleware for browser RPCs.
+    cronBearer:
+      type: http
+      scheme: bearer
+      description: Scheduled cron authentication using Authorization Bearer CRON_SECRET (fails closed 503 if unset).
+
+# T-00040 Additions (Public Reporting, Moderation State Machine, Cron & CSP Reporting)
+x-t00036-paths:
+  /api/links/report:
+    post:
+      tags: [reports]
+      summary: Public abuse report submission (anti-enumeration 202)
+      description: Accepts slug or short URL, validates Origin/body size (16 KiB)/Turnstile/honeypot, applies per-IP and per-link rate limits, and returns uniform 202 Accepted.
+      responses:
+        "202":
+          description: Uniform non-oracle acceptance response
+        "400":
+          description: Validation or CAPTCHA failure
+        "403":
+          description: Cross-origin or unverified client
+        "413":
+          description: Payload exceeds 16 KiB
+        "429":
+          description: Rate limit exceeded (includes Retry-After header)
+  /api/admin/links/reports/{id}:
+    get:
+      tags: [admin]
+      security: [{ adminApiKey: [] }]
+      summary: Get single abuse report and safe link metadata (hashes stripped)
+  /api/admin/links/moderate:
+    post:
+      tags: [admin]
+      security: [{ adminApiKey: [] }]
+      summary: State-machine link moderation (disable_link, block_link, block_domain, restore, reject_report)
+  /api/cron/blocklist-sync:
+    get:
+      tags: [admin]
+      security: [{ cronBearer: [] }]
+      summary: Scheduled threat-feed ingestion into blocklist_entries
+  /api/cron/rate-limit-cleanup:
+    get:
+      tags: [admin]
+      security: [{ cronBearer: [] }]
+      summary: Scheduled bounded batch cleanup of expired rate_limits rows
+  /api/cron/audit-cleanup:
+    get:
+      tags: [admin]
+      security: [{ cronBearer: [] }]
+      summary: Scheduled retention purge of aged resolved reports and sync runs
+  /api/security/csp-report:
+    post:
+      tags: [reports]
+      summary: Rate-limited CSP violation reporting endpoint (8 KiB cap)

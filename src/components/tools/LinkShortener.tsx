@@ -14,7 +14,7 @@ import {
 import QRCode from "qrcode";
 import { createShortLink } from "@/lib/links.functions";
 import { CopyBtn, ErrorNote, Field, Panel, inputCls } from "./ui";
-import { formatLinkError } from "./link-shortener/links-ui-helpers";
+import { formatSafeCreateError } from "./link-shortener/links-ui-helpers";
 import { useCreatorLinks } from "./link-shortener/useCreatorLinks";
 import { CreatorTokenNotice } from "./link-shortener/CreatorTokenNotice";
 import { CreatorLinkManager } from "./link-shortener/CreatorLinkManager";
@@ -104,7 +104,7 @@ export function LinkShortener() {
         },
       });
       if (!r.ok) {
-        return setErr(formatLinkError(r.error, r.retryAfter));
+        return setErr(formatSafeCreateError(r.error, r.retryAfter));
       }
       const formattedExpiry = expiresAt
         ? `Expires ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(expiresAt))}`
@@ -123,7 +123,7 @@ export function LinkShortener() {
         setLatestNotice({ token: r.creatorToken, code: r.code });
       }
     } catch (e) {
-      setErr(formatLinkError(e instanceof Error ? e.message : "server_error"));
+      setErr(formatSafeCreateError(e instanceof Error ? e.message : "server_error"));
     } finally {
       setBusy(false);
     }
@@ -161,6 +161,18 @@ export function LinkShortener() {
           {busy ? "Shortening…" : "Shorten Now"}
         </button>
       </div>
+
+      <p className="text-xs text-[#4A4740]">
+        By shortening a link, you agree to our{" "}
+        <a href="/terms" className="underline hover:text-[#000000]">
+          Terms of Service
+        </a>{" "}
+        and{" "}
+        <a href="/abuse-policy" className="underline hover:text-[#000000]">
+          Abuse Policy
+        </a>
+        .
+      </p>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {OPTS.map(({ id, label, Icon }) => (
@@ -296,6 +308,21 @@ export function LinkShortener() {
         onAddManual={addLink}
         onUpdateStored={updateStoredLink}
       />
+
+      <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[#D6CCB5]/70 pt-4 text-xs text-[#4A4740]">
+        <span>Short links are subject to automated safety and abuse checks.</span>
+        <div className="flex items-center gap-4">
+          <a href="/report" className="underline hover:text-[#000000]">
+            Report Abuse
+          </a>
+          <a href="/abuse-policy" className="underline hover:text-[#000000]">
+            Abuse Policy
+          </a>
+          <a href="/terms" className="underline hover:text-[#000000]">
+            Terms
+          </a>
+        </div>
+      </footer>
     </Panel>
   );
 }

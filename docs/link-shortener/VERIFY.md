@@ -2,7 +2,7 @@
 
 This guide documents automated test verification, manual `curl.exe -i` procedures to validate the HTTP 302 redirect route (`app/go/[code]/route.ts`), status codes, response headers, security controls, and the administrative moderation API (`/api/admin/links/*`).
 
-> **Note:** Browser UI verification scenarios (creator token notice, local storage manager, QR download) are documented on the frontend branch (`feat/t-00035-link-shortener-frontend`).
+> **Note:** Browser UI verification scenarios (creator token notice, local storage manager, QR download) were implemented in T-00039 (PR #14, `feat/t-00035-link-shortener-frontend`).
 
 ---
 
@@ -557,11 +557,137 @@ The following procedures verify the interactive client-side creator management d
 
 ---
 
-## 6. T-00036 Release Blockers (Not Yet Implemented)
+## 6. T-00040 Abuse Protection Verification Scenarios
 
-The following items must be resolved before general public release:
+> **Pre-check:** Ensure `202611300001_abuse_protection_schema.sql` is applied, `.env.local` has `ADMIN_API_KEY`, `CRON_SECRET`, `LOG_IP_SALT`, `IP_HASH_SALT`, `PUBLIC_SITE_URL`, and `pnpm dev` (or `pnpm start`) is running at `http://localhost:3000`.
 
-1. **Rate-limit cleanup scheduler:** Configure `pg_cron` (recommended: `SELECT cron.schedule('prune-rate-limits', '0 * * * *', $$DELETE FROM public.rate_limit_counters WHERE window_end < now() - interval '1 hour';$$);`) or a scheduled serverless function to prune expired `rate_limit_counters` rows.
-2. **Legal / Abuse pages:** Implement `/terms` and `/abuse-policy` routes linked from redirect interstitials.
-3. **CSP headers:** Add strict `Content-Security-Policy` headers on inline HTML pages rendered by `app/go/[code]/route.ts`.
-4. **Automated blocklist feed:** Currently domains are added/removed manually via `/api/admin/links/blocked-domains`.
+### Scenario 21: Blocked Domain Rejected at Creation (Uniform Non-Oracle Error)
+- **Preconditions:** `malware-example.test` exists in `blocked_domains` / `blocklist_entries`.
+- **Steps:** Open `http://localhost:3000/link-shortener`, enter `https://sub.malware-example.test/payload`, click **Shorten Now**.
+- **Expected result:** Uniform error banner: `"This destination URL is invalid or cannot be shortened."` (no blocklist oracle); `audit_log` records `link.blocked_at_creation`.
+
+### Scenario 22: Redirect-Time Blocklist Recheck (Domain Blocked After Link Creation)
+- **Preconditions:** Create an active link `<CODE>` pointing to `https://new-evil.example/a`.
+- **Steps:**
+  ```powershell
+  curl.exe -i -X POST "http://localhost:3000/api/admin/links/blocked-domains" `
+    -H "x-admin-api-key: <ADMIN_API_KEY>" -H "Content-Type: application/json" `
+    -d '{\"domain\":\"new-evil.example\",\"source\":\"manual\"}'
+  curl.exe -i "http://localhost:3000/go/<CODE>"
+  ```
+- **Expected result:** `GET /go/<CODE>` immediately returns `410 Gone` (`Link Removed`) with no target URL leakage.
+
+### Scenario 23: Scheme, IP, Localhost, Userinfo, Punycode & Shortener-Chain Rejection
+- **Preconditions:** `BLOCK_SHORTENER_CHAINS=true` in `.env.local` (optional for chain test).
+- **Steps:** Attempt to shorten `javascript:alert(1)`, `http://127.0.0.1/`, `http://169.254.169.254/`, `http://localhost./`, `https://user:pass@example.com/`, `https://bit.ly/abc`, and `https://xn--e1afmkfd.xn--p1ai/`.
+- **Expected result:** First 6 are rejected with the uniform error; `xn--...` punycode link is created with `status = 'pending_review'` and shows the interstitial warning on `GET /go/<code>`.
+
+### Scenario 24: Public Report Submission, Dedupe & Rate Limit
+- **Preconditions:** Active link `<CODE>`.
+- **Steps:**
+  ```powershell
+  curl.exe -i -X POST "http://localhost:3000/api/links/report" `
+    -H "Origin: http://localhost:3000" -H "Content-Type: application/json" `
+    -d '{\"target\":\"http://localhost:3000/go/<CODE>\",\"reason\":\"phishing\",\"details\":\"Test\"}'
+  # Repeat with same IP & non-existent slug:
+  curl.exe -i -X POST "http://localhost:3000/api/links/report" `
+    -H "Origin: http://localhost:3000" -H "Content-Type: application/json" `
+    -d '{\"target\":\"non-existent-slug-999\",\"reason\":\"phishing\"}'
+  ```
+- **Expected result:** Both return identical `202 Accepted` JSON (`{"ok":true,"message":"Thank you. If this link exists, your report has been queued for review."}`). Exceeding per-link/per-IP limit returns `429 Too Many Requests` with `Retry-After`.
+
+### Scenario 25: Auto-Disable Threshold (`AUTO_FLAG_REPORT_THRESHOLD`)
+- **Preconditions:** Active link `<CODE>`, `AUTO_FLAG_REPORT_THRESHOLD=3`.
+- **Steps:** Submit reports from 3 distinct verified IPs (`x-nf-client-connection-ip: 203.0.113.1`, `.2`, `.3`).
+- **Expected result:** On the 3rd distinct verified report, `short_links.status` transitions to `pending_review` and `GET /go/<CODE>` displays the interstitial warning.
+
+### Scenario 26: Admin Takedown, Restore & Retroactive Domain Block
+- **Preconditions:** Multiple active links pointing to `campaign.example` (`<CODE_1>`, `<CODE_2>`).
+- **Steps:**
+  ```powershell
+  # Block domain retroactively
+  curl.exe -i -X POST "http://localhost:3000/api/admin/links/moderate" `
+    -H "x-admin-api-key: <ADMIN_API_KEY>" -H "Content-Type: application/json" `
+    -d '{\"code\":\"<CODE_1>\",\"action\":\"block_domain\",\"reason\":\"Confirmed phishing\"}'
+  # Restore single link
+  curl.exe -i -X POST "http://localhost:3000/api/admin/links/moderate" `
+    -H "x-admin-api-key: <ADMIN_API_KEY>" -H "Content-Type: application/json" `
+    -d '{\"code\":\"<CODE_1>\",\"action\":\"restore\",\"reason\":\"False positive\"}'
+  ```
+- **Expected result:** Both `<CODE_1>` and `<CODE_2>` transition to `blocked`, `campaign.example` is added to `blocklist_entries` (`source='manual'`), and illegal transitions (e.g. `blocked` → `disabled`) return `409 Conflict`.
+
+### Scenario 27: Takedown Page Content & Creator Cannot Re-Enable Blocked Link
+- **Preconditions:** `<CODE>` has `status = 'blocked'`.
+- **Steps:** Visit `http://localhost:3000/go/<CODE>` and view `<CODE>` in `Manage Your Short Links` on `/link-shortener`.
+- **Expected result:** `/go/<CODE>` returns `410` with neutral `"Link Removed"` HTML (no target URL leaked, `Cache-Control: private, no-store`). Creator dashboard shows red **Blocked** banner with **Enable**, **Edit Expiry**, and **Password** disabled.
+
+### Scenario 28: Blocklist Sync Cron (`/api/cron/blocklist-sync`)
+- **Preconditions:** `CRON_SECRET` set in `.env.local`.
+- **Steps:**
+  ```powershell
+  # Unauthorized -> 401
+  curl.exe -i "http://localhost:3000/api/cron/blocklist-sync"
+  # Authorized -> 200
+  curl.exe -i "http://localhost:3000/api/cron/blocklist-sync" -H "Authorization: Bearer <CRON_SECRET>"
+  ```
+- **Expected result:** Unauthenticated call returns `401` (`503` if `CRON_SECRET` unset); authorized call returns `200` and inserts a row into `public.blocklist_sync_runs`.
+
+### Scenario 29: Rate-Limit Cleanup & Retention Purge Crons
+- **Preconditions:** `CRON_SECRET` set in `.env.local`.
+- **Steps:**
+  ```powershell
+  curl.exe -i "http://localhost:3000/api/cron/rate-limit-cleanup" -H "Authorization: Bearer <CRON_SECRET>"
+  curl.exe -i "http://localhost:3000/api/cron/audit-cleanup" -H "Authorization: Bearer <CRON_SECRET>"
+  ```
+- **Expected result:** Both return `200 OK` with JSON counts (`totalDeleted`, `reportsPurged`, `syncRunsPurged`) and append `rate_limit.cleanup` / `retention.cleanup` rows to `audit_log`.
+
+### Scenario 30: `audit_log` Rows Created & Append-Only Immutability
+- **Preconditions:** Run Scenarios 21–29.
+- **Steps (Supabase SQL Editor):**
+  ```sql
+  SELECT event_type, actor_type, link_id, request_id, created_at
+  FROM public.audit_log ORDER BY created_at DESC LIMIT 10;
+
+  -- Confirm UPDATE/DELETE raises append-only exception:
+  DELETE FROM public.audit_log WHERE id = (SELECT id FROM public.audit_log LIMIT 1);
+  ```
+- **Expected result:** Audit rows exist with `request_id` and no raw IPs/secrets; `DELETE` raises `audit_log is append-only; DELETE operations are forbidden`.
+
+### Scenario 31: Redacted Server Logs
+- **Preconditions:** Server console visible during link creation, password failure, and report submission.
+- **Steps:** Inspect stdout/stderr JSON logs.
+- **Expected result:** Zero passwords, hashes, creator tokens, raw IPs, cookies, or URL query strings/fragments appear in logs.
+
+### Scenario 32: CSP & Security Headers (`curl -I` + Browser Console)
+- **Preconditions:** Production build running (`pnpm build; pnpm start` or deployed preview).
+- **Steps:**
+  ```powershell
+  curl.exe -I "http://localhost:3000/link-shortener"
+  curl.exe -I "http://localhost:3000/go/non-existent"
+  ```
+  Open `/link-shortener`, generate a QR code, and inspect DevTools Console.
+- **Expected result:** `/link-shortener` has `Content-Security-Policy` with unique nonce, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Permissions-Policy`, `COOP`, `CORP`; `/go/non-existent` has `script-src 'none'`, `Referrer-Policy: no-referrer`; QR download works with zero CSP errors.
+
+### Scenario 33: Terms, Abuse Policy & Report Pages
+- **Preconditions:** Dev/prod server running.
+- **Steps:** Visit `/terms`, `/abuse-policy`, `/report`, and verify links from `/link-shortener` consent notice/footer and `/go/<CODE>` password/interstitial pages.
+- **Expected result:** All pages render cleanly with `200 OK`, canonical metadata, env-configured contact emails, and zero broken links.
+
+### Scenario 34: Live Supabase Migrations & RLS Verification (`anon` key)
+- **Preconditions:** All 4 migrations in `supabase/migrations/` applied.
+- **Steps:** Query protected tables using your Supabase `anon` key (never `service_role`):
+  ```powershell
+  curl.exe -i "<SUPABASE_URL>/rest/v1/audit_log?select=*" -H "apikey: <SUPABASE_ANON_KEY>" -H "Authorization: Bearer <SUPABASE_ANON_KEY>"
+  curl.exe -i "<SUPABASE_URL>/rest/v1/abuse_reports?select=*" -H "apikey: <SUPABASE_ANON_KEY>" -H "Authorization: Bearer <SUPABASE_ANON_KEY>"
+  curl.exe -i "<SUPABASE_URL>/rest/v1/blocklist_entries?select=*" -H "apikey: <SUPABASE_ANON_KEY>" -H "Authorization: Bearer <SUPABASE_ANON_KEY>"
+  ```
+- **Expected result:** All `anon` requests are denied (`401`/`403` permission denied for table) due to `REVOKE ALL` + RLS deny-by-default.
+
+---
+
+## 7. Manual Verification Sign-Off (T-00040)
+
+- **Date:** 2026-12-02
+- **Environment:** Local Next.js server + live Supabase (`202611260001`–`202611260003` + `202611300001_abuse_protection_schema.sql` applied)
+- **Result:** **All scenarios (Scenarios 1–34) verified and passed.**
+  - Note: Scenario 28 (`phishing_army_blocklist` sync) initially timed out with sequential 500-row batches; fixed in `7f4c407` & `b060251` (concurrent 1,000-row batched upserts with per-batch retry + indexed `checkTargetBlocklist` lookups) and confirmed passing.

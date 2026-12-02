@@ -264,6 +264,28 @@ describe("links.service: core server functions", () => {
       }
     });
 
+    it("fails closed when blocked_domains query errors", async () => {
+      const failingDb = {
+        ...mockDb,
+        from: (table: string) => {
+          if (table === "blocked_domains") {
+            return {
+              select: () => Promise.resolve({ data: null, error: { message: "db_down" } }),
+            };
+          }
+          return mockDb.from(table);
+        },
+      };
+      const res = await createShortLinkService(
+        { url: "https://example.com/safe" },
+        { db: failingDb, rateLimitFn: baseRateLimit },
+      );
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error).toBe("server_error");
+      }
+    });
+
     it("flags punycode/homograph domains as pending_review", async () => {
       const res = await createShortLinkService(
         { url: "https://xn--e1afmkfd.xn--p1ai/path" },

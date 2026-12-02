@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, vi } from "vitest";
 import {
   formatLinkDate,
   formatLinkError,
+  formatSafeCreateError,
   getStatusBadge,
   loadStoredLinks,
   parseStoredLinks,
@@ -59,6 +60,16 @@ describe("Link Shortener UI Helpers", () => {
     it("falls back to raw string or default message", () => {
       expect(formatLinkError("Custom error message")).toBe("Custom error message");
       expect(formatLinkError("")).toBe("An unexpected error occurred.");
+    });
+
+    it("formatSafeCreateError returns uniform non-oracle message for blocked and invalid URLs", () => {
+      const msg = "This destination URL is invalid or cannot be shortened.";
+      expect(formatSafeCreateError("blocked_domain")).toBe(msg);
+      expect(formatSafeCreateError("invalid_url")).toBe(msg);
+      expect(formatSafeCreateError("invalid_request")).toBe(msg);
+      expect(formatSafeCreateError("rate_limited", 15)).toBe(
+        "Too many requests. Please try again in 15s.",
+      );
     });
   });
 
