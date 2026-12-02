@@ -38,12 +38,54 @@ export function cornerRadii(corner: QrCorner, s: number): number | number[] {
   return s * 0.25;
 }
 
+function getRelativeLuminance(hex: string): number {
+  const normalized = hex.replace("#", "");
+  const fullHex =
+    normalized.length === 3
+      ? normalized.split("").map((char) => char + char).join("")
+      : normalized;
+
+  if (!/^[0-9a-fA-F]{6}$/.test(fullHex)) {
+    throw new Error("Invalid hex color");
+  }
+
+  const channels = [0, 2, 4].map((index) => {
+    const value = parseInt(fullHex.slice(index, index + 2), 16) / 255;
+
+    return value <= 0.04045
+      ? value / 12.92
+      : Math.pow((value + 0.055) / 1.055, 2.4);
+  });
+
+  return (
+    0.2126 * channels[0] +
+    0.7152 * channels[1] +
+    0.0722 * channels[2]
+  );
+}
+
+export function getQrContrastRatio(fg: string, bg: string): number {
+  const foreground = getRelativeLuminance(fg);
+  const background = getRelativeLuminance(bg);
+
+  const lighter = Math.max(foreground, background);
+  const darker = Math.min(foreground, background);
+
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function isQrForegroundLighter(fg: string, bg: string): boolean {
+  return getRelativeLuminance(fg) >= getRelativeLuminance(bg);
+}
+
 export function drawQr(canvas: HTMLCanvasElement, value: string, o: { fg: string; bg: string; size: number; level: "L" | "M" | "Q" | "H"; shape: QrShape; corner: QrCorner; frame: QrFrame; logo: HTMLImageElement | null }) {
   const qr = QRCode.create(value, { errorCorrectionLevel: o.logo ? "H" : o.level });
   const n = qr.modules.size;
   const data = qr.modules.data;
   const dpr = 2;
-  const pad = o.frame === "none" ? Math.round(o.size * 0.04) : Math.round(o.size * 0.09);
+  const cell = o.size / n;
+  // QR codes require a quiet zone of at least four modules.
+  const pad = Math.ceil(cell * 4);
   const bannerH = o.frame === "banner" ? Math.round(o.size * 0.18) : 0;
   const W = o.size + pad * 2;
   const H = o.size + pad * 2 + bannerH;
@@ -62,7 +104,7 @@ export function drawQr(canvas: HTMLCanvasElement, value: string, o: { fg: string
     ctx.strokeStyle = o.fg; ctx.lineWidth = Math.max(4, o.size * 0.016);
     ctx.beginPath(); ctx.arc(W / 2, H / 2, Math.min(W, H) / 2 - ctx.lineWidth, 0, 7); ctx.stroke();
   }
-  const ox = pad, oy = pad, cell = o.size / n;
+  const ox = pad, oy = pad;
   const isFinder = (r: number, c: number) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
   ctx.fillStyle = o.fg;
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
