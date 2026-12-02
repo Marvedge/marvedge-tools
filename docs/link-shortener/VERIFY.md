@@ -682,3 +682,12 @@ The following procedures verify the interactive client-side creator management d
   curl.exe -i "<SUPABASE_URL>/rest/v1/blocklist_entries?select=*" -H "apikey: <SUPABASE_ANON_KEY>" -H "Authorization: Bearer <SUPABASE_ANON_KEY>"
   ```
 - **Expected result:** All `anon` requests are denied (`401`/`403` permission denied for table) due to `REVOKE ALL` + RLS deny-by-default.
+
+---
+
+## 7. Manual Verification Sign-Off (T-00040)
+
+- **Date:** 2026-12-02
+- **Environment:** Local Next.js server + live Supabase (`202611260001`–`202611260003` + `202611300001_abuse_protection_schema.sql` applied)
+- **Result:** **All scenarios (Scenarios 1–34) verified and passed.**
+  - Note: Scenario 28 (`phishing_army_blocklist` sync) initially timed out with sequential 500-row batches; fixed in `7f4c407` & `b060251` (concurrent 1,000-row batched upserts with per-batch retry + indexed `checkTargetBlocklist` lookups) and confirmed passing.
