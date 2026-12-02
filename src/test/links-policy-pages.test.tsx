@@ -13,7 +13,7 @@ function renderHtml(element: React.ReactElement): HTMLDivElement {
   return container;
 }
 
-describe("Terms, Abuse Policy, and Report pages (T-00036)", () => {
+describe("Terms, Abuse Policy, and Report pages (T-00040)", () => {
   it("renders /terms with required sections, contact links, and no broken anchors", () => {
     const container = renderHtml(<TermsPage />);
     expect(container.querySelector("h1")?.textContent).toMatch(/Terms of Service/i);

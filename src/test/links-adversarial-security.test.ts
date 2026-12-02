@@ -12,7 +12,7 @@ import { handlePublicReportPost } from "@/lib/links/reporting.server";
 import { sanitizeLogString, redactMetadata } from "@/lib/links/audit-log.server";
 import { GET as goGet } from "../../app/go/[code]/route";
 
-describe("Stage 10 Adversarial Security Regression Suite (T-00036)", () => {
+describe("Stage 10 Adversarial Security Regression Suite (T-00040)", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });

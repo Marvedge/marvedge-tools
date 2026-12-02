@@ -60,9 +60,9 @@ Live Supabase RLS and `curl` verification (`VERIFY.md` Scenarios 1–14) remain 
 
 ## Related Documents
 
-- [`DESIGN.md`](./link-shortener/DESIGN.md)
-- [`openapi.yaml`](./link-shortener/openapi.yaml)
-- [`VERIFY.md`](./link-shortener/VERIFY.md)
+- [`DESIGN.md`](./DESIGN.md)
+- [`openapi.yaml`](./openapi.yaml)
+- [`VERIFY.md`](./VERIFY.md)
 - [`T-00039-frontend.md`](./T-00039-frontend.md)
 - [`T-00040-abuse-protection.md`](./T-00040-abuse-protection.md)
 

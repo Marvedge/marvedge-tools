@@ -15,7 +15,7 @@ import {
 } from "../../app/api/cron/rate-limit-cleanup/route";
 import { GET as cspGet, POST as cspPost } from "../../app/api/security/csp-report/route";
 
-describe("security headers, CSP nonces, and rate-limit cleanup (T-00036)", () => {
+describe("security headers, CSP nonces, and rate-limit cleanup (T-00040)", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });

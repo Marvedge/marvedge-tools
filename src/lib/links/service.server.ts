@@ -451,7 +451,7 @@ export async function resolveShortLinkService(
     return { status: "expired" };
   }
 
-  // 5. Dynamic domain/URL blocklist re-check (FR-11 & T-00036: fail closed on DB error)
+  // 5. Dynamic domain/URL blocklist re-check (FR-11 & T-00040: fail closed on DB error)
   if (row.target_host || row.url) {
     const blRes = await checkTargetBlocklist(
       db,

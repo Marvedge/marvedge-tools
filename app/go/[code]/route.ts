@@ -1,6 +1,6 @@
 /**
  * HTTP redirect route for /go/[code]
- * DESIGN.md §8 & T-00036 — Real HTTP redirects, password unlock, pending-review interstitial,
+ * DESIGN.md §8 & T-00040 — Real HTTP redirects, password unlock, pending-review interstitial,
  * strict per-request nonce CSP, no-referrer, and CRLF-safe Location headers.
  */
 

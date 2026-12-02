@@ -1,6 +1,6 @@
 /**
  * Target URL safety, normalization, and SSRF protection policy.
- * DESIGN.md §10.1 & T-00036
+ * DESIGN.md §10.1 & T-00040
  *
  * Scheme policy: both `https:` and `http:` are permitted per DESIGN.md §10.1,
  * while all other schemes (javascript:, data:, file:, vbscript:, blob:, ftp:, etc.)

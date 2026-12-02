@@ -151,7 +151,7 @@ function createModerationMockDb(seed?: { links?: Record<string, any>; reports?: 
   };
 }
 
-describe("admin moderation & takedown APIs (T-00036)", () => {
+describe("admin moderation & takedown APIs (T-00040)", () => {
   const adminKey = "test-admin-secret-key-123";
   const reportUuid = "11111111-2222-4333-8444-555555555555";
 

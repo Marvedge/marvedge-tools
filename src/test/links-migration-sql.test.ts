@@ -9,7 +9,7 @@ const MIGRATION_PATH = join(
   "202611300001_abuse_protection_schema.sql",
 );
 
-describe("T-00036 migration SQL invariants", () => {
+describe("T-00040 migration SQL invariants", () => {
   const sql = readFileSync(MIGRATION_PATH, "utf-8");
 
   const newTables = [

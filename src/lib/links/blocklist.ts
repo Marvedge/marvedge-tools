@@ -1,6 +1,6 @@
 /**
  * Domain & URL blocklist matcher, CIDR matcher, TTL cache, and reputation interface.
- * DESIGN.md §6.2 & §10.1 & T-00036
+ * DESIGN.md §6.2 & §10.1 & T-00040
  */
 
 import { createHash } from "node:crypto";

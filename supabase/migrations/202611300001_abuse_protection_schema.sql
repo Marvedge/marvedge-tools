@@ -1,5 +1,5 @@
 -- Migration: 202611300001_abuse_protection_schema.sql
--- Task: T-00036 — Abuse Protection Schema (Blocklists, Reports, Moderation, Append-Only Audit Log, Batched Cleanup)
+-- Task: T-00040 — Abuse Protection Schema (Blocklists, Reports, Moderation, Append-Only Audit Log, Batched Cleanup)
 --
 -- Security Model:
 --   - All new tables have Row-Level Security (RLS) enabled and are deny-by-default.
@@ -8,7 +8,7 @@
 --   - audit_log is strictly append-only (no UPDATE/DELETE grants + mutation-blocking trigger).
 --   - All SECURITY DEFINER functions pin `SET search_path = public` and revoke EXECUTE from anon/authenticated.
 --
--- Rollback Notes (destructive — run in reverse dependency order only if rolling back T-00036):
+-- Rollback Notes (destructive — run in reverse dependency order only if rolling back T-00040):
 --   DROP FUNCTION IF EXISTS public.cleanup_rate_limits_batch(int, int);
 --   DROP TRIGGER IF EXISTS trg_audit_log_append_only ON public.audit_log;
 --   DROP FUNCTION IF EXISTS public.prevent_audit_log_mutation();

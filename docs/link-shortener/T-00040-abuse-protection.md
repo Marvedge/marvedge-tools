@@ -4,7 +4,7 @@
 
 ## Status
 
-In Progress on `feat/t-00036-abuse-protection` (depends on **T-00038** PR #8 and **T-00039** PR #14); **pending manual & live-Supabase verification (`VERIFY.md` Scenarios 21–34) and PR review**.
+Implemented on `feat/t-00036-abuse-protection` (synced with `upstream/master`, depends on **T-00038** PR #8 and **T-00039** PR #14); **manual & live-Supabase verification (`VERIFY.md` Scenarios 1–34) confirmed passing**; ready for PR review.
 
 ## Context
 
@@ -118,23 +118,24 @@ All tables in `202611300001_abuse_protection_schema.sql` enable **Row-Level Secu
 
 ## Validation
 
-- **Automated (verified on `feat/t-00036-abuse-protection`):**
+- **Automated (verified on `feat/t-00036-abuse-protection` after `upstream/master` merge):**
+  - `pnpm install --frozen-lockfile`: passed (597 lockfile entries)
   - `pnpm typecheck`: passed (`tsc --noEmit`, exit `0`)
-  - `pnpm test:links`: **18 test files, 226 tests passed**
-  - `pnpm test`: **13 test files, 155 tests passed**
+  - `pnpm test:links`: **18 test files, 226 tests passed** (baseline at T-00038/T-00039: 11 files, 112 tests)
+  - `pnpm test`: **24 test files, 283 tests passed** (includes `links-policy-pages.test.tsx`: 5 tests, `links-ui-helpers.test.ts`: 19 tests)
   - `pnpm build`: passed (`next build` with Turbopack, 36/36 pages, `ƒ Proxy (Middleware)` active)
-  - `pnpm audit --json`: **0 vulnerabilities** across 599 dependencies
-  - `.next/static` bundle secret grep: **0 matches** for server secrets; dangerous API scan (`eval(`, `new Function`, `dangerouslySetInnerHTML`, `child_process`): **0 matches**; git history secret scan: **0 real secrets**
-- **Manual & live-Supabase (`VERIFY.md` Scenarios 21–34):** **Pending manual verification**.
+  - `pnpm audit --audit-level=moderate`: 0 runtime vulnerabilities; 1 pre-existing devDependency advisory (`cross-spawn` via `eslint-config-next > eslint`)
+  - `.next/static` bundle secret grep: **0 matches** for server secrets
+- **Manual & live-Supabase (`VERIFY.md` Scenarios 1–34):** **Confirmed passing** on `2026-12-02` against live Supabase + local server.
 
 ## Related Documents
 
-- [`DESIGN.md`](./link-shortener/DESIGN.md)
-- [`openapi.yaml`](./link-shortener/openapi.yaml)
-- [`VERIFY.md`](./link-shortener/VERIFY.md)
+- [`DESIGN.md`](./DESIGN.md)
+- [`openapi.yaml`](./openapi.yaml)
+- [`VERIFY.md`](./VERIFY.md)
 - [`T-00038-backend.md`](./T-00038-backend.md)
 - [`T-00039-frontend.md`](./T-00039-frontend.md)
 
 ## Outcome
 
-T-00040 resolves all security and abuse-protection blockers for the Link Shortener with defense-in-depth across URL validation, fail-closed blocklist enforcement, licensed threat-feed ingestion, public reporting/moderation, redacted append-only auditing, rate-limit cleanup, nonce CSP, and policy pages.
+T-00040 resolves all security and abuse-protection blockers for the Link Shortener with defense-in-depth across URL validation, fail-closed blocklist enforcement, licensed threat-feed ingestion, public reporting/moderation, redacted append-only auditing, rate-limit cleanup, nonce CSP, and policy pages. Link Shortener launches in the final release task after PR review and legal sign-off.

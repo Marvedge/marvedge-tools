@@ -46,9 +46,9 @@ Port the creator token notice, `localStorage`-backed device dashboard (`mrv_crea
 
 ## Related Documents
 
-- [`DESIGN.md`](./link-shortener/DESIGN.md)
-- [`openapi.yaml`](./link-shortener/openapi.yaml)
-- [`VERIFY.md`](./link-shortener/VERIFY.md)
+- [`DESIGN.md`](./DESIGN.md)
+- [`openapi.yaml`](./openapi.yaml)
+- [`VERIFY.md`](./VERIFY.md)
 - [`T-00038-backend.md`](./T-00038-backend.md)
 - [`T-00040-abuse-protection.md`](./T-00040-abuse-protection.md)
 

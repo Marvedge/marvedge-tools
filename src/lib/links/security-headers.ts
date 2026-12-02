@@ -1,6 +1,6 @@
 /**
  * Centralized security headers & CSP builder for Next.js app pages, /go/[code] HTML/redirects, and APIs.
- * T-00036 — Defence-in-depth headers.
+ * T-00040 — Defence-in-depth headers.
  */
 
 export function generateCspNonce(): string {
