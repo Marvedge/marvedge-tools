@@ -2,8 +2,10 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   validateDimensions,
   calculateAspectRatioDimensions,
+  resolveDimensionChange,
   createDefaultCropRect,
   clampCropRect,
+  computeNextCropRect,
   applyCropAndResize,
   resolveUniqueFilenames,
   validateIndiaDocument,
@@ -51,6 +53,7 @@ describe("resizeImage unit test suite", () => {
       cb(new Blob(["mock-image-data"], { type: type || "image/jpeg" }));
     }) as unknown as typeof HTMLCanvasElement.prototype.toBlob;
   });
+
   describe("validateDimensions", () => {
     it("accepts valid positive integers", () => {
       const res = validateDimensions(800, 600);
@@ -67,7 +70,12 @@ describe("resizeImage unit test suite", () => {
       expect(res.height).toBe(769);
     });
 
-    it("rejects non-numeric, NaN, or non-finite inputs", () => {
+    it("rejects empty, null, undefined, non-numeric, NaN, or non-finite inputs", () => {
+      expect(validateDimensions("", 500).valid).toBe(false);
+      expect(validateDimensions("   ", 500).valid).toBe(false);
+      expect(validateDimensions(null, 500).valid).toBe(false);
+      expect(validateDimensions(undefined, 500).valid).toBe(false);
+
       const res1 = validateDimensions("invalid", 500);
       expect(res1.valid).toBe(false);
       expect(res1.error).toContain("valid numbers");
@@ -77,6 +85,7 @@ describe("resizeImage unit test suite", () => {
 
       const res3 = validateDimensions(500, Infinity);
       expect(res3.valid).toBe(false);
+      expect(res3.height).toBeLessThanOrEqual(MAX_IMAGE_DIMENSION);
     });
 
     it("rejects zero and negative dimensions", () => {
@@ -92,10 +101,11 @@ describe("resizeImage unit test suite", () => {
       const res = validateDimensions(20000, 500);
       expect(res.valid).toBe(false);
       expect(res.error).toContain(`cannot exceed ${MAX_IMAGE_DIMENSION}px`);
+      expect(res.width).toBe(MAX_IMAGE_DIMENSION);
     });
   });
 
-  describe("calculateAspectRatioDimensions", () => {
+  describe("calculateAspectRatioDimensions & resolveDimensionChange", () => {
     const origW = 1920;
     const origH = 1080; // 16:9 ratio = 1.777...
 
@@ -119,6 +129,20 @@ describe("resizeImage unit test suite", () => {
       const res2 = calculateAspectRatioDimensions(500, 300, origW, origH, false, "h");
       expect(res2.width).toBe(500);
       expect(res2.height).toBe(300);
+    });
+
+    it("revalidates complementary dimension and rejects when aspect ratio pushes other axis over 16384px", () => {
+      // Portrait 1:2 aspect ratio; setting width = 12000 produces height = 24000 (> 16384)
+      const res = resolveDimensionChange("12000", 2000, 1000, 2000, true, "w");
+      expect(res.valid).toBe(false);
+      expect(res.error).toContain(`cannot exceed ${MAX_IMAGE_DIMENSION}px`);
+      expect(res.height).toBeLessThanOrEqual(MAX_IMAGE_DIMENSION);
+    });
+
+    it("rejects empty, negative, and extremely large inputs cleanly", () => {
+      expect(resolveDimensionChange("", 600, 800, 600, true, "w").valid).toBe(false);
+      expect(resolveDimensionChange("-50", 600, 800, 600, true, "w").valid).toBe(false);
+      expect(resolveDimensionChange("999999999999", 600, 800, 600, false, "w").valid).toBe(false);
     });
   });
 
@@ -171,6 +195,90 @@ describe("resizeImage unit test suite", () => {
     });
   });
 
+  describe("computeNextCropRect (all 8 handles + move)", () => {
+    const imgW = 1000;
+    const imgH = 800;
+    const init: CropRect = { x: 200, y: 200, width: 400, height: 300 };
+
+    it("resizes independently from top edge (handle-n) and keeps bottom anchor fixed", () => {
+      const next = computeNextCropRect(init, "handle-n", 0, -50, imgW, imgH);
+      expect(next).toEqual({ x: 200, y: 150, width: 400, height: 350 });
+      expect(next.y + next.height).toBe(init.y + init.height);
+    });
+
+    it("resizes independently from left edge (handle-w) and keeps right anchor fixed", () => {
+      const next = computeNextCropRect(init, "handle-w", -40, 0, imgW, imgH);
+      expect(next).toEqual({ x: 160, y: 200, width: 440, height: 300 });
+      expect(next.x + next.width).toBe(init.x + init.width);
+    });
+
+    it("resizes from handle-s, handle-e, and all four corner handles within bounds", () => {
+      expect(computeNextCropRect(init, "handle-s", 0, 50, imgW, imgH)).toEqual({
+        x: 200,
+        y: 200,
+        width: 400,
+        height: 350,
+      });
+      expect(computeNextCropRect(init, "handle-e", 50, 0, imgW, imgH)).toEqual({
+        x: 200,
+        y: 200,
+        width: 450,
+        height: 300,
+      });
+      expect(computeNextCropRect(init, "handle-nw", -20, -30, imgW, imgH)).toEqual({
+        x: 180,
+        y: 170,
+        width: 420,
+        height: 330,
+      });
+      expect(computeNextCropRect(init, "handle-ne", 25, -30, imgW, imgH)).toEqual({
+        x: 200,
+        y: 170,
+        width: 425,
+        height: 330,
+      });
+      expect(computeNextCropRect(init, "handle-sw", -20, 40, imgW, imgH)).toEqual({
+        x: 180,
+        y: 200,
+        width: 420,
+        height: 340,
+      });
+      expect(computeNextCropRect(init, "handle-se", 30, 40, imgW, imgH)).toEqual({
+        x: 200,
+        y: 200,
+        width: 430,
+        height: 340,
+      });
+    });
+
+    it("clamps all handles within image bounds and preserves aspectRatio across handles", () => {
+      const squareInit: CropRect = { x: 200, y: 200, width: 300, height: 300 };
+      const modes = [
+        "handle-n",
+        "handle-s",
+        "handle-e",
+        "handle-w",
+        "handle-nw",
+        "handle-ne",
+        "handle-sw",
+        "handle-se",
+      ] as const;
+
+      for (const mode of modes) {
+        const res = computeNextCropRect(squareInit, mode, -500, -500, imgW, imgH, 1);
+        expect(res.x).toBeGreaterThanOrEqual(0);
+        expect(res.y).toBeGreaterThanOrEqual(0);
+        expect(res.x + res.width).toBeLessThanOrEqual(imgW);
+        expect(res.y + res.height).toBeLessThanOrEqual(imgH);
+        expect(res.width).toBe(res.height);
+      }
+
+      const moved = computeNextCropRect(squareInit, "move", 900, 900, imgW, imgH);
+      expect(moved.x).toBe(imgW - squareInit.width);
+      expect(moved.y).toBe(imgH - squareInit.height);
+    });
+  });
+
   describe("applyCropAndResize", () => {
     it("renders cropped area onto destination canvas", () => {
       const source = createMockCanvas(800, 600);
@@ -179,6 +287,21 @@ describe("resizeImage unit test suite", () => {
 
       expect(dest.width).toBe(200);
       expect(dest.height).toBe(150);
+    });
+
+    it("prevents invalid or oversized dimensions from reaching canvas allocation", () => {
+      const source = createMockCanvas(800, 600);
+      const crop: CropRect = { x: 0, y: 0, width: 800, height: 600 };
+
+      expect(() => applyCropAndResize(source, crop, 20000, 500)).toThrow(
+        `Dimensions cannot exceed ${MAX_IMAGE_DIMENSION}px`
+      );
+      expect(() => applyCropAndResize(source, crop, 0, 500)).toThrow(
+        `Dimensions must be at least ${MIN_IMAGE_DIMENSION}px`
+      );
+      expect(() => applyCropAndResize(source, crop, NaN, 500)).toThrow(
+        "Width and height must be valid numbers"
+      );
     });
 
     it("supports fit: contain with padding", () => {
@@ -230,44 +353,75 @@ describe("resizeImage unit test suite", () => {
   });
 
   describe("validateIndiaDocument", () => {
-    const sscPhoto = INDIA_DOCUMENT_PRESETS.find((p) => p.id === "in-ssc-photo")!;
+    const ibpsPhoto = INDIA_DOCUMENT_PRESETS.find((p) => p.id === "in-ibps-photo")!;
     const ibpsSig = INDIA_DOCUMENT_PRESETS.find((p) => p.id === "in-ibps-sig")!;
+    const aadhaar = INDIA_DOCUMENT_PRESETS.find((p) => p.id === "in-aadhaar")!;
+    const sarathi = INDIA_DOCUMENT_PRESETS.find((p) => p.id === "in-sarathi-photo")!;
+    const gatePhoto = INDIA_DOCUMENT_PRESETS.find((p) => p.id === "in-gate-photo")!;
 
-    it("passes validation when dimensions and size match official specs", () => {
-      // SSC Photo: 200x230, 20-50 KB
-      const res = validateIndiaDocument(sscPhoto, 200, 230, 35 * 1024, "image/jpeg");
+    it("passes verified compliance when dimensions, exact bytes, and JPEG format match", () => {
+      const res = validateIndiaDocument(ibpsPhoto, 200, 230, 35 * 1024, "image/jpeg");
       expect(res.valid).toBe(true);
+      expect(res.officialComplianceVerified).toBe(true);
       expect(res.errors).toHaveLength(0);
-      expect(res.warnings).toHaveLength(0);
     });
 
-    it("rejects mismatched dimensions with descriptive error", () => {
-      const res = validateIndiaDocument(sscPhoto, 250, 300, 35 * 1024, "image/jpeg");
+    it("rejects PNG format so PNG cannot receive JPEG-compliance verified status", () => {
+      const res = validateIndiaDocument(ibpsPhoto, 200, 230, 35 * 1024, "image/png");
       expect(res.valid).toBe(false);
-      expect(res.errors[0]).toContain("Dimensions must be exactly 200×230 px");
+      expect(res.officialComplianceVerified).toBe(false);
+      expect(res.errors).toContain("Portal requires JPEG format (current: PNG).");
     });
 
-    it("flags file size below portal minimum", () => {
-      const res = validateIndiaDocument(sscPhoto, 200, 230, 15 * 1024, "image/jpeg"); // 15 KB < 20 KB
+    it("compares exact byte boundaries rather than rounded KB values", () => {
+      // Exact 20 KB = 20480 bytes
+      expect(validateIndiaDocument(ibpsSig, 140, 60, 20 * 1024, "image/jpeg").valid).toBe(true);
+      // 20481 bytes exceeds 20 KB even though it would round to 20.0 KB
+      const overByOneByte = validateIndiaDocument(ibpsSig, 140, 60, 20 * 1024 + 1, "image/jpeg");
+      expect(overByOneByte.valid).toBe(false);
+      expect(overByOneByte.errors[0]).toContain("exceeds the maximum limit of 20 KB");
+
+      // Exact 20 KB min for IBPS photo = 20480 bytes
+      expect(validateIndiaDocument(ibpsPhoto, 200, 230, 20 * 1024, "image/jpeg").valid).toBe(true);
+      // 20479 bytes is below 20 KB even though it would round to 20.0 KB
+      const underByOneByte = validateIndiaDocument(ibpsPhoto, 200, 230, 20 * 1024 - 1, "image/jpeg");
+      expect(underByOneByte.valid).toBe(false);
+      expect(underByOneByte.errors[0]).toContain("below the minimum requirement of 20 KB");
+    });
+
+    it("flags exported dimensions shrunk by target-size optimization", () => {
+      const res = validateIndiaDocument(ibpsPhoto, 140, 161, 25 * 1024, "image/jpeg");
       expect(res.valid).toBe(false);
-      expect(res.errors[0]).toContain("below the minimum portal requirement of 20 KB");
+      expect(res.errors[0]).toContain("exported: 140×161 px");
     });
 
-    it("flags file size exceeding portal maximum", () => {
-      const res = validateIndiaDocument(ibpsSig, 140, 60, 25 * 1024, "image/jpeg"); // 25 KB > 20 KB
-      expect(res.valid).toBe(false);
-      expect(res.errors[0]).toContain("exceeds the portal maximum limit of 20 KB");
+    it("validates official pixel ranges on GATE photo and rejects outside range", () => {
+      expect(validateIndiaDocument(gatePhoto, 413, 531, 50 * 1024, "image/jpeg").valid).toBe(true);
+      const tooSmall = validateIndiaDocument(gatePhoto, 180, 240, 50 * 1024, "image/jpeg");
+      expect(tooSmall.valid).toBe(false);
+      expect(tooSmall.errors[0]).toContain("Dimensions must be between 200×260 px and 530×690 px");
     });
 
-    it("warns when format is not JPEG", () => {
-      const res = validateIndiaDocument(sscPhoto, 200, 230, 35 * 1024, "image/png");
-      expect(res.warnings).toContain("Indian government and exam portals require JPEG format.");
+    it("never marks live-capture or unverified presets as officially verified", () => {
+      const aadhaarRes = validateIndiaDocument(aadhaar, 413, 531, 40 * 1024, "image/jpeg");
+      expect(aadhaarRes.valid).toBe(true);
+      expect(aadhaarRes.officialComplianceVerified).toBe(false);
+      expect(aadhaarRes.verificationStatus).toBe("live-capture");
+
+      const sarathiRes = validateIndiaDocument(sarathi, 420, 525, 15 * 1024, "image/jpeg");
+      expect(sarathiRes.valid).toBe(true);
+      expect(sarathiRes.officialComplianceVerified).toBe(false);
+      expect(sarathiRes.verificationStatus).toBe("unverified");
+
+      for (const spec of INDIA_DOCUMENT_PRESETS) {
+        expect(spec.verifiedDate).toBe("2026-12-01");
+        expect(spec.sourceUrl).toBeTruthy();
+      }
     });
   });
 
-  describe("Batch Resizing & Fault Isolation", () => {
+  describe("Batch Resizing, Target Scaling & Fault Isolation", () => {
     beforeEach(() => {
-      // Mock createImageBitmap and URL methods in jsdom
       vi.stubGlobal(
         "createImageBitmap",
         vi.fn().mockImplementation(async () => ({
@@ -276,6 +430,34 @@ describe("resizeImage unit test suite", () => {
           close: vi.fn(),
         }))
       );
+    });
+
+    it("reports actual scaled output dimensions after target-size optimization", async () => {
+      HTMLCanvasElement.prototype.toBlob = vi.fn().mockImplementation(function (
+        this: HTMLCanvasElement,
+        cb: BlobCallback,
+        type?: string
+      ) {
+        // Larger dimensions produce more bytes so fitToTarget scales down dimensions
+        const bytes = Math.round((this.width * this.height) / 10);
+        cb(new Blob([new Uint8Array(bytes)], { type: type || "image/jpeg" }));
+      }) as unknown as typeof HTMLCanvasElement.prototype.toBlob;
+
+      const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "target.jpg", {
+        type: "image/jpeg",
+      });
+      // Target 5 KB (= 5120 bytes). At full 300x200 -> 6000 bytes (> 5120), so scale drops!
+      const result = await resizeSingleImage(file, {
+        width: 300,
+        height: 200,
+        kb: 5,
+        format: "image/jpeg",
+      });
+
+      expect(result.resizedWidth).toBeLessThan(300);
+      expect(result.resizedHeight).toBeLessThan(200);
+      expect(result.name).toBe(`target-${result.resizedWidth}x${result.resizedHeight}.jpg`);
+      expect(result.resizedSize).toBeLessThanOrEqual(5 * 1024);
     });
 
     it("resizes multiple files and disambiguates output names", async () => {

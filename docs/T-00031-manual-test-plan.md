@@ -70,18 +70,16 @@
 - **Expected Result**: Preset selection immediately populates dimensions and locks crop ratio appropriately.
 
 ### Test Case 5: India Document Photo & Signature Mode
-- **Goal**: Verify dedicated India government ID and national competitive exam specifications and validation badge.
+- **Goal**: Verify India government ID and exam specifications, strict JPEG validation, exact byte bounds, exported dimension validation, and verified vs unverified/live-capture labeling.
 - **Steps**:
   1. Switch mode tab to `India Document Photo & Signature`.
-  2. Select `Staff Selection Commission (SSC) — Photo (200x230, 20-50 KB)`.
-  3. Verify dimensions lock to `200 x 230 px` and crop ratio snaps to `20:23`.
-  4. Verify the official specification banner shows `Official Spec: 200 x 230 px | 20 KB – 50 KB | JPEG`.
-  5. Adjust the target file size or quality slider so output is ~30 KB.
-  6. Verify the green validation badge displays: `Compliant with Official Specs (200x230 px, JPEG, within 20-50 KB)`.
-  7. Set quality very low so file size drops below 20 KB, or very high above 50 KB.
-  8. Verify validation warning indicates file size is outside permitted bounds.
-  9. Test other presets: `PAN Card (Form 49A Photo)`, `Aadhaar Card`, `UPSC ORA`, `IBPS PO / Clerk Signature`.
-- **Expected Result**: Real-time compliance checking accurately enforces dimension, format, and file size boundaries.
+  2. Select `IBPS / banking photo` (`200×230 px`, `20–50 KB`, `Verified` against `https://www.ibps.in`).
+  3. Verify dimensions lock to `200 × 230 px`, target limit is `20–50 KB`, and format defaults to `JPEG`.
+  4. Verify the green validation badge displays `Official Portal Compliance: Verified` when actual exported dimensions (`200×230 px`) and exact byte count (`20480`–`51200` bytes) match.
+  5. Switch format to `PNG`. Verify compliance badge rejects PNG with `Compliance Action Required` (`Portal requires JPEG format (current: PNG).`).
+  6. Test an unverified/live-capture preset (`Aadhaar photo` or `SSC photograph`) and confirm it does NOT display `Official Portal Compliance: Verified`, showing live-capture / reference guidance instead.
+  7. Verify `UPSC ORA / OTR photo` (`350–1000 px`, `20–300 KB`), `PAN card photo (Protean Form 49A / DSC)` (`197×276 px`, `≤ 20 KB`), and `GATE photo` (`200×260`–`530×690 px`, `5–600 KB`).
+- **Expected Result**: Real-time compliance checking strictly enforces actual exported dimensions, exact byte limits, JPEG format, and transparent verification status.
 
 ### Test Case 6: Batch Resizing & ZIP Export
 - **Goal**: Verify multi-image processing, fault isolation, duplicate filename resolution, and ZIP download.

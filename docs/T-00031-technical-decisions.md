@@ -94,24 +94,35 @@ The tool addresses the full spectrum of image resizing, framing, and cropping us
 - **Rule of Thirds Overlay**: Semi-transparent grid lines divide the crop box into thirds for compositional alignment.
 
 ### C. India Document Photo & Signature Engine
-- **Official Compliance Specifications**:
-  - Aadhaar: 350x450 px, 20–100 KB, JPEG
-  - PAN Card (Form 49A Photo): 213x213 px, 10–30 KB, JPEG, 300 DPI target
-  - PAN Card (Signature): 400x200 px (2:1), 10–20 KB, JPEG
-  - Indian Passport (Passport Seva): 413x531 px (35x45 mm), 20–100 KB, JPEG
-  - Driving Licence / Sarathi (Parivahan): 420x525 px, 10–20 KB, JPEG
-  - SSC Photo (Staff Selection Commission): 200x230 px, 20–50 KB, JPEG
-  - SSC Signature: 140x60 px, 10–20 KB, JPEG
-  - UPSC ORA Photo: 350x350 px (1:1), 20–300 KB, JPEG
-  - UPSC ORA Signature: 350x350 px (1:1), 20–300 KB, JPEG
-  - IBPS PO / Clerk Photo: 200x230 px, 20–50 KB, JPEG
-  - IBPS Signature: 140x60 px, 10–20 KB, JPEG
-  - GATE Photo: 480x640 px, 20–200 KB, JPEG
-  - GATE Signature: 160x560 px, 10–100 KB, JPEG
-  - NTA NEET / JEE Photo: 400x500 px, 10–200 KB, JPEG
-  - NTA NEET / JEE Signature: 350x150 px, 4–30 KB, JPEG
-  - RRB Railway Recruitment Photo: 240x320 px, 20–50 KB, JPEG
-- **Real-Time Compliance Badge**: Displays `Compliant with Official Specs` when dimensions match, file size falls within strict KB bounds, and format is JPEG. If size exceeds bounds, an alert guides the user with the target KB optimizer.
+All specifications were audited on **2026-12-01** against authoritative official portals (`gov.in`, `nic.in`, `ac.in`, `ibps.in`, `proteantech.in`). Specifications that could not be verified directly against an authoritative primary portal are explicitly marked as **Unverified**, **Live Capture**, or **Print Reference**—the UI does not claim `"Official Portal Compliance: Verified"` for those presets.
+
+| Preset ID | Document / Exam | Dimensions | File Size / Format | Verification Status | Authoritative Source URL | Verified Date |
+|---|---|---|---|---|---|---|
+| `in-aadhaar` | Aadhaar photo | 413×531 px ref (3.5×4.5 cm at 300 DPI) | JPEG ref | **Live Capture** (UIDAI does not accept online photo uploads; captured live at Aadhaar Seva Kendra) | `https://uidai.gov.in/en/aadhaar-seva-kendra` | 2026-12-01 |
+| `in-pan` | PAN card photo (Protean Form 49A / DSC) | 197×276 px (2.5×3.5 cm at 200 DPI) | ≤ 20 KB, Color JPEG | **Verified** (Note: Browser Canvas exports default 72/96 DPI metadata) | `https://tin.tin.proteantech.in/pan/form49Adsc.html` | 2026-12-01 |
+| `in-pan-sig` | PAN signature (Protean Form 49A / DSC) | 354×157 px (4.5×2.0 cm at 200 DPI) | ≤ 10 KB, Color JPEG | **Verified** (Browser Canvas defaults 72/96 DPI metadata) | `https://tin.tin.proteantech.in/pan/form49Adsc.html` | 2026-12-01 |
+| `in-voter` | Voter ID / Form 6 | 413×531 px ref (3.5×4.5 cm) | JPEG ref | **Unverified** (Exact pixel/KB bounds not confirmed from official ECI doc) | `https://voters.eci.gov.in` | 2026-12-01 |
+| `in-passport` | Indian passport | 413×531 px ref (35×45 mm at 300 DPI) | JPEG ref | **Physical Print Ref** (35×45 mm print verified; digital upload pixel/KB bounds unverified) | `https://passportindia.gov.in/AppOnlineProject/pdf/GUIDELINES%20FOR%20CAPTURING%20PHOTOGRAPHS%20FOR%20MINORS_v2.1.pdf` | 2026-12-01 |
+| `in-sarathi-photo` | Driving licence (Sarathi) photo | 420×525 px ref | 10–20 KB ref, JPEG | **Unverified** (Could not verify directly on `parivahan.gov.in`) | `https://sarathi.parivahan.gov.in` | 2026-12-01 |
+| `in-sarathi-sig` | Sarathi signature | 256×64 px ref | 10–20 KB ref, JPEG | **Unverified** (Could not verify directly on `parivahan.gov.in`) | `https://sarathi.parivahan.gov.in` | 2026-12-01 |
+| `in-visa` | Indian visa photo | Square: 350×350 to 1000×1000 px (default 600×600) | 10–300 KB (e-Visa up to 1 MB), JPEG | **Verified** | `https://indianvisaonline.gov.in/visa/VSS_IMAGE.pdf` | 2026-12-01 |
+| `in-ssc-photo` | SSC photograph | 413×531 px ref (3.5×4.5 cm) | 20–50 KB legacy ref, JPEG | **Live Capture** (Current SSC OTR uses webcam/app live capture; legacy/scribe ref) | `https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/Notice_of_STENO-LDC_2026.pdf` | 2026-12-01 |
+| `in-ssc-sig` | SSC signature | 709×236 px ref (6.0×2.0 cm at 300 DPI) | 10–20 KB, JPEG | **Physical Print Ref** (6.0×2.0 cm & 10–20 KB JPEG verified; pixel size is 300 DPI ref) | `https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/Notice_of_STENO-LDC_2026.pdf` | 2026-12-01 |
+| `in-upsc-photo` | UPSC ORA / OTR photo | 350×350 to 1000×1000 px (default 500×500) | 20–300 KB, JPG/JPEG | **Verified** | `https://upsconline.nic.in/caf/assets/PDF/instruction-photo-signature-upload-upsc.pdf` | 2026-12-01 |
+| `in-upsc-sig` | UPSC ORA / OTR signature | 350×350 to 1000×1000 px (default 500×500) | 20–300 KB, JPG/JPEG | **Verified** | `https://upsconline.nic.in/caf/assets/PDF/instruction-photo-signature-upload-upsc.pdf` | 2026-12-01 |
+| `in-ibps-photo` | IBPS / banking photo | 200×230 px preferred (4.5×3.5 cm) | 20–50 KB, JPG/JPEG | **Verified** (Recent cycles also require live camera photo capture) | `https://www.ibps.in` | 2026-12-01 |
+| `in-ibps-sig` | IBPS / banking signature | 140×60 px preferred | 10–20 KB, JPEG | **Verified** | `https://www.ibps.in` | 2026-12-01 |
+| `in-gate-photo` | GATE photo (GOAPS) | 200×260 to 530×690 px (default 413×531) | 5–600 KB, JPEG/JPG | **Verified** | `https://gate2025.iitr.ac.in/photograph-and-signature.html` | 2026-12-01 |
+| `in-gate-sig` | GATE signature (GOAPS) | 250×80 to 580×180 px (default 580×180) | 3–300 KB, JPEG/JPG | **Verified** | `https://gate2025.iitr.ac.in/photograph-and-signature.html` | 2026-12-01 |
+| `in-jee-photo` | NTA JEE / NEET photo | 413×531 px ref (3.5×4.5 cm) | 10–200 KB, JPG/JPEG | **Physical Print Ref** (10–200 KB & 3.5×4.5 cm verified; exact pixel size unmandated) | `https://nta.ac.in/Download/Notice/Notice_20250116172121.pdf` | 2026-12-01 |
+| `in-jee-sig` | NTA JEE / NEET signature | 350×150 px ref (3.5×1.5 cm) | 4–30 KB (NEET) / up to 100 KB (JEE), JPG | **Physical Print Ref** (Check active exam bulletin) | `https://nta.ac.in` | 2026-12-01 |
+| `in-rrb-sig` | RRB signature | 140×60 px ref | 30–49 KB ref, JPEG | **Unverified** (Could not retrieve official CEN PDF directly from `rrbapply.gov.in`) | `https://www.rrbapply.gov.in` | 2026-12-01 |
+
+- **Strict Validation Rules**:
+  - **Exact Byte Limits**: File size is checked against exact byte thresholds (`minKb * 1024` and `maxKb * 1024`), preventing rounded KB boundary errors (e.g., `20500` bytes > `20480` bytes fails `≤ 20 KB`).
+  - **Actual Exported Dimensions**: Validates `out.width × out.height` returned by the optimizer (not nominal `w × h`), catching cases where target-KB optimization downscaled pixel dimensions.
+  - **Strict Format Check**: Selecting PNG for a JPEG-only specification logs a validation error (`officialComplianceVerified = false`), never showing a false green verified badge.
+  - **Compliance Badge**: Shows `"Official Portal Compliance: Verified"` **only** when `verificationStatus === "verified"` and all dimension, byte-size, and format checks pass. Live-capture, physical-print-ref, and unverified presets display clear warning states.
 
 ### D. Fault-Tolerant Batch Processing & ZIP Export
 - **Fault Isolation**: Processes files in a resilient `try...catch` loop. If an unreadable or corrupt file is uploaded alongside valid files, the invalid file reports a clear error badge while valid files complete successfully.

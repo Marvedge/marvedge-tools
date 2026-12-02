@@ -78,7 +78,7 @@
 ### Existing Functionality Verified (Updated for T-00031)
 - **Three Mode Workflows**:
   1. `Single Image & Crop`: Interactive pointer-based cropper with 8 handles, aspect ratio presets (`Free`, `1:1`, `4:3`, `16:9`, `3:2`, `35:45`), custom dimensions with bidirectional aspect ratio lock, framing modes (`cover`, `contain`, `stretch`), output format selection (`JPG`, `PNG`, `WebP`), and target file size optimizer.
-  2. `India Document Photo & Signature`: Dedicated government ID and exam presets (Aadhaar, PAN Form 49A photo & signature, Passport Seva, Driving Licence/Sarathi, SSC photo & signature, UPSC ORA, IBPS, GATE, NTA NEET/JEE, RRB). Real-time validation badge checks dimensions, strict KB bounds, and JPEG compliance.
+  2. `India Document Photo & Signature`: Dedicated Indian ID and exam presets (verified specs for Protean PAN Form 49A, Indian Visa, UPSC OTR, IBPS, and GATE; print/live-capture/unverified transparency labels for Aadhaar, SSC, Passport, NTA, Voter ID, Sarathi, and RRB). Real-time validation badge checks actual exported dimensions, exact byte bounds, JPEG format, and verification status.
   3. `Batch Resizer`: Multi-file upload with portrait sample, unified batch settings bar, per-file result cards, fault isolation for corrupted or unreadable files, individual downloads, and duplicate-safe ZIP download (`resized-images.zip`).
 - **Interactive Cropper**: Visual bounding box with 8 handles (`nw`, `ne`, `se`, `sw`, `n`, `s`, `e`, `w`), center translation, rule-of-thirds grid, and live dimensions badge.
 - **Aspect Ratio Lock**: Bidirectional synchronization preserving original or target aspect ratio.

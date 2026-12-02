@@ -11,7 +11,25 @@ export interface CropRect {
   height: number;
 }
 
+export type CropDragMode =
+  | "move"
+  | "handle-nw"
+  | "handle-ne"
+  | "handle-se"
+  | "handle-sw"
+  | "handle-n"
+  | "handle-s"
+  | "handle-e"
+  | "handle-w";
+
 export interface DimensionValidationResult {
+  valid: boolean;
+  width: number;
+  height: number;
+  error?: string;
+}
+
+export interface DimensionChangeResult {
   valid: boolean;
   width: number;
   height: number;
@@ -21,6 +39,23 @@ export interface DimensionValidationResult {
 export const MAX_IMAGE_DIMENSION = 16384;
 export const MIN_IMAGE_DIMENSION = 1;
 
+function isBlankOrNonNumericInput(value: unknown): boolean {
+  if (value === null || value === undefined || typeof value === "boolean") {
+    return true;
+  }
+  if (typeof value === "string" && value.trim() === "") {
+    return true;
+  }
+  return false;
+}
+
+function clampSafeFallbackDimension(n: number, maxDimension: number): number {
+  if (!Number.isFinite(n) || Number.isNaN(n)) {
+    return MIN_IMAGE_DIMENSION;
+  }
+  return Math.min(maxDimension, Math.max(MIN_IMAGE_DIMENSION, Math.round(n)));
+}
+
 /**
  * Validates width and height to ensure they are positive, finite integers within safe canvas limits.
  */
@@ -29,14 +64,23 @@ export function validateDimensions(
   height: unknown,
   maxDimension = MAX_IMAGE_DIMENSION
 ): DimensionValidationResult {
+  if (isBlankOrNonNumericInput(width) || isBlankOrNonNumericInput(height)) {
+    return {
+      valid: false,
+      width: clampSafeFallbackDimension(Number(width), maxDimension),
+      height: clampSafeFallbackDimension(Number(height), maxDimension),
+      error: "Width and height must be valid numbers.",
+    };
+  }
+
   const w = typeof width === "number" ? width : Number(width);
   const h = typeof height === "number" ? height : Number(height);
 
-  if (!Number.isFinite(w) || isNaN(w) || !Number.isFinite(h) || isNaN(h)) {
+  if (!Number.isFinite(w) || Number.isNaN(w) || !Number.isFinite(h) || Number.isNaN(h)) {
     return {
       valid: false,
-      width: Math.max(MIN_IMAGE_DIMENSION, Math.round(w) || MIN_IMAGE_DIMENSION),
-      height: Math.max(MIN_IMAGE_DIMENSION, Math.round(h) || MIN_IMAGE_DIMENSION),
+      width: clampSafeFallbackDimension(w, maxDimension),
+      height: clampSafeFallbackDimension(h, maxDimension),
       error: "Width and height must be valid numbers.",
     };
   }
@@ -47,8 +91,8 @@ export function validateDimensions(
   if (roundedW < MIN_IMAGE_DIMENSION || roundedH < MIN_IMAGE_DIMENSION) {
     return {
       valid: false,
-      width: Math.max(MIN_IMAGE_DIMENSION, roundedW),
-      height: Math.max(MIN_IMAGE_DIMENSION, roundedH),
+      width: clampSafeFallbackDimension(roundedW, maxDimension),
+      height: clampSafeFallbackDimension(roundedH, maxDimension),
       error: `Dimensions must be at least ${MIN_IMAGE_DIMENSION}px.`,
     };
   }
@@ -80,24 +124,243 @@ export function calculateAspectRatioDimensions(
   lock: boolean,
   changed: "w" | "h"
 ): { width: number; height: number } {
-  if (!lock || origW <= 0 || origH <= 0) {
-    return {
-      width: Math.max(MIN_IMAGE_DIMENSION, Math.round(w)),
-      height: Math.max(MIN_IMAGE_DIMENSION, Math.round(h)),
-    };
+  const safeW = Number.isFinite(w) ? Math.max(MIN_IMAGE_DIMENSION, Math.round(w)) : MIN_IMAGE_DIMENSION;
+  const safeH = Number.isFinite(h) ? Math.max(MIN_IMAGE_DIMENSION, Math.round(h)) : MIN_IMAGE_DIMENSION;
+
+  if (!lock || origW <= 0 || origH <= 0 || !Number.isFinite(origW) || !Number.isFinite(origH)) {
+    return { width: safeW, height: safeH };
   }
 
   const ratio = origW / origH;
 
   if (changed === "w") {
-    const newW = Math.max(MIN_IMAGE_DIMENSION, Math.round(w));
-    const newH = Math.max(MIN_IMAGE_DIMENSION, Math.round(newW / ratio));
-    return { width: newW, height: newH };
+    const newH = Math.max(MIN_IMAGE_DIMENSION, Math.round(safeW / ratio));
+    return { width: safeW, height: newH };
   } else {
-    const newH = Math.max(MIN_IMAGE_DIMENSION, Math.round(h));
-    const newW = Math.max(MIN_IMAGE_DIMENSION, Math.round(newH * ratio));
-    return { width: newW, height: newH };
+    const newW = Math.max(MIN_IMAGE_DIMENSION, Math.round(safeH * ratio));
+    return { width: newW, height: safeH };
   }
+}
+
+/**
+ * Computes and revalidates dimensions after optional aspect-ratio locking.
+ * Rejects invalid, empty, negative, non-numeric, or > maxDimension inputs on either axis.
+ */
+export function resolveDimensionChange(
+  rawChanged: unknown,
+  otherDim: number,
+  origW: number,
+  origH: number,
+  lock: boolean,
+  changed: "w" | "h",
+  maxDimension = MAX_IMAGE_DIMENSION
+): DimensionChangeResult {
+  const safeOther = Number.isFinite(otherDim) && otherDim >= MIN_IMAGE_DIMENSION ? Math.round(otherDim) : MIN_IMAGE_DIMENSION;
+  const initialCheck =
+    changed === "w"
+      ? validateDimensions(rawChanged, safeOther, maxDimension)
+      : validateDimensions(safeOther, rawChanged, maxDimension);
+
+  if (!initialCheck.valid) {
+    return {
+      valid: false,
+      width: initialCheck.width,
+      height: initialCheck.height,
+      error: initialCheck.error,
+    };
+  }
+
+  const next = calculateAspectRatioDimensions(
+    initialCheck.width,
+    initialCheck.height,
+    origW,
+    origH,
+    lock,
+    changed
+  );
+
+  // Revalidate both dimensions after aspect-ratio calculation
+  const revalidated = validateDimensions(next.width, next.height, maxDimension);
+  if (!revalidated.valid) {
+    return {
+      valid: false,
+      width: revalidated.width,
+      height: revalidated.height,
+      error: revalidated.error,
+    };
+  }
+
+  return {
+    valid: true,
+    width: revalidated.width,
+    height: revalidated.height,
+  };
+}
+
+function clampRange(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+/**
+ * Pure interactive crop rectangle calculator supporting movement and all 8 handles
+ * with boundary clamping and optional aspect-ratio locking.
+ */
+export function computeNextCropRect(
+  init: CropRect,
+  mode: CropDragMode,
+  deltaX: number,
+  deltaY: number,
+  imgW: number,
+  imgH: number,
+  aspectRatio?: number
+): CropRect {
+  if (imgW <= 0 || imgH <= 0) {
+    return { x: 0, y: 0, width: 0, height: 0 };
+  }
+
+  const minDim = Math.max(MIN_IMAGE_DIMENSION, Math.min(20, imgW, imgH));
+  const hasAspect = typeof aspectRatio === "number" && Number.isFinite(aspectRatio) && aspectRatio > 0;
+
+  if (mode === "move") {
+    const x = clampRange(init.x + deltaX, 0, Math.max(0, imgW - init.width));
+    const y = clampRange(init.y + deltaY, 0, Math.max(0, imgH - init.height));
+    return {
+      x: Math.round(x),
+      y: Math.round(y),
+      width: Math.max(1, Math.min(imgW, Math.round(init.width))),
+      height: Math.max(1, Math.min(imgH, Math.round(init.height))),
+    };
+  }
+
+  const right = Math.min(imgW, init.x + init.width);
+  const bottom = Math.min(imgH, init.y + init.height);
+  const ratio = hasAspect ? aspectRatio! : 1;
+
+  let newX = init.x;
+  let newY = init.y;
+  let newW = init.width;
+  let newH = init.height;
+
+  switch (mode) {
+    case "handle-se": {
+      if (hasAspect) {
+        const maxW = Math.min(imgW - init.x, (imgH - init.y) * ratio);
+        const minW = Math.min(maxW, Math.max(minDim, minDim * ratio));
+        newW = clampRange(init.width + deltaX, minW, maxW);
+        newH = newW / ratio;
+      } else {
+        newW = clampRange(init.width + deltaX, minDim, imgW - init.x);
+        newH = clampRange(init.height + deltaY, minDim, imgH - init.y);
+      }
+      break;
+    }
+    case "handle-sw": {
+      if (hasAspect) {
+        const maxW = Math.min(right, (imgH - init.y) * ratio);
+        const minW = Math.min(maxW, Math.max(minDim, minDim * ratio));
+        newW = clampRange(init.width - deltaX, minW, maxW);
+        newX = right - newW;
+        newH = newW / ratio;
+      } else {
+        newW = clampRange(init.width - deltaX, minDim, right);
+        newX = right - newW;
+        newH = clampRange(init.height + deltaY, minDim, imgH - init.y);
+      }
+      break;
+    }
+    case "handle-ne": {
+      if (hasAspect) {
+        const maxW = Math.min(imgW - init.x, bottom * ratio);
+        const minW = Math.min(maxW, Math.max(minDim, minDim * ratio));
+        newW = clampRange(init.width + deltaX, minW, maxW);
+        newH = newW / ratio;
+        newY = bottom - newH;
+      } else {
+        newW = clampRange(init.width + deltaX, minDim, imgW - init.x);
+        newH = clampRange(init.height - deltaY, minDim, bottom);
+        newY = bottom - newH;
+      }
+      break;
+    }
+    case "handle-nw": {
+      if (hasAspect) {
+        const maxW = Math.min(right, bottom * ratio);
+        const minW = Math.min(maxW, Math.max(minDim, minDim * ratio));
+        newW = clampRange(init.width - deltaX, minW, maxW);
+        newH = newW / ratio;
+        newX = right - newW;
+        newY = bottom - newH;
+      } else {
+        newW = clampRange(init.width - deltaX, minDim, right);
+        newX = right - newW;
+        newH = clampRange(init.height - deltaY, minDim, bottom);
+        newY = bottom - newH;
+      }
+      break;
+    }
+    case "handle-e": {
+      if (hasAspect) {
+        const maxW = Math.min(imgW - init.x, (imgH - init.y) * ratio);
+        const minW = Math.min(maxW, Math.max(minDim, minDim * ratio));
+        newW = clampRange(init.width + deltaX, minW, maxW);
+        newH = newW / ratio;
+      } else {
+        newW = clampRange(init.width + deltaX, minDim, imgW - init.x);
+      }
+      break;
+    }
+    case "handle-w": {
+      if (hasAspect) {
+        const maxW = Math.min(right, (imgH - init.y) * ratio);
+        const minW = Math.min(maxW, Math.max(minDim, minDim * ratio));
+        newW = clampRange(init.width - deltaX, minW, maxW);
+        newX = right - newW;
+        newH = newW / ratio;
+      } else {
+        newW = clampRange(init.width - deltaX, minDim, right);
+        newX = right - newW;
+      }
+      break;
+    }
+    case "handle-s": {
+      if (hasAspect) {
+        const maxH = Math.min(imgH - init.y, (imgW - init.x) / ratio);
+        const minH = Math.min(maxH, Math.max(minDim, minDim / ratio));
+        newH = clampRange(init.height + deltaY, minH, maxH);
+        newW = newH * ratio;
+      } else {
+        newH = clampRange(init.height + deltaY, minDim, imgH - init.y);
+      }
+      break;
+    }
+    case "handle-n": {
+      if (hasAspect) {
+        const maxH = Math.min(bottom, (imgW - init.x) / ratio);
+        const minH = Math.min(maxH, Math.max(minDim, minDim / ratio));
+        newH = clampRange(init.height - deltaY, minH, maxH);
+        newY = bottom - newH;
+        newW = newH * ratio;
+      } else {
+        newH = clampRange(init.height - deltaY, minDim, bottom);
+        newY = bottom - newH;
+      }
+      break;
+    }
+  }
+
+  const finalX = Math.max(0, Math.min(imgW - 1, Math.round(newX)));
+  const finalY = Math.max(0, Math.min(imgH - 1, Math.round(newY)));
+  let finalW = Math.max(1, Math.min(imgW - finalX, Math.round(newW)));
+  let finalH = Math.max(1, Math.min(imgH - finalY, Math.round(newH)));
+
+  if (finalX + finalW > imgW) {
+    finalW = Math.max(1, imgW - finalX);
+  }
+  if (finalY + finalH > imgH) {
+    finalH = Math.max(1, imgH - finalY);
+  }
+
+  return { x: finalX, y: finalY, width: finalW, height: finalH };
 }
 
 /**
@@ -190,12 +453,17 @@ export function applyCropAndResize(
   targetH: number,
   options: CropAndResizeOptions = {}
 ): HTMLCanvasElement {
+  const dimCheck = validateDimensions(targetW, targetH);
+  if (!dimCheck.valid) {
+    throw new Error(dimCheck.error || "Invalid target dimensions.");
+  }
+
   const { fit = "cover", backgroundColor = "#ffffff" } = options;
   const clampedCrop = clampCropRect(crop, sourceCanvas.width, sourceCanvas.height);
 
   const destCanvas = document.createElement("canvas");
-  destCanvas.width = Math.max(1, Math.round(targetW));
-  destCanvas.height = Math.max(1, Math.round(targetH));
+  destCanvas.width = dimCheck.width;
+  destCanvas.height = dimCheck.height;
 
   const ctx = destCanvas.getContext("2d");
   if (!ctx) {
@@ -303,100 +571,446 @@ export function extFor(format: SupportedCanvasOutputType): string {
 // India Document Photo and Signature Specification & Validation
 // -----------------------------------------------------------------------------
 
+export type SpecVerificationStatus =
+  | "verified"
+  | "live-capture"
+  | "physical-print-ref"
+  | "unverified";
+
+export const INDIA_SPEC_VERIFIED_DATE = "2026-12-01";
+
 export interface IndiaDocumentSpec {
   id: string;
   title: string;
   type: "photo" | "signature" | "thumb";
   width: number;
   height: number;
+  minWidth?: number;
+  maxWidth?: number;
+  minHeight?: number;
+  maxHeight?: number;
   minKb?: number;
   maxKb?: number;
   mm?: string;
   note?: string;
   format?: SupportedCanvasOutputType;
+  verificationStatus: SpecVerificationStatus;
+  sourceUrl?: string;
+  verifiedDate?: string;
 }
 
 export const INDIA_DOCUMENT_PRESETS: IndiaDocumentSpec[] = [
   // Official ID & Govt Photos
-  { id: "in-aadhaar", title: "Aadhaar photo", type: "photo", width: 413, height: 531, mm: "3.5×4.5 cm", note: "35×45 mm at 300 DPI, white background" },
-  { id: "in-pan", title: "PAN card photo", type: "photo", width: 295, height: 413, mm: "2.5×3.5 cm", note: "Form 49A, 200 DPI" },
-  { id: "in-voter", title: "Voter ID / Form 6", type: "photo", width: 413, height: 531, mm: "3.5×4.5 cm", note: "White background" },
-  { id: "in-passport", title: "Indian passport-style", type: "photo", width: 413, height: 531, mm: "3.5×4.5 cm", note: "35×45 mm, light background" },
-  { id: "in-sarathi-photo", title: "Driving licence (Sarathi) photo", type: "photo", width: 420, height: 525, minKb: 10, maxKb: 20, mm: "35×45 mm", note: "10–20 KB, JPG" },
-  { id: "in-visa", title: "Indian visa photo", type: "photo", width: 600, height: 600, minKb: 10, maxKb: 300, note: "Square, 10–300 KB, JPG" },
+  {
+    id: "in-aadhaar",
+    title: "Aadhaar photo (Live capture at centre)",
+    type: "photo",
+    width: 413,
+    height: 531,
+    mm: "3.5×4.5 cm",
+    format: "image/jpeg",
+    verificationStatus: "live-capture",
+    sourceUrl: "https://uidai.gov.in/en/aadhaar-seva-kendra",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "UIDAI does not support online photo uploads; photos are captured live at an Aadhaar Seva Kendra / Enrolment Centre. 3.5×4.5 cm (413×531 px at 300 DPI) is print reference only.",
+  },
+  {
+    id: "in-pan",
+    title: "PAN card photo (Protean Form 49A / DSC)",
+    type: "photo",
+    width: 197,
+    height: 276,
+    maxKb: 20,
+    mm: "2.5×3.5 cm",
+    format: "image/jpeg",
+    verificationStatus: "verified",
+    sourceUrl: "https://tin.tin.proteantech.in/pan/form49Adsc.html",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "2.5×3.5 cm at 200 DPI (197×276 px), ≤ 20 KB, Color JPEG. Browser Canvas exports default 72/96 DPI metadata.",
+  },
+  {
+    id: "in-voter",
+    title: "Voter ID / Form 6 (Unverified online pixels)",
+    type: "photo",
+    width: 413,
+    height: 531,
+    mm: "3.5×4.5 cm",
+    format: "image/jpeg",
+    verificationStatus: "unverified",
+    sourceUrl: "https://voters.eci.gov.in",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "Unverified — exact pixel/KB caps could not be verified from an official ECI spec. 413×531 px is a 300 DPI reference for 3.5×4.5 cm.",
+  },
+  {
+    id: "in-passport",
+    title: "Indian passport (35×45 mm print reference)",
+    type: "photo",
+    width: 413,
+    height: 531,
+    mm: "35×45 mm",
+    format: "image/jpeg",
+    verificationStatus: "physical-print-ref",
+    sourceUrl: "https://passportindia.gov.in/AppOnlineProject/pdf/GUIDELINES%20FOR%20CAPTURING%20PHOTOGRAPHS%20FOR%20MINORS_v2.1.pdf",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "Physical 35×45 mm verified; 413×531 px (300 DPI) is print reference. Online upload pixel/KB caps unverified.",
+  },
+  {
+    id: "in-sarathi-photo",
+    title: "Driving licence (Sarathi) photo (Unverified)",
+    type: "photo",
+    width: 420,
+    height: 525,
+    minKb: 10,
+    maxKb: 20,
+    mm: "35×45 mm",
+    format: "image/jpeg",
+    verificationStatus: "unverified",
+    sourceUrl: "https://sarathi.parivahan.gov.in",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "Unverified — official Parivahan Sarathi portal pixel/KB limits could not be confirmed directly; check active portal prompt.",
+  },
+  {
+    id: "in-visa",
+    title: "Indian visa photo",
+    type: "photo",
+    width: 600,
+    height: 600,
+    minWidth: 350,
+    maxWidth: 1000,
+    minHeight: 350,
+    maxHeight: 1000,
+    minKb: 10,
+    maxKb: 300,
+    format: "image/jpeg",
+    verificationStatus: "verified",
+    sourceUrl: "https://indianvisaonline.gov.in/visa/VSS_IMAGE.pdf",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "Square (350×350 to 1000×1000 px), 10–300 KB, JPEG (regular visa; e-Visa allows up to 1 MB).",
+  },
 
   // Exam Photos
-  { id: "in-ssc-photo", title: "SSC photograph", type: "photo", width: 200, height: 230, minKb: 20, maxKb: 50, mm: "3.5×4.5 cm", note: "20–50 KB, JPEG" },
-  { id: "in-upsc-photo", title: "UPSC ORA photo", type: "photo", width: 110, height: 140, minKb: 20, maxKb: 40, note: "20–40 KB, JPG" },
-  { id: "in-ibps-photo", title: "IBPS / banking photo", type: "photo", width: 200, height: 230, minKb: 20, maxKb: 50, note: "20–50 KB, JPG" },
-  { id: "in-gate-photo", title: "GATE photo", type: "photo", width: 413, height: 531, minKb: 5, maxKb: 600, mm: "35×45 mm", note: "5–600 KB, JPG" },
-  { id: "in-jee-photo", title: "NTA JEE / NEET photo", type: "photo", width: 413, height: 531, minKb: 10, maxKb: 200, note: "10–200 KB, JPG" },
+  {
+    id: "in-ssc-photo",
+    title: "SSC photograph (Live camera capture)",
+    type: "photo",
+    width: 413,
+    height: 531,
+    minKb: 20,
+    maxKb: 50,
+    mm: "3.5×4.5 cm",
+    format: "image/jpeg",
+    verificationStatus: "live-capture",
+    sourceUrl: "https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/Notice_of_STENO-LDC_2026.pdf",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "Current SSC OTR applications capture a live photo via webcam/app. Legacy/scribe instructions cite 3.5×4.5 cm, 20–50 KB JPEG.",
+  },
+  {
+    id: "in-upsc-photo",
+    title: "UPSC ORA / OTR photo",
+    type: "photo",
+    width: 500,
+    height: 500,
+    minWidth: 350,
+    maxWidth: 1000,
+    minHeight: 350,
+    maxHeight: 1000,
+    minKb: 20,
+    maxKb: 300,
+    format: "image/jpeg",
+    verificationStatus: "verified",
+    sourceUrl: "https://upsconline.nic.in/caf/assets/PDF/instruction-photo-signature-upload-upsc.pdf",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "350×350 to 1000×1000 px, 20–300 KB (check active exam notice if capped at 200 KB), JPG/JPEG.",
+  },
+  {
+    id: "in-ibps-photo",
+    title: "IBPS / banking photo",
+    type: "photo",
+    width: 200,
+    height: 230,
+    minKb: 20,
+    maxKb: 50,
+    mm: "3.5×4.5 cm",
+    format: "image/jpeg",
+    verificationStatus: "verified",
+    sourceUrl: "https://www.ibps.in",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "200×230 px preferred, 20–50 KB, JPG/JPEG (recent forms also capture live photo).",
+  },
+  {
+    id: "in-gate-photo",
+    title: "GATE photo (GOAPS)",
+    type: "photo",
+    width: 413,
+    height: 531,
+    minWidth: 200,
+    maxWidth: 530,
+    minHeight: 260,
+    maxHeight: 690,
+    minKb: 5,
+    maxKb: 600,
+    mm: "3.5×4.5 cm",
+    format: "image/jpeg",
+    verificationStatus: "verified",
+    sourceUrl: "https://gate2025.iitr.ac.in/photograph-and-signature.html",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "200×260 to 530×690 px (3.5×4.5 cm), 5–600 KB, JPEG/JPG.",
+  },
+  {
+    id: "in-jee-photo",
+    title: "NTA JEE / NEET photo (3.5×4.5 cm ref)",
+    type: "photo",
+    width: 413,
+    height: 531,
+    minKb: 10,
+    maxKb: 200,
+    mm: "3.5×4.5 cm",
+    format: "image/jpeg",
+    verificationStatus: "physical-print-ref",
+    sourceUrl: "https://nta.ac.in/Download/Notice/Notice_20250116172121.pdf",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "10–200 KB JPG/JPEG verified; 413×531 px is 300 DPI reference for 3.5×4.5 cm (exact pixel dimensions unmandated).",
+  },
 
   // Signatures
-  { id: "in-ibps-sig", title: "IBPS / banking signature", type: "signature", width: 140, height: 60, minKb: 10, maxKb: 20, note: "10–20 KB, black ink on white paper" },
-  { id: "in-sarathi-sig", title: "Sarathi signature", type: "signature", width: 256, height: 64, minKb: 10, maxKb: 20, note: "10–20 KB, clear white background" },
-  { id: "in-ssc-sig", title: "SSC signature", type: "signature", width: 709, height: 236, minKb: 10, maxKb: 20, mm: "6×2 cm", note: "10–20 KB, horizontal format" },
-  { id: "in-upsc-sig", title: "UPSC ORA signature", type: "signature", width: 140, height: 110, minKb: 10, maxKb: 40, note: "10–40 KB, JPG" },
-  { id: "in-gate-sig", title: "GATE signature", type: "signature", width: 580, height: 180, minKb: 3, maxKb: 300, note: "3–300 KB, black/blue ink" },
-  { id: "in-jee-sig", title: "NTA JEE / NEET signature", type: "signature", width: 350, height: 150, minKb: 10, maxKb: 100, note: "10–100 KB, JPG" },
-  { id: "in-rrb-sig", title: "RRB signature", type: "signature", width: 140, height: 60, minKb: 30, maxKb: 49, note: "30–49 KB, JPG" },
+  {
+    id: "in-pan-sig",
+    title: "PAN card signature (Protean Form 49A / DSC)",
+    type: "signature",
+    width: 354,
+    height: 157,
+    maxKb: 10,
+    mm: "4.5×2.0 cm",
+    format: "image/jpeg",
+    verificationStatus: "verified",
+    sourceUrl: "https://tin.tin.proteantech.in/pan/form49Adsc.html",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "4.5×2.0 cm at 200 DPI (354×157 px), ≤ 10 KB, Color JPEG (browser Canvas defaults 72/96 DPI).",
+  },
+  {
+    id: "in-ibps-sig",
+    title: "IBPS / banking signature",
+    type: "signature",
+    width: 140,
+    height: 60,
+    minKb: 10,
+    maxKb: 20,
+    format: "image/jpeg",
+    verificationStatus: "verified",
+    sourceUrl: "https://www.ibps.in",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "140×60 px preferred, 10–20 KB, JPEG (black ink on white paper).",
+  },
+  {
+    id: "in-sarathi-sig",
+    title: "Sarathi signature (Unverified)",
+    type: "signature",
+    width: 256,
+    height: 64,
+    minKb: 10,
+    maxKb: 20,
+    format: "image/jpeg",
+    verificationStatus: "unverified",
+    sourceUrl: "https://sarathi.parivahan.gov.in",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "Unverified — official Parivahan Sarathi signature pixel/KB limits could not be confirmed directly.",
+  },
+  {
+    id: "in-ssc-sig",
+    title: "SSC signature (6×2 cm reference)",
+    type: "signature",
+    width: 709,
+    height: 236,
+    minKb: 10,
+    maxKb: 20,
+    mm: "6.0×2.0 cm",
+    format: "image/jpeg",
+    verificationStatus: "physical-print-ref",
+    sourceUrl: "https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/Notice_of_STENO-LDC_2026.pdf",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "6.0×2.0 cm, 10–20 KB JPEG verified on ssc.gov.in; 709×236 px is 300 DPI reference.",
+  },
+  {
+    id: "in-upsc-sig",
+    title: "UPSC ORA / OTR signature",
+    type: "signature",
+    width: 500,
+    height: 500,
+    minWidth: 350,
+    maxWidth: 1000,
+    minHeight: 350,
+    maxHeight: 1000,
+    minKb: 20,
+    maxKb: 300,
+    format: "image/jpeg",
+    verificationStatus: "verified",
+    sourceUrl: "https://upsconline.nic.in/caf/assets/PDF/instruction-photo-signature-upload-upsc.pdf",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "350×350 to 1000×1000 px, 20–300 KB (some windows cap at 100 KB), JPG/JPEG.",
+  },
+  {
+    id: "in-gate-sig",
+    title: "GATE signature (GOAPS)",
+    type: "signature",
+    width: 580,
+    height: 180,
+    minWidth: 250,
+    maxWidth: 580,
+    minHeight: 80,
+    maxHeight: 180,
+    minKb: 3,
+    maxKb: 300,
+    format: "image/jpeg",
+    verificationStatus: "verified",
+    sourceUrl: "https://gate2025.iitr.ac.in/photograph-and-signature.html",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "250×80 to 580×180 px (aspect ratio 1:2.75 to 1:3.75), 3–300 KB, JPEG/JPG.",
+  },
+  {
+    id: "in-jee-sig",
+    title: "NTA JEE / NEET signature (Reference)",
+    type: "signature",
+    width: 350,
+    height: 150,
+    minKb: 4,
+    maxKb: 30,
+    mm: "3.5×1.5 cm",
+    format: "image/jpeg",
+    verificationStatus: "physical-print-ref",
+    sourceUrl: "https://nta.ac.in",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "Physical 3.5×1.5 cm (350×150 px is 100 px/cm ref). NEET cites 4–30 KB; JEE Main cites up to 100 KB — check bulletin.",
+  },
+  {
+    id: "in-rrb-sig",
+    title: "RRB signature (Unverified)",
+    type: "signature",
+    width: 140,
+    height: 60,
+    minKb: 30,
+    maxKb: 49,
+    format: "image/jpeg",
+    verificationStatus: "unverified",
+    sourceUrl: "https://www.rrbapply.gov.in",
+    verifiedDate: INDIA_SPEC_VERIFIED_DATE,
+    note: "Unverified — official RRB CEN PDF could not be retrieved directly; third-party guides cite ≥140×60 px, 30–49 KB JPEG.",
+  },
 ];
 
 export interface IndiaValidationResult {
   valid: boolean;
+  officialComplianceVerified: boolean;
+  verificationStatus: SpecVerificationStatus;
   errors: string[];
   warnings: string[];
   info: string;
 }
 
 /**
- * Validates a resized image against an official Indian document specification.
+ * Validates a resized image against an Indian document preset using exact byte limits,
+ * actual exported dimensions (including target-size optimizer scaling), format requirements,
+ * and authoritative verification status.
  */
 export function validateIndiaDocument(
   spec: IndiaDocumentSpec,
   actualWidth: number,
   actualHeight: number,
   actualBytes: number,
-  format = "image/jpeg"
+  format: SupportedCanvasOutputType | string = "image/jpeg"
 ): IndiaValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
-  const actualKb = Math.round((actualBytes / 1024) * 10) / 10;
 
-  // 1. Dimension Check
-  if (actualWidth !== spec.width || actualHeight !== spec.height) {
-    errors.push(
-      `Dimensions must be exactly ${spec.width}×${spec.height} px (current: ${actualWidth}×${actualHeight} px).`
-    );
+  // 1. Exported output existence check
+  if (actualBytes <= 0 || actualWidth <= 0 || actualHeight <= 0) {
+    errors.push("Output image has not been generated yet.");
+  } else {
+    // 2. Actual Exported Dimension Check
+    const hasRange =
+      spec.minWidth != null &&
+      spec.maxWidth != null &&
+      spec.minHeight != null &&
+      spec.maxHeight != null;
+
+    if (hasRange) {
+      if (
+        actualWidth < spec.minWidth! ||
+        actualWidth > spec.maxWidth! ||
+        actualHeight < spec.minHeight! ||
+        actualHeight > spec.maxHeight!
+      ) {
+        errors.push(
+          `Dimensions must be between ${spec.minWidth}×${spec.minHeight} px and ${spec.maxWidth}×${spec.maxHeight} px (exported: ${actualWidth}×${actualHeight} px).`
+        );
+      }
+    } else if (actualWidth !== spec.width || actualHeight !== spec.height) {
+      errors.push(
+        `Dimensions must be exactly ${spec.width}×${spec.height} px (exported: ${actualWidth}×${actualHeight} px).`
+      );
+    }
+
+    // 3. Exact Byte Boundary File Size Check
+    const exactKbDisplay = `${(actualBytes / 1024).toFixed(2)} KB (${actualBytes} bytes)`;
+    if (spec.minKb != null && actualBytes < spec.minKb * 1024) {
+      errors.push(
+        `File size ${exactKbDisplay} is below the minimum requirement of ${spec.minKb} KB (${spec.minKb * 1024} bytes).`
+      );
+    }
+    if (spec.maxKb != null && actualBytes > spec.maxKb * 1024) {
+      errors.push(
+        `File size ${exactKbDisplay} exceeds the maximum limit of ${spec.maxKb} KB (${spec.maxKb * 1024} bytes).`
+      );
+    }
   }
 
-  // 2. File Size (KB) Check
-  if (spec.minKb != null && actualKb < spec.minKb) {
-    errors.push(
-      `File size (${actualKb} KB) is below the minimum portal requirement of ${spec.minKb} KB.`
-    );
-  }
-  if (spec.maxKb != null && actualKb > spec.maxKb) {
-    errors.push(
-      `File size (${actualKb} KB) exceeds the portal maximum limit of ${spec.maxKb} KB.`
-    );
+  // 4. Format Check (strict error so PNG cannot verify a JPEG-only portal spec)
+  const requiredFormat = spec.format ?? "image/jpeg";
+  if (format !== requiredFormat) {
+    const reqLabel = requiredFormat === "image/jpeg" ? "JPEG" : extFor(requiredFormat).toUpperCase();
+    const actualLabel =
+      format === "image/jpeg"
+        ? "JPEG"
+        : format === "image/png"
+          ? "PNG"
+          : format === "image/webp"
+            ? "WebP"
+            : String(format).toUpperCase();
+    errors.push(`Portal requires ${reqLabel} format (current: ${actualLabel}).`);
   }
 
-  // 3. Format Check: Indian government/exam portals almost universally require JPEG format
-  if (format !== "image/jpeg") {
-    warnings.push("Indian government and exam portals require JPEG format.");
+  // 5. Verification Status Transparency Warnings
+  if (spec.verificationStatus === "live-capture") {
+    warnings.push(
+      "This portal now uses live camera capture during online registration; offline file checks are reference only."
+    );
+  } else if (spec.verificationStatus === "unverified") {
+    warnings.push(
+      "Official portal specification could not be verified directly; confirm exact limits on the target portal."
+    );
+  } else if (spec.verificationStatus === "physical-print-ref") {
+    warnings.push(
+      "Official portal defines physical dimensions (cm/mm); pixel dimensions shown are a reference conversion."
+    );
   }
 
   const valid = errors.length === 0;
+  const officialComplianceVerified = valid && spec.verificationStatus === "verified";
   const info = `${spec.title}: ${spec.width}×${spec.height} px${
     spec.minKb != null && spec.maxKb != null
       ? ` · ${spec.minKb}–${spec.maxKb} KB`
       : spec.maxKb != null
-      ? ` · ≤ ${spec.maxKb} KB`
-      : ""
+        ? ` · ≤ ${spec.maxKb} KB`
+        : ""
   }${spec.note ? ` (${spec.note})` : ""}`;
 
-  return { valid, errors, warnings, info };
+  return {
+    valid,
+    officialComplianceVerified,
+    verificationStatus: spec.verificationStatus,
+    errors,
+    warnings,
+    info,
+  };
 }
 
 // -----------------------------------------------------------------------------
@@ -479,10 +1093,12 @@ export async function resizeSingleImage(
     });
 
     let blob: Blob;
+    let actualW = targetW;
+    let actualH = targetH;
 
     if (kb && kb > 0) {
       const targetBytes = Math.max(1, Math.round(kb * 1024));
-      const cache = new Map<string, Blob>();
+      const cache = new Map<string, { size: number; blob: Blob; width: number; height: number }>();
 
       const encode = async (q: number, scale: number) => {
         const key = `${q}|${scale}`;
@@ -494,19 +1110,22 @@ export async function resizeSingleImage(
             fit,
             backgroundColor: format === "image/jpeg" ? backgroundColor || "#ffffff" : null,
           });
-          cached = await canvasToBlob(scaledCanvas, {
+          const encodedBlob = await canvasToBlob(scaledCanvas, {
             type: format,
             quality: q,
             backgroundColor: format === "image/jpeg" ? backgroundColor || "#ffffff" : null,
           });
+          cached = { size: encodedBlob.size, blob: encodedBlob, width: scaledW, height: scaledH };
           cache.set(key, cached);
         }
-        return { size: cached.size, blob: cached };
+        return cached;
       };
 
       const fitResult = await fitToTarget(encode, targetBytes);
       const fitted = await encode(fitResult.q, fitResult.scale);
       blob = fitted.blob;
+      actualW = fitted.width;
+      actualH = fitted.height;
     } else {
       blob = await canvasToBlob(baseCanvas, {
         type: format,
@@ -516,7 +1135,7 @@ export async function resizeSingleImage(
     }
 
     const extension = extFor(format);
-    const name = `${baseName(file.name)}-${targetW}x${targetH}.${extension}`;
+    const name = `${baseName(file.name)}-${actualW}x${actualH}.${extension}`;
 
     return {
       id,
@@ -526,8 +1145,8 @@ export async function resizeSingleImage(
       resizedSize: blob.size,
       originalWidth: origW,
       originalHeight: origH,
-      resizedWidth: targetW,
-      resizedHeight: targetH,
+      resizedWidth: actualW,
+      resizedHeight: actualH,
       format,
       blob,
     };

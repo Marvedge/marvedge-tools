@@ -59,7 +59,7 @@ import {
   calculateSavings,
   resolveUniqueFilenames,
   validateDimensions,
-  calculateAspectRatioDimensions,
+  resolveDimensionChange,
   createDefaultCropRect,
   applyCropAndResize,
   validateIndiaDocument,
@@ -155,6 +155,36 @@ export function ImageCompressor() {
 /* ---------- Image Resizer & Cropper ---------- */
 type ResizerMode = "single" | "india" | "batch";
 
+interface SingleResizerOutput {
+  blob: Blob;
+  url: string;
+  q: number;
+  scale: number;
+  hits: boolean;
+  width: number;
+  height: number;
+}
+
+interface BatchUiItem {
+  id: string;
+  file: File;
+  originalUrl: string;
+  resizedUrl?: string;
+  result?: ResizedItem;
+  error?: string;
+}
+
+function revokeBatchItemUrls(items: BatchUiItem[], includeOriginal = true) {
+  for (const item of items) {
+    if (includeOriginal && item.originalUrl) {
+      URL.revokeObjectURL(item.originalUrl);
+    }
+    if (item.resizedUrl) {
+      URL.revokeObjectURL(item.resizedUrl);
+    }
+  }
+}
+
 export function ImageResizer() {
   const [mode, setMode] = useState<ResizerMode>("single");
 
@@ -163,6 +193,8 @@ export function ImageResizer() {
   const [name, setName] = useState("image");
   const [w, setW] = useState(0);
   const [h, setH] = useState(0);
+  const [wInput, setWInput] = useState("");
+  const [hInput, setHInput] = useState("");
   const [lock, setLock] = useState(true);
   const [sampling, setSampling] = useState(false);
   const [fit, setFit] = useState<"cover" | "contain" | "stretch">("cover");
@@ -171,15 +203,10 @@ export function ImageResizer() {
   const [crop, setCrop] = useState<CropRect>({ x: 0, y: 0, width: 0, height: 0 });
   const [cropAspect, setCropAspect] = useState<number | undefined>(undefined);
   const [showCropper, setShowCropper] = useState(true);
-  const [out, setOut] = useState<{
-    blob: Blob;
-    url: string;
-    q: number;
-    scale: number;
-    hits: boolean;
-  } | null>(null);
+  const [out, setOut] = useState<SingleResizerOutput | null>(null);
   const [busy, setBusy] = useState(false);
   const [dimError, setDimError] = useState<string | null>(null);
+  const [singleError, setSingleError] = useState<string | null>(null);
 
   // India Document Mode State
   const [selectedIndiaPreset, setSelectedIndiaPreset] = useState<IndiaDocumentSpec>(
@@ -187,56 +214,95 @@ export function ImageResizer() {
   );
 
   // Batch Resizing State
-  const [batchFiles, setBatchFiles] = useState<File[]>([]);
   const [batchW, setBatchW] = useState(800);
   const [batchH, setBatchH] = useState(600);
+  const [batchWInput, setBatchWInput] = useState("800");
+  const [batchHInput, setBatchHInput] = useState("600");
   const [batchLock, setBatchLock] = useState(false);
+  const [batchRatio, setBatchRatio] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
+  const [batchDimError, setBatchDimError] = useState<string | null>(null);
   const [batchFit, setBatchFit] = useState<"cover" | "contain" | "stretch">("cover");
   const [batchFormat, setBatchFormat] = useState<SupportedCanvasOutputType>("image/jpeg");
   const [batchKb, setBatchKb] = useState<number | "">("");
-  const [batchResults, setBatchResults] = useState<
-    Array<{
-      id: string;
-      file: File;
-      originalUrl: string;
-      resizedUrl?: string;
-      result?: ResizedItem;
-      error?: string;
-    }>
-  >([]);
+  const [batchResults, setBatchResults] = useState<BatchUiItem[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchZipping, setBatchZipping] = useState(false);
   const [batchZipError, setBatchZipError] = useState<string | null>(null);
 
-  const ratio = img && img.height > 0 ? img.width / img.height : 1;
+  const outRef = useRef<SingleResizerOutput | null>(null);
+  const batchResultsRef = useRef<BatchUiItem[]>([]);
+
+  useEffect(() => {
+    outRef.current = out;
+  }, [out]);
+
+  useEffect(() => {
+    batchResultsRef.current = batchResults;
+  }, [batchResults]);
+
+  // Ensure every generated preview URL is revoked on unmount
+  useEffect(() => {
+    return () => {
+      if (outRef.current?.url) {
+        URL.revokeObjectURL(outRef.current.url);
+      }
+      revokeBatchItemUrls(batchResultsRef.current, true);
+    };
+  }, []);
+
   const target = kb ? Math.max(1, Math.round(kb * 1024)) : 0;
+
+  const replaceSingleOutput = (next: SingleResizerOutput | null) => {
+    setOut((prev) => {
+      if (prev?.url) {
+        URL.revokeObjectURL(prev.url);
+      }
+      return next;
+    });
+  };
 
   // Single Image Rendering Function
   const renderCurrentCrop = (scale = 1) => {
-    if (!img || !w || !h) return null;
-    const destW = Math.max(1, Math.round(w * scale));
-    const destH = Math.max(1, Math.round(h * scale));
+    const dimCheck = validateDimensions(w, h);
+    if (!img || !dimCheck.valid) return null;
+    const destW = Math.max(1, Math.round(dimCheck.width * scale));
+    const destH = Math.max(1, Math.round(dimCheck.height * scale));
+    const scaledDimCheck = validateDimensions(destW, destH);
+    if (!scaledDimCheck.valid) return null;
+
     const currentCrop =
       crop.width > 0 && crop.height > 0
         ? crop
-        : createDefaultCropRect(img.width, img.height, w / h);
+        : createDefaultCropRect(img.width, img.height, dimCheck.width / dimCheck.height);
 
-    return applyCropAndResize(img, currentCrop, destW, destH, {
+    return applyCropAndResize(img, currentCrop, scaledDimCheck.width, scaledDimCheck.height, {
       fit,
       backgroundColor: format === "image/jpeg" ? "#ffffff" : null,
     });
   };
 
-  const makeSingleOutput = async () => {
+  const makeSingleOutput = async (): Promise<SingleResizerOutput | null> => {
+    const dimCheck = validateDimensions(w, h);
+    if (!img || !dimCheck.valid) return null;
+
     const base = renderCurrentCrop();
     if (!base) return null;
 
-    const mk = (blob: Blob, q: number, scale: number, hits: boolean) => ({
+    const mk = (
+      blob: Blob,
+      q: number,
+      scale: number,
+      hits: boolean,
+      width: number,
+      height: number
+    ): SingleResizerOutput => ({
       blob,
       url: URL.createObjectURL(blob),
       q,
       scale,
       hits,
+      width,
+      height,
     });
 
     if (!target) {
@@ -245,45 +311,66 @@ export function ImageResizer() {
         quality: 0.92,
         backgroundColor: format === "image/jpeg" ? "#ffffff" : null,
       });
-      return mk(b, 0.92, 1, true);
+      return mk(b, 0.92, 1, true, base.width, base.height);
     }
 
-    const cache = new Map<string, Blob>();
+    const cache = new Map<string, { size: number; blob: Blob; width: number; height: number }>();
     const encode = async (q: number, scale: number) => {
       const key = `${q}|${scale}`;
       let cached = cache.get(key);
       if (!cached) {
-        const scaledCanvas = scale === 1 ? base : renderCurrentCrop(scale)!;
-        cached = await canvasToBlob(scaledCanvas, {
+        const scaledCanvas = scale === 1 ? base : renderCurrentCrop(scale);
+        if (!scaledCanvas) {
+          throw new Error("Invalid output dimensions during size optimization.");
+        }
+        const blob = await canvasToBlob(scaledCanvas, {
           type: format,
           quality: q,
           backgroundColor: format === "image/jpeg" ? "#ffffff" : null,
         });
+        cached = {
+          size: blob.size,
+          blob,
+          width: scaledCanvas.width,
+          height: scaledCanvas.height,
+        };
         cache.set(key, cached);
       }
-      return { size: cached.size, blob: cached };
+      return cached;
     };
 
     const fitRes = await fitToTarget(encode, target);
-    return mk((await encode(fitRes.q, fitRes.scale)).blob, fitRes.q, fitRes.scale, fitRes.hits);
+    const final = await encode(fitRes.q, fitRes.scale);
+    return mk(final.blob, fitRes.q, fitRes.scale, fitRes.hits, final.width, final.height);
   };
 
   useEffect(() => {
-    if (!img || !w || !h) return;
+    const dimCheck = validateDimensions(w, h);
+    if (!img || !dimCheck.valid || dimError) {
+      setBusy(false);
+      replaceSingleOutput(null);
+      return;
+    }
     let alive = true;
     const t = setTimeout(() => {
       setBusy(true);
-      makeSingleOutput().then((r) => {
-        if (!alive) {
-          if (r) URL.revokeObjectURL(r.url);
-          return;
-        }
-        setOut((prev) => {
-          if (prev) URL.revokeObjectURL(prev.url);
-          return r;
+      setSingleError(null);
+      makeSingleOutput()
+        .then((r) => {
+          if (!alive) {
+            if (r?.url) URL.revokeObjectURL(r.url);
+            return;
+          }
+          replaceSingleOutput(r);
+        })
+        .catch((err) => {
+          if (!alive) return;
+          setSingleError(err instanceof Error ? err.message : "Failed to process image.");
+          replaceSingleOutput(null);
+        })
+        .finally(() => {
+          if (alive) setBusy(false);
         });
-        setBusy(false);
-      });
     }, 200);
 
     return () => {
@@ -291,73 +378,106 @@ export function ImageResizer() {
       clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [img, w, h, fit, format, kb, crop]);
+  }, [img, w, h, fit, format, kb, crop, dimError]);
+
+  const resetSingleImage = () => {
+    setImg(null);
+    setSingleError(null);
+    setDimError(null);
+    replaceSingleOutput(null);
+  };
 
   const pickSingle = async (f: File) => {
-    const bitmap = await decodeImage(f);
+    setSingleError(null);
     try {
-      const orientedCanvas = correctImageOrientation(bitmap);
-      setImg(orientedCanvas);
-      setName(baseName(f.name));
-      const initW = orientedCanvas.width;
-      const initH = orientedCanvas.height;
-      setW(initW);
-      setH(initH);
-      setCrop(createDefaultCropRect(initW, initH));
-      setDimError(null);
-    } finally {
-      bitmap.close();
+      const bitmap = await decodeImage(f);
+      try {
+        const orientedCanvas = correctImageOrientation(bitmap);
+        setImg(orientedCanvas);
+        setName(baseName(f.name));
+        const initW = orientedCanvas.width;
+        const initH = orientedCanvas.height;
+        setW(initW);
+        setH(initH);
+        setWInput(String(initW));
+        setHInput(String(initH));
+        setCrop(createDefaultCropRect(initW, initH));
+        setDimError(null);
+      } finally {
+        bitmap.close();
+      }
+    } catch (err) {
+      setSingleError(err instanceof Error ? err.message : "Failed to decode image.");
     }
   };
 
   // Dimensions Handlers
   const handleWidthChange = (valStr: string) => {
-    const val = +valStr;
-    const v = validateDimensions(val, h);
-    if (!v.valid) {
-      setDimError(v.error || "Invalid dimensions.");
-    } else {
-      setDimError(null);
+    setWInput(valStr);
+    const res = resolveDimensionChange(
+      valStr,
+      h,
+      img?.width || 1,
+      img?.height || 1,
+      lock,
+      "w"
+    );
+    if (!res.valid) {
+      setDimError(res.error || "Invalid dimensions.");
+      return;
     }
-    setW(val);
+    setDimError(null);
+    setW(res.width);
+    setH(res.height);
     if (lock) {
-      const updated = calculateAspectRatioDimensions(val, h, img?.width || 1, img?.height || 1, true, "w");
-      setH(updated.height);
+      setHInput(String(res.height));
     }
   };
 
   const handleHeightChange = (valStr: string) => {
-    const val = +valStr;
-    const v = validateDimensions(w, val);
-    if (!v.valid) {
-      setDimError(v.error || "Invalid dimensions.");
-    } else {
-      setDimError(null);
+    setHInput(valStr);
+    const res = resolveDimensionChange(
+      valStr,
+      w,
+      img?.width || 1,
+      img?.height || 1,
+      lock,
+      "h"
+    );
+    if (!res.valid) {
+      setDimError(res.error || "Invalid dimensions.");
+      return;
     }
-    setH(val);
+    setDimError(null);
+    setW(res.width);
+    setH(res.height);
     if (lock) {
-      const updated = calculateAspectRatioDimensions(w, val, img?.width || 1, img?.height || 1, true, "h");
-      setW(updated.width);
+      setWInput(String(res.width));
     }
   };
 
   // Preset Selection Handlers
   const applyPreset = (p: Preset) => {
-    setW(p.w);
-    setH(p.h);
+    const dimCheck = validateDimensions(p.w, p.h);
+    setW(dimCheck.width);
+    setH(dimCheck.height);
+    setWInput(String(dimCheck.width));
+    setHInput(String(dimCheck.height));
     setKb(p.kb ?? "");
     setLock(false);
-    setCropAspect(p.w / p.h);
+    setCropAspect(dimCheck.width / dimCheck.height);
     if (img) {
-      setCrop(createDefaultCropRect(img.width, img.height, p.w / p.h));
+      setCrop(createDefaultCropRect(img.width, img.height, dimCheck.width / dimCheck.height));
     }
-    setDimError(null);
+    setDimError(dimCheck.valid ? null : dimCheck.error || "Invalid preset dimensions.");
   };
 
   const applyIndiaPreset = (spec: IndiaDocumentSpec) => {
     setSelectedIndiaPreset(spec);
     setW(spec.width);
     setH(spec.height);
+    setWInput(String(spec.width));
+    setHInput(String(spec.height));
     setKb(spec.maxKb ?? "");
     setLock(false);
     setFormat(spec.format || "image/jpeg");
@@ -368,10 +488,79 @@ export function ImageResizer() {
     setDimError(null);
   };
 
+  // Batch Helpers
+  const clearStaleBatchOutputs = () => {
+    setBatchResults((prev) => {
+      const hasStale = prev.some((it) => Boolean(it.resizedUrl || it.result || it.error));
+      if (!hasStale) return prev;
+      revokeBatchItemUrls(prev, false);
+      return prev.map((it) => ({
+        ...it,
+        resizedUrl: undefined,
+        result: undefined,
+        error: undefined,
+      }));
+    });
+    setBatchZipError(null);
+  };
+
+  const handleBatchWidthChange = (valStr: string) => {
+    setBatchWInput(valStr);
+    clearStaleBatchOutputs();
+    const res = resolveDimensionChange(
+      valStr,
+      batchH,
+      batchRatio.w,
+      batchRatio.h,
+      batchLock,
+      "w"
+    );
+    if (!res.valid) {
+      setBatchDimError(res.error || "Invalid dimensions.");
+      return;
+    }
+    setBatchDimError(null);
+    setBatchW(res.width);
+    setBatchH(res.height);
+    if (batchLock) {
+      setBatchHInput(String(res.height));
+    }
+  };
+
+  const handleBatchHeightChange = (valStr: string) => {
+    setBatchHInput(valStr);
+    clearStaleBatchOutputs();
+    const res = resolveDimensionChange(
+      valStr,
+      batchW,
+      batchRatio.w,
+      batchRatio.h,
+      batchLock,
+      "h"
+    );
+    if (!res.valid) {
+      setBatchDimError(res.error || "Invalid dimensions.");
+      return;
+    }
+    setBatchDimError(null);
+    setBatchW(res.width);
+    setBatchH(res.height);
+    if (batchLock) {
+      setBatchWInput(String(res.width));
+    }
+  };
+
+  const handleBatchLockToggle = (checked: boolean) => {
+    setBatchLock(checked);
+    if (checked && batchW > 0 && batchH > 0) {
+      setBatchRatio({ w: batchW, h: batchH });
+    }
+  };
+
   // Batch Handlers
   const handleBatchFiles = (newFiles: File[]) => {
     if (newFiles.length === 0) return;
-    setBatchFiles(newFiles);
+    revokeBatchItemUrls(batchResultsRef.current, true);
     setBatchResults(
       newFiles.map((file, idx) => ({
         id: `batch-${Date.now()}-${idx}`,
@@ -384,44 +573,69 @@ export function ImageResizer() {
 
   const runBatchResize = async () => {
     if (batchResults.length === 0) return;
+    const dimCheck = validateDimensions(batchW, batchH);
+    if (!dimCheck.valid || batchDimError) {
+      setBatchDimError(dimCheck.error || batchDimError || "Invalid batch dimensions.");
+      return;
+    }
+
     setBatchBusy(true);
     setBatchZipError(null);
 
-    const inputs = batchResults.map((item) => ({
-      file: item.file,
-      id: item.id,
-      customDimensions: { w: batchW, h: batchH },
-      fit: batchFit,
-      kb: batchKb,
-      format: batchFormat,
-    }));
+    // Revoke and clear stale previous outputs before starting new run
+    const currentSnapshot = batchResultsRef.current;
+    revokeBatchItemUrls(currentSnapshot, false);
+    setBatchResults(
+      currentSnapshot.map((it) => ({
+        ...it,
+        resizedUrl: undefined,
+        result: undefined,
+        error: undefined,
+      }))
+    );
 
-    const results = await resizeBatch(inputs, {
-      width: batchW,
-      height: batchH,
-      fit: batchFit,
-      kb: batchKb,
-      format: batchFormat,
-    });
+    try {
+      const inputs = currentSnapshot.map((item) => ({
+        file: item.file,
+        id: item.id,
+        customDimensions: { w: dimCheck.width, h: dimCheck.height },
+        fit: batchFit,
+        kb: batchKb,
+        format: batchFormat,
+      }));
 
-    setBatchResults((prev) =>
-      prev.map((it, idx) => {
-        const res = results[idx];
-        if (!res || !isResizedItem(res)) {
+      const results = await resizeBatch(inputs, {
+        width: dimCheck.width,
+        height: dimCheck.height,
+        fit: batchFit,
+        kb: batchKb,
+        format: batchFormat,
+      });
+
+      setBatchResults((prev) =>
+        prev.map((it, idx) => {
+          const res = results[idx];
+          if (!res || !isResizedItem(res)) {
+            return {
+              ...it,
+              resizedUrl: undefined,
+              result: undefined,
+              error: res?.error || "Failed to resize image.",
+            };
+          }
           return {
             ...it,
-            error: res?.error || "Failed to resize image.",
+            resizedUrl: URL.createObjectURL(res.blob),
+            result: res,
+            error: undefined,
           };
-        }
-        return {
-          ...it,
-          resizedUrl: URL.createObjectURL(res.blob),
-          result: res,
-          error: undefined,
-        };
-      })
-    );
-    setBatchBusy(false);
+        })
+      );
+    } catch (err) {
+      setBatchZipError(err instanceof Error ? err.message : "Batch resizing failed.");
+    } finally {
+      setBatchBusy(false);
+    }
   };
 
   const handleDownloadBatchZip = async () => {
@@ -443,11 +657,11 @@ export function ImageResizer() {
     }
   };
 
-  // India Document Validation
+  // India Document Validation (uses actual exported dimensions and byte size)
   const indiaValidation = validateIndiaDocument(
     selectedIndiaPreset,
-    w,
-    h,
+    out ? out.width : 0,
+    out ? out.height : 0,
     out ? out.blob.size : 0,
     format
   );
@@ -501,6 +715,7 @@ export function ImageResizer() {
       {/* ==================================================================== */}
       {mode === "single" && (
         <>
+          <ErrorNote msg={singleError} />
           {!img ? (
             <Dropzone
               accept="image/*"
@@ -513,8 +728,13 @@ export function ImageResizer() {
                 busy: sampling,
                 onPick: async () => {
                   setSampling(true);
-                  await pickSingle(await loadSample("portrait"));
-                  setSampling(false);
+                  try {
+                    await pickSingle(await loadSample("portrait"));
+                  } catch (err) {
+                    setSingleError(err instanceof Error ? err.message : "Failed to load sample image.");
+                  } finally {
+                    setSampling(false);
+                  }
                 },
               }}
             />
@@ -585,7 +805,7 @@ export function ImageResizer() {
                     <div className="flex items-center justify-between text-xs font-semibold text-[#4A4740]">
                       <span>Live Crop &amp; Resize Preview</span>
                       <span className="tabular-nums">
-                        Output: {w} × {h} px
+                        Output: {out ? `${out.width} × ${out.height}` : `${w} × ${h}`} px
                       </span>
                     </div>
 
@@ -656,7 +876,7 @@ export function ImageResizer() {
                         type="number"
                         min={1}
                         max={16384}
-                        value={w}
+                        value={wInput}
                         onChange={(e) => handleWidthChange(e.target.value)}
                       />
                     </Field>
@@ -666,14 +886,14 @@ export function ImageResizer() {
                         type="number"
                         min={1}
                         max={16384}
-                        value={h}
+                        value={hInput}
                         onChange={(e) => handleHeightChange(e.target.value)}
                       />
                     </Field>
                   </div>
 
                   {dimError && (
-                    <p className="text-xs font-semibold text-[#9F2D18]">{dimError}</p>
+                    <p role="alert" className="text-xs font-semibold text-[#9F2D18]">{dimError}</p>
                   )}
 
                   <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[#000000]">
@@ -752,14 +972,18 @@ export function ImageResizer() {
                   </Field>
 
                   <div className="flex flex-wrap gap-2 pt-2">
-                    <DownloadBtn
-                      onClick={() =>
-                        out && downloadBlob(out.blob, `${name}-${w}x${h}.${extFor(format)}`)
-                      }
+                    <Btn
+                      disabled={!out || Boolean(dimError)}
+                      onClick={() => {
+                        if (out && !dimError) {
+                          downloadBlob(out.blob, `${name}-${out.width}x${out.height}.${extFor(format)}`);
+                        }
+                      }}
                     >
+                      <Download className="h-4 w-4" aria-hidden="true" />
                       Download {out ? fmtBytes(out.blob.size) : ""}
-                    </DownloadBtn>
-                    <Btn variant="ghost" onClick={() => setImg(null)}>
+                    </Btn>
+                    <Btn variant="ghost" onClick={resetSingleImage}>
                       New image
                     </Btn>
                   </div>
@@ -775,15 +999,16 @@ export function ImageResizer() {
       {/* ==================================================================== */}
       {mode === "india" && (
         <div className="grid gap-6">
+          <ErrorNote msg={singleError} />
           <div className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
             <div className="mb-3 flex items-center gap-2 border-b border-[#D6CCB5]/60 pb-2">
               <span className="text-xl">🇮🇳</span>
               <div>
                 <h3 className="text-sm font-bold text-[#000000]">
-                  Official Indian Document Photo &amp; Signature Standards
+                  Indian Document Photo &amp; Signature Standards
                 </h3>
                 <p className="text-xs text-[#4A4740]">
-                  Pre-configured to match official dimensions and file size caps for Aadhaar, PAN, UPSC, SSC, IBPS, and Sarathi.
+                  Presets for Indian ID and exam portals, clearly labeled as portal-verified, live-capture, physical print reference, or unverified.
                 </p>
               </div>
             </div>
@@ -860,8 +1085,13 @@ export function ImageResizer() {
                 busy: sampling,
                 onPick: async () => {
                   setSampling(true);
-                  await pickSingle(await loadSample("portrait"));
-                  setSampling(false);
+                  try {
+                    await pickSingle(await loadSample("portrait"));
+                  } catch (err) {
+                    setSingleError(err instanceof Error ? err.message : "Failed to load sample image.");
+                  } finally {
+                    setSampling(false);
+                  }
                 },
               }}
             />
@@ -886,7 +1116,7 @@ export function ImageResizer() {
 
                 <div className="flex flex-col gap-2">
                   <span className="text-xs font-semibold text-[#4A4740]">
-                    Processed Result Preview ({w} × {h} px)
+                    Processed Result Preview ({out ? `${out.width} × ${out.height}` : `${w} × ${h}`} px)
                   </span>
                   <div className="grid-dots flex min-h-56 items-center justify-center rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
                     {out ? (
@@ -901,18 +1131,33 @@ export function ImageResizer() {
                   </div>
                 </div>
 
-                {/* Official Compliance Verification Card */}
+                {/* Compliance Verification Card */}
                 <div
-                  className={`rounded-2xl border p-4 text-xs transition-colors ${indiaValidation.valid
-                    ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-950"
-                    : "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
-                    }`}
+                  aria-live="polite"
+                  className={`rounded-2xl border p-4 text-xs transition-colors ${
+                    indiaValidation.officialComplianceVerified
+                      ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-950"
+                      : indiaValidation.valid
+                        ? "border-amber-600/35 bg-amber-500/10 text-amber-950"
+                        : "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                  }`}
                 >
                   <div className="flex items-center gap-2 font-bold text-sm">
-                    {indiaValidation.valid ? (
+                    {indiaValidation.officialComplianceVerified ? (
                       <>
                         <ShieldCheck className="h-5 w-5 text-emerald-700" aria-hidden="true" />
                         <span>Official Portal Compliance: Verified</span>
+                      </>
+                    ) : indiaValidation.valid ? (
+                      <>
+                        <AlertTriangle className="h-5 w-5 text-amber-700" aria-hidden="true" />
+                        <span>
+                          {indiaValidation.verificationStatus === "live-capture"
+                            ? "Live Camera Capture Portal (Reference Match Only)"
+                            : indiaValidation.verificationStatus === "physical-print-ref"
+                              ? "Physical / Aspect Reference Matched (Verify Portal Upload Limits)"
+                              : "Unverified Specification (Reference Match Only)"}
+                        </span>
                       </>
                     ) : (
                       <>
@@ -930,7 +1175,7 @@ export function ImageResizer() {
                     </p>
                   ))}
                   {indiaValidation.warnings.map((warn, i) => (
-                    <p key={i} className="mt-1 text-amber-800">
+                    <p key={i} className="mt-1 text-amber-900">
                       • {warn}
                     </p>
                   ))}
@@ -940,7 +1185,18 @@ export function ImageResizer() {
               {/* India Preset Config Sidebar */}
               <div className="grid content-start gap-4">
                 <div className="rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-3 text-xs">
-                  <p className="font-bold text-[#000000]">{selectedIndiaPreset.title}</p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-bold text-[#000000]">{selectedIndiaPreset.title}</p>
+                    <span className="shrink-0 rounded-md border border-[#D6CCB5] bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#4A4740]">
+                      {selectedIndiaPreset.verificationStatus === "verified"
+                        ? "Verified"
+                        : selectedIndiaPreset.verificationStatus === "live-capture"
+                          ? "Live Capture"
+                          : selectedIndiaPreset.verificationStatus === "physical-print-ref"
+                            ? "Print Ref"
+                            : "Unverified"}
+                    </span>
+                  </div>
                   <p className="mt-0.5 text-[#4A4740]">
                     Required: {selectedIndiaPreset.width} × {selectedIndiaPreset.height} px
                     {selectedIndiaPreset.mm ? ` (${selectedIndiaPreset.mm})` : ""}
@@ -952,8 +1208,14 @@ export function ImageResizer() {
                     </p>
                   )}
                   {selectedIndiaPreset.note && (
-                    <p className="mt-1 text-[11px] text-[#7895B2] font-medium">
+                    <p className="mt-1 text-[11px] text-[#537190] font-medium">
                       Note: {selectedIndiaPreset.note}
+                    </p>
+                  )}
+                  {selectedIndiaPreset.sourceUrl && (
+                    <p className="mt-1 truncate text-[10px] text-[#4A4740]">
+                      Source: {selectedIndiaPreset.sourceUrl}
+                      {selectedIndiaPreset.verifiedDate ? ` · Checked ${selectedIndiaPreset.verifiedDate}` : ""}
                     </p>
                   )}
                 </div>
@@ -988,18 +1250,21 @@ export function ImageResizer() {
                 </Field>
 
                 <div className="flex flex-wrap gap-2 pt-2">
-                  <DownloadBtn
-                    onClick={() =>
-                      out &&
-                      downloadBlob(
-                        out.blob,
-                        `${selectedIndiaPreset.id}-${w}x${h}.${extFor(format)}`
-                      )
-                    }
+                  <Btn
+                    disabled={!out}
+                    onClick={() => {
+                      if (out) {
+                        downloadBlob(
+                          out.blob,
+                          `${selectedIndiaPreset.id}-${out.width}x${out.height}.${extFor(format)}`
+                        );
+                      }
+                    }}
                   >
+                    <Download className="h-4 w-4" aria-hidden="true" />
                     Download {out ? fmtBytes(out.blob.size) : ""}
-                  </DownloadBtn>
-                  <Btn variant="ghost" onClick={() => setImg(null)}>
+                  </Btn>
+                  <Btn variant="ghost" onClick={resetSingleImage}>
                     New image
                   </Btn>
                 </div>
@@ -1024,9 +1289,14 @@ export function ImageResizer() {
               busy: sampling,
               onPick: async () => {
                 setSampling(true);
-                const s = await loadSample("portrait");
-                handleBatchFiles([s]);
-                setSampling(false);
+                try {
+                  const s = await loadSample("portrait");
+                  handleBatchFiles([s]);
+                } catch (err) {
+                  setBatchZipError(err instanceof Error ? err.message : "Failed to load sample image.");
+                } finally {
+                  setSampling(false);
+                }
               },
             }}
           />
@@ -1039,7 +1309,7 @@ export function ImageResizer() {
                   <span className="text-xs font-bold uppercase tracking-wider text-[#4A4740]">
                     Batch Settings ({batchResults.length} images)
                   </span>
-                  <Btn busy={batchBusy} onClick={runBatchResize}>
+                  <Btn busy={batchBusy} disabled={Boolean(batchDimError)} onClick={runBatchResize}>
                     Resize all ({batchResults.length})
                   </Btn>
                 </div>
@@ -1051,8 +1321,8 @@ export function ImageResizer() {
                       type="number"
                       min={1}
                       max={16384}
-                      value={batchW}
-                      onChange={(e) => setBatchW(+e.target.value || 1)}
+                      value={batchWInput}
+                      onChange={(e) => handleBatchWidthChange(e.target.value)}
                     />
                   </Field>
                   <Field label="Height px">
@@ -1061,15 +1331,18 @@ export function ImageResizer() {
                       type="number"
                       min={1}
                       max={16384}
-                      value={batchH}
-                      onChange={(e) => setBatchH(+e.target.value || 1)}
+                      value={batchHInput}
+                      onChange={(e) => handleBatchHeightChange(e.target.value)}
                     />
                   </Field>
                   <Field label="Fit Mode">
                     <select
                       className={inputCls}
                       value={batchFit}
-                      onChange={(e) => setBatchFit(e.target.value as typeof batchFit)}
+                      onChange={(e) => {
+                        setBatchFit(e.target.value as typeof batchFit);
+                        clearStaleBatchOutputs();
+                      }}
                     >
                       <option value="cover">Crop to fill</option>
                       <option value="contain">Fit inside (white bars)</option>
@@ -1080,7 +1353,10 @@ export function ImageResizer() {
                     <select
                       className={inputCls}
                       value={batchFormat}
-                      onChange={(e) => setBatchFormat(e.target.value as SupportedCanvasOutputType)}
+                      onChange={(e) => {
+                        setBatchFormat(e.target.value as SupportedCanvasOutputType);
+                        clearStaleBatchOutputs();
+                      }}
                     >
                       <option value="image/jpeg">JPG</option>
                       <option value="image/png">PNG</option>
@@ -1089,12 +1365,18 @@ export function ImageResizer() {
                   </Field>
                 </div>
 
+                {batchDimError && (
+                  <p role="alert" className="mt-2 text-xs font-semibold text-[#9F2D18]">
+                    {batchDimError}
+                  </p>
+                )}
+
                 <div className="mt-3 flex flex-wrap items-center gap-4">
                   <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#000000]">
                     <input
                       type="checkbox"
                       checked={batchLock}
-                      onChange={(e) => setBatchLock(e.target.checked)}
+                      onChange={(e) => handleBatchLockToggle(e.target.checked)}
                       className="accent-[#000000]"
                     />
                     Lock aspect ratio
@@ -1107,7 +1389,10 @@ export function ImageResizer() {
                       min={1}
                       placeholder="Optional"
                       value={batchKb}
-                      onChange={(e) => setBatchKb(e.target.value ? +e.target.value : "")}
+                      onChange={(e) => {
+                        setBatchKb(e.target.value ? +e.target.value : "");
+                        clearStaleBatchOutputs();
+                      }}
                       className="w-24 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] px-2 py-1 text-xs"
                     />
                   </div>
