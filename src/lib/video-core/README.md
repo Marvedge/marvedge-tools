@@ -292,3 +292,14 @@ _(Note: Individual tool assignments for subsequent milestones will be confirmed 
 
 - **Platform Ownership:** Marvedge Platform
 - **Documentation and implementation contributions by Jitendra Kumar Verma.**
+
+
+## Changes Made
+
+**Updated by:** Jitendra Kumar Verma
+**Date:** 03 December 2026
+
+- **T-00019 Upload Limits & Validation:** Added `src/lib/video-core/validation.ts` (`VIDEO_CONFIG`, `isMobileDevice()`, `getMaxVideoFileSizeMb()`, `getMaxVideoFileSizeBytes()`, `validateVideoFile()`) exported via `src/lib/video-core/index.ts`, enforcing `250 MB` desktop and `150 MB` mobile input limits with zero obsolete 200 MB warning logic.
+- **Memory Safeguards Preserved:** Retained `memory-guard.ts` working-memory budgets (`DEFAULT_THRESHOLD_MB = 250`, `MOBILE_SAFE_THRESHOLD_MB = 150`) independently from input file-size limits.
+- **Aspect Ratio Processing & Lifecycle:** Connected `AspectRatio` (`16:9`, `9:16`, `1:1`, `4:5`; `blur`, `pad`, `crop` fill styles sharing `paintAspectFrame()`) and `recordVideo()` in `src/components/tools/VideoTools.tsx` to `validateVideoFile()`, `probeVideo()`, audio track capture where supported, `AbortController` cancellation, and `MediaStream` / animation / Object URL cleanup.
+- **Tests:** Added `src/test/video-aspect-ratio.test.tsx` (13 tests) alongside `src/test/video-core.test.ts` (7 tests), `src/test/memory-guard.test.ts` (8 tests), and `src/test/probe.test.ts` (13 tests).

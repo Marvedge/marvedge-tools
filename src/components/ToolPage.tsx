@@ -40,9 +40,7 @@ export function ToolPage({ tool }: { tool: Tool }) {
         </div>
 
         {/* ACTUAL INTERACTIVE TOOL WORKSPACE */}
-        <div className="rounded-3xl border border-[#D6CCB5] bg-[#FFFFFF] p-6 shadow-sm sm:p-8">
-          <ToolWorkspace slug={tool.slug} />
-        </div>
+        <ToolWorkspace slug={tool.slug} />
 
         {/* DIRECT ANSWER SUMMARY & TRUST CHIPS (TAPLIO-STYLE) */}
         <div className="mt-8 rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-6 sm:p-7 shadow-xs">

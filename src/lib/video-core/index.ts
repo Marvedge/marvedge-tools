@@ -41,3 +41,14 @@ export {
   SEEK_TIMEOUT_MS,
   type EncodeGifParams,
 } from "./controller";
+
+// 5. Export Authoritative Upload Limits & Validation
+export {
+  VIDEO_CONFIG,
+  isMobileDevice,
+  getMaxVideoFileSizeMb,
+  getMaxVideoFileSizeBytes,
+  validateVideoFile,
+  type VideoValidationOptions,
+  type VideoValidationResult,
+} from "./validation";
