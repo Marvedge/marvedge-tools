@@ -6,8 +6,7 @@
  * Emits progress messages after each frame is written.
  */
 
-import gifenc from "gifenc";
-const { GIFEncoder, quantize, applyPalette } = gifenc;
+import { GIFEncoder, quantize, applyPalette } from "./gifenc";
 
 import type { WorkerInMessage, WorkerOutMessage } from "./types";
 
@@ -64,6 +63,14 @@ self.onmessage = (e: MessageEvent<WorkerInMessage>) => {
 
       try {
         const { frameIndex, totalFrames, width, height, rgbaBuffer, delayMs } = msg;
+
+        if (currentWidth > 0 && (width !== currentWidth || height !== currentHeight)) {
+          post({
+            type: "ERROR",
+            error: `Frame dimension mismatch: expected ${currentWidth}x${currentHeight}, got ${width}x${height}`,
+          });
+          return;
+        }
 
         // Wrap the transferred buffer into a typed array
         const rgbaClamped = new Uint8ClampedArray(rgbaBuffer);

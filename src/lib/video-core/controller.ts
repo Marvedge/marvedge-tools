@@ -11,7 +11,12 @@ import type {
   ProgressCallback,
   WorkerOutMessage,
 } from "./types";
-import { estimateMemoryBudget } from "./memory-guard";
+import {
+  estimateMemoryBudget,
+  isMobileBrowser,
+  DEFAULT_THRESHOLD_MB,
+  MOBILE_SAFE_THRESHOLD_MB,
+} from "./memory-guard";
 
 /** Maximum time in milliseconds to wait for a single video seek operation */
 export const SEEK_TIMEOUT_MS = 5000;
@@ -25,8 +30,8 @@ export function seekVideo(
   timeoutMs = SEEK_TIMEOUT_MS,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    // If already at timestamp and ready, resolve immediately
-    if (Math.abs(video.currentTime - timestamp) < 0.01 && video.readyState >= 2) {
+    // If already at timestamp within 0.04s (approx 1 frame tolerance) and ready, resolve immediately
+    if (Math.abs(video.currentTime - timestamp) <= 0.04 && video.readyState >= 2) {
       return resolve();
     }
 
@@ -91,7 +96,7 @@ export async function encodeVideoToGif({
   workerFactory = createVideoWorker,
   seekFn = seekVideo,
 }: EncodeGifParams): Promise<VideoProcessResult> {
-  const { startTime, endTime, width, height, fps, colors } = options;
+  const { startTime, endTime, width, height, fps, colors, thresholdMegabytes } = options;
   const duration = endTime - startTime;
 
   // 1. Check signal before starting
@@ -99,12 +104,18 @@ export async function encodeVideoToGif({
     throw new DOMException("Encoding aborted by user", "AbortError");
   }
 
+  // Determine memory threshold: explicit > mobile auto-detection (150MB) > default (250MB)
+  const targetThreshold =
+    thresholdMegabytes ??
+    (isMobileBrowser() ? MOBILE_SAFE_THRESHOLD_MB : DEFAULT_THRESHOLD_MB);
+
   // 2. Pre-flight Memory Budget Check
   const budget = estimateMemoryBudget({
     width,
     height,
     fps,
     duration,
+    thresholdMegabytes: targetThreshold,
   });
 
   if (!budget.isSafe) {
@@ -119,7 +130,9 @@ export async function encodeVideoToGif({
   canvas.height = height;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) {
-    throw new Error("Could not acquire 2D canvas context for frame extraction.");
+    throw new Error(
+      "Failed to allocate 2D canvas context for frame extraction. Your device or browser may be low on memory.",
+    );
   }
 
   const totalFrames = budget.totalFrames;
@@ -152,21 +165,48 @@ export async function encodeVideoToGif({
 
     signal?.addEventListener("abort", handleAbort);
 
+    // Initial progress notification: Preparing video
+    onProgress?.({
+      percent: 0,
+      currentFrame: 0,
+      totalFrames,
+      stage: "preparing",
+      statusText: "Preparing video...",
+    });
+
     worker.onmessage = (e: MessageEvent<WorkerOutMessage>) => {
       const msg = e.data;
       if (!msg) return;
 
       switch (msg.type) {
         case "PROGRESS": {
+          // Scale worker frame progress across 5% to 94% to prevent premature 100% jumping
+          const fraction =
+            msg.totalFrames > 0 ? msg.currentFrame / msg.totalFrames : 0;
+          const mappedPercent = Math.min(
+            94,
+            Math.max(5, Math.round(5 + fraction * 89)),
+          );
+
           onProgress?.({
-            percent: msg.percent,
+            percent: mappedPercent,
             currentFrame: msg.currentFrame,
             totalFrames: msg.totalFrames,
+            stage: "encoding",
+            statusText: `Encoding GIF... (frame ${msg.currentFrame} of ${msg.totalFrames})`,
           });
           break;
         }
 
         case "SUCCESS": {
+          onProgress?.({
+            percent: 100,
+            currentFrame: msg.totalFrames,
+            totalFrames: msg.totalFrames,
+            stage: "complete",
+            statusText: "Complete!",
+          });
+
           const blob = new Blob([msg.gifBuffer], { type: "image/gif" });
           const url = URL.createObjectURL(blob);
           const sanitizedName = filename.replace(/\.[^.]+$/, "") + ".gif";
@@ -227,11 +267,33 @@ export async function encodeVideoToGif({
             return;
           }
 
-          const targetTime = startTime + i / fps;
+          if (i === 0) {
+            onProgress?.({
+              percent: 2,
+              currentFrame: 0,
+              totalFrames,
+              stage: "extracting",
+              statusText: "Extracting frames...",
+            });
+          }
+
+          // Clamp target time for Variable Frame Rate (VFR) videos to not overshoot video bounds
+          const maxTime =
+            video.duration && video.duration > 0
+              ? Math.min(endTime, video.duration)
+              : endTime;
+          const targetTime = Math.min(startTime + i / fps, maxTime);
           await seekFn(video, targetTime);
 
           ctx.drawImage(video, 0, 0, width, height);
-          const imageData = ctx.getImageData(0, 0, width, height);
+          let imageData: ImageData;
+          try {
+            imageData = ctx.getImageData(0, 0, width, height);
+          } catch {
+            throw new Error(
+              "Memory allocation failed during frame extraction. Please lower resolution width or clip duration.",
+            );
+          }
 
           // Zero-copy transfer: transfer the underlying ArrayBuffer
           const buffer = imageData.data.buffer;
@@ -252,6 +314,13 @@ export async function encodeVideoToGif({
 
         // 7. All frames dispatched — request FINISH
         if (!settled && !signal?.aborted) {
+          onProgress?.({
+            percent: 95,
+            currentFrame: totalFrames,
+            totalFrames,
+            stage: "finalizing",
+            statusText: "Finalizing GIF...",
+          });
           worker.postMessage({ type: "FINISH" });
         }
       } catch (err) {
