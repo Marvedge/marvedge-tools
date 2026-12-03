@@ -1,4 +1,4 @@
-﻿# T-00025: Cross-Browser and Mobile QA
+# T-00025: Cross-Browser and Mobile QA
 
 ## Summary
 Performed baseline tests, lint, production build, and manual desktop/mobile UI checks before feature freeze.

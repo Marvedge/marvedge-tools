@@ -73,30 +73,32 @@
 
 - **Route**: `/image-resizer`
 - **Component**: `ImageResizer` in [src/components/tools/ImageTools.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/ImageTools.tsx)
-- **Primary Goal**: Resize pixel dimensions, crop/fit within framing targets, and iteratively tune quality/scale to meet target file sizes.
+- **Primary Goal**: Resize pixel dimensions, crop interactively or via framing modes, optimize to strict target file sizes (KB), format for Indian government and competitive exams, and process multi-image batches with ZIP export.
 
-### Existing Functionality Verified
-- Accepts single image upload or bundled passport portrait sample (`loadSample("portrait")`).
-- Reads native dimensions (`768 x 1024` px for portrait sample).
-- Provides preset dimensions via `PresetPicker` (e.g., passport, social media dimensions).
-- Width and Height numeric inputs with aspect ratio lock toggle.
-- Three framing modes: `cover` (crop to fill), `contain` (fit inside with white bars), and `stretch`.
-- Target file size optimization: Preset buttons (`≤ 10 KB`, `≤ 20 KB`, `≤ 50 KB`, `≤ 100 KB`, `≤ 200 KB`, `No target`) or custom KB input. Uses binary search in `@/lib/fit-size` to tune quality first, then scale if needed.
-- Live preview updates with 250ms debounce and displays match feedback (`under your target` vs `still above your target`).
-- Real browser test: Resized 768x1024 image to 400x500; with 20 KB target limit enabled, the optimizer produced a 19.8 KB output at 85% quality without downscaling pixels.
+### Existing Functionality Verified (Updated for T-00031)
+- **Three Mode Workflows**:
+  1. `Single Image & Crop`: Interactive pointer-based cropper with 8 handles, aspect ratio presets (`Free`, `1:1`, `4:3`, `16:9`, `3:2`, `35:45`), custom dimensions with bidirectional aspect ratio lock, framing modes (`cover`, `contain`, `stretch`), output format selection (`JPG`, `PNG`, `WebP`), and target file size optimizer.
+  2. `India Document Photo & Signature`: Dedicated Indian ID and exam presets (verified specs for Protean PAN Form 49A, Indian Visa, UPSC OTR, IBPS, and GATE; print/live-capture/unverified transparency labels for Aadhaar, SSC, Passport, NTA, Voter ID, Sarathi, and RRB). Real-time validation badge checks actual exported dimensions, exact byte bounds, JPEG format, and verification status.
+  3. `Batch Resizer`: Multi-file upload with portrait sample, unified batch settings bar, per-file result cards, fault isolation for corrupted or unreadable files, individual downloads, and duplicate-safe ZIP download (`resized-images.zip`).
+- **Interactive Cropper**: Visual bounding box with 8 handles (`nw`, `ne`, `se`, `sw`, `n`, `s`, `e`, `w`), center translation, rule-of-thirds grid, and live dimensions badge.
+- **Aspect Ratio Lock**: Bidirectional synchronization preserving original or target aspect ratio.
+- **Platform Presets**: Presets via `PresetPicker` from `src/lib/presets.ts`.
+- **Target File Size Optimization**: Target size buttons (`≤ 10 KB`, `≤ 20 KB`, `≤ 50 KB`, `≤ 100 KB`, `≤ 200 KB`, `No target`) or custom KB input with binary search in `@/lib/fit-size`.
+- **Duplicate Name Disambiguation**: Resolves collisions with natural sequential counters (`photo-400x300.jpg`, `photo-400x300 (2).jpg`).
 
 ### Shared Helpers Integrated
-- `decodeImage(f)`: Safe decoding and signature validation.
-- `correctImageOrientation(bitmap)`: Returns an `HTMLCanvasElement` oriented according to EXIF metadata.
-- `canvasToBlob(canvas, { type: "image/jpeg", quality, backgroundColor: "#ffffff" })`: Safe export with opaque white background and verified error handling.
-- `downloadBlob(blob, filename)`: Safe download trigger (`${name}-${w}x${h}.jpg`).
-- Resource cleanup: `bitmap.close()` in `pick()`, URL revocation on component unmount and preview updates.
+- `decodeImage(f)`: Safe decoding and signature validation with resource leak guard.
+- `correctImageOrientation(bitmap)`: Returns an `HTMLCanvasElement` oriented according to EXIF metadata without double-rotation.
+- `applyCropAndResize()`: High-quality canvas cropping and scaling with `imageSmoothingQuality = "high"`.
+- `validateDimensions()`: Clamps dimensions within 1 to 16,384px.
+- `validateIndiaDocument()`: Validates official Indian government specifications.
+- `canvasToBlob(canvas, options)`: Safe export with opaque white background for JPEG and transparency preservation for PNG/WebP.
+- `downloadBlob(blob, filename)`: Safe download trigger with filename sanitization.
+- `createResizedZipArchive()`: Compresses multi-image batch into a DEFLATE ZIP archive.
 
-### Limitations & Missing Functionality
-- Export format is hardcoded to JPEG (`image/jpeg`); PNG and WebP exports are not selectable in this tool.
-- Lacks interactive visual cropping UI (draggable bounding box handles); cropping is algorithmic based on `cover`/`contain`/`stretch`.
+### Limitations & Remaining Reference Items
 - Scaling uses Canvas 2D bilinear interpolation; does not use Lanczos-3 filtering (`pica`).
-- *[Pending Reference Site / Coda PDF Verification]*: Verify whether freeform interactive crop overlay, custom background color pickers, or non-JPEG export formats are required by the Coda specification.
+- *[Pending Reference Site / Coda PDF Verification]*: Verify whether external reference requires custom background color picking for non-transparent letterboxed exports or specific UI layouts beyond current implementation.
 
 ---
 

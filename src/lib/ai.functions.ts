@@ -22,11 +22,17 @@ import { AI_PROMPTS } from "./ai/prompts";
 
 const aiToolInputSchema = z.object({
   tool: z.enum(["youtube-title-generator", "content-repurposer"]),
-  input: z.string().min(3, "Input must be at least 3 characters").max(40000, "Input exceeds 40,000 characters"),
+  input: z
+    .string()
+    .min(3, "Input must be at least 3 characters")
+    .max(40000, "Input exceeds 40,000 characters"),
 });
 
 const transcribeInputSchema = z.object({
-  audio: z.string().min(1, "Audio payload is missing").max(35_000_000, "Audio payload exceeds maximum size limit"),
+  audio: z
+    .string()
+    .min(1, "Audio payload is missing")
+    .max(35_000_000, "Audio payload exceeds maximum size limit"),
   mime: z.string().max(100),
   name: z.string().max(200),
 });
@@ -46,7 +52,7 @@ export async function checkAiStatus(): Promise<{ configured: boolean; provider?:
 export async function runAiTool({
   data,
 }: {
-  data: { tool: string; input: string };
+  data: { tool: string; input: string; images?: string[] };
 }): Promise<{ text: string }> {
   const parsed = aiToolInputSchema.safeParse(data);
   if (!parsed.success) {
@@ -78,4 +84,12 @@ export async function runTranscribe({
 
   const text = await transcribeAudio(parsed.data.audio, parsed.data.mime, parsed.data.name);
   return { text };
+}
+export async function runVoiceover(_params: {
+  data: { text: string; voice: string };
+}): Promise<{ audio: string; type: string }> {
+  void _params;
+  throw new Error(
+    "AI voiceover synthesis requires a server-side voiceover endpoint, which is not configured in this environment.",
+  );
 }
