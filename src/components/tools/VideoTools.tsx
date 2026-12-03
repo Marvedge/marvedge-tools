@@ -1,16 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import gifenc from "gifenc";
-const { GIFEncoder, quantize, applyPalette } = gifenc;
-import { parseGIF, decompressFrames } from "gifuct-js";
-import { loadSample } from "@/lib/samples";
 import {
   encodeVideoToGif,
   probeVideo,
   validateVideoFile,
+  isMobileBrowser,
+  MOBILE_SAFE_THRESHOLD_MB,
+  DEFAULT_THRESHOLD_MB,
+  GIFEncoder,
+  quantize,
+  applyPalette,
   type VideoMetadata,
 } from "@/lib/video-core";
+import { parseGIF, decompressFrames } from "gifuct-js";
+import { loadSample } from "@/lib/samples";
 import {
   Btn,
   Dropzone,
@@ -94,6 +98,7 @@ function ResultBox({ res, kind }: { res: Res; kind: "gif" | "video" }) {
       className="grid gap-3 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4"
     >
       {kind === "gif" ? (
+        // eslint-disable-next-line @next/next/no-img-element -- Dynamic in-memory blob URL output
         <img
           src={res.url}
           alt="Converted GIF preview"
@@ -115,30 +120,76 @@ function ResultBox({ res, kind }: { res: Res; kind: "gif" | "video" }) {
 /* ---------- MP4 → GIF ---------- */
 export function Mp4ToGif() {
   const v = useVideo();
-  const [start, setStart] = useState(0);
-  const [end, setEnd] = useState(3);
+  const [startStr, setStartStr] = useState("0");
+  const [endStr, setEndStr] = useState("3");
   const [width, setWidth] = useState(480);
   const [fps, setFps] = useState(15); // Baseline 15 FPS per strategy specification
   const [colors, setColors] = useState(128);
   const [progress, setProgress] = useState(0);
+  const [progressStatus, setProgressStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Res | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [codecWarning, setCodecWarning] = useState<string | null>(null);
   const [loopPreview, setLoopPreview] = useState(true);
 
+  const videoRef = useRef<HTMLVideoElement>(null);
   const abortCtrlRef = useRef<AbortController | null>(null);
 
-  // Probe video whenever a new file is chosen
-  useEffect(() => {
-    if (!v.file) {
-      setCodecWarning(null);
-      setErr(null);
+  // Derived numeric values for start and end
+  const start = startStr.trim() === "" ? NaN : Number(startStr);
+  const end = endStr.trim() === "" ? NaN : Number(endStr);
+
+  const handleStartChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let val = e.target.value;
+    // Allow only numeric digits and a single decimal point
+    if (!/^[0-9]*\.?[0-9]*$/.test(val)) return;
+    // Clean accidental leading zeros when typing integers (e.g. "05" -> "5", "055" -> "55", "020" -> "20")
+    if (val.length > 1 && val.startsWith("0") && !val.startsWith("0.")) {
+      val = val.replace(/^0+(?=\d)/, "");
+    }
+    setStartStr(val);
+    const num = parseFloat(val);
+    if (Number.isFinite(num) && num >= 0 && videoRef.current) {
+      videoRef.current.currentTime = num;
+    }
+  };
+
+  const handleEndChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let val = e.target.value;
+    // Allow only numeric digits and a single decimal point
+    if (!/^[0-9]*\.?[0-9]*$/.test(val)) return;
+    // Clean accidental leading zeros when typing integers (e.g. "05" -> "5", "055" -> "55", "020" -> "20")
+    if (val.length > 1 && val.startsWith("0") && !val.startsWith("0.")) {
+      val = val.replace(/^0+(?=\d)/, "");
+    }
+    setEndStr(val);
+  };
+
+  const handleFilePick = (file?: File) => {
+    if (!file) return;
+    const validation = validateVideoFile(file);
+    if (!validation.valid) {
+      handleReset();
+      setErr(validation.error || "Unsupported file type. Please upload a valid MP4 video.");
       return;
     }
     setErr(null);
+    setCodecWarning(null);
+    setRes(null);
+    setProgress(0);
+    setProgressStatus("");
+    v.pick(file);
+  };
+
+  // Probe video whenever a new file is chosen
+  useEffect(() => {
+    let active = true;
+    if (!v.file) return;
+
     probeVideo(v.file)
       .then((meta: VideoMetadata) => {
+        if (!active) return;
         if (meta.codecWarning) {
           setCodecWarning(meta.codecWarning);
         } else {
@@ -146,14 +197,32 @@ export function Mp4ToGif() {
         }
       })
       .catch((err: unknown) => {
-        setErr(err instanceof Error ? err.message : "Could not inspect video metadata.");
+        if (active) {
+          setErr(err instanceof Error ? err.message : "Could not inspect video metadata.");
+        }
       });
+
+    return () => {
+      active = false;
+    };
   }, [v.file]);
+
+  const handleReset = () => {
+    setCodecWarning(null);
+    setErr(null);
+    setStartStr("0");
+    setEndStr("3");
+    setRes(null);
+    setProgress(0);
+    setProgressStatus("");
+    v.reset();
+  };
 
   // Enforce live sub-clip loop playback
   const handleTimeUpdate = (e: React.SyntheticEvent<HTMLVideoElement>) => {
     if (!loopPreview) return;
     const vid = e.currentTarget;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
     if (vid.currentTime >= end || vid.currentTime < start) {
       vid.currentTime = start;
     }
@@ -166,23 +235,46 @@ export function Mp4ToGif() {
     }
     setBusy(false);
     setProgress(0);
+    setProgressStatus("");
   };
 
   const run = async () => {
-    const vid = v.ref.current;
+    const vid = videoRef.current;
     if (!vid || !v.file) return;
 
+    if (!Number.isFinite(start) || start < 0) {
+      return setErr("Start time must be a valid positive number.");
+    }
+    if (!Number.isFinite(end) || end <= 0) {
+      return setErr("End time must be greater than zero.");
+    }
     if (end <= start) {
       return setErr("End time must be greater than start time.");
     }
     if (end - start > 20) {
       return setErr("Keep clips under 20 seconds for a smooth GIF.");
     }
+    if (v.dur > 0 && start >= v.dur) {
+      return setErr("Start time cannot exceed the total video duration.");
+    }
+    if (v.dur > 0 && end > v.dur) {
+      return setErr("End time cannot exceed the total video duration.");
+    }
+    if (!Number.isFinite(width) || width < 160 || width > 960) {
+      return setErr("Target width must be between 160px and 960px.");
+    }
+    if (!Number.isFinite(fps) || fps < 5 || fps > 25) {
+      return setErr("Frame rate must be between 5 and 25 FPS.");
+    }
+    if (!Number.isFinite(colors) || colors < 16 || colors > 256) {
+      return setErr("Color count must be between 16 and 256.");
+    }
 
     setBusy(true);
     setErr(null);
     setRes(null);
     setProgress(0);
+    setProgressStatus("Preparing video...");
     vid.pause();
 
     const abortCtrl = new AbortController();
@@ -195,19 +287,18 @@ export function Mp4ToGif() {
       vid.videoHeight <= 0
     ) {
       setBusy(false);
+      setProgress(0);
+      setProgressStatus("");
       return setErr(
         "Video dimensions could not be determined. Please ensure a valid video file is loaded.",
       );
     }
 
-    if (!Number.isFinite(width) || width <= 0) {
-      setBusy(false);
-      return setErr("Invalid target width.");
-    }
-
     const h = Math.round((vid.videoHeight / vid.videoWidth) * width);
     if (!Number.isFinite(h) || h <= 0) {
       setBusy(false);
+      setProgress(0);
+      setProgressStatus("");
       return setErr("Calculated video height is invalid.");
     }
 
@@ -222,19 +313,29 @@ export function Mp4ToGif() {
           height: h,
           fps,
           colors,
+          thresholdMegabytes: isMobileBrowser()
+            ? MOBILE_SAFE_THRESHOLD_MB
+            : DEFAULT_THRESHOLD_MB,
         },
         signal: abortCtrl.signal,
-        onProgress: ({ percent }) => {
+        onProgress: ({ percent, statusText }) => {
           setProgress(percent);
+          if (statusText) {
+            setProgressStatus(statusText);
+          }
         },
       });
 
+      setProgress(100);
+      setProgressStatus("Complete!");
       setRes({
         blob: result.blob,
         url: result.url,
         name: result.filename,
       });
     } catch (err: unknown) {
+      setProgress(0);
+      setProgressStatus("");
       if (err instanceof DOMException && err.name === "AbortError") {
         setErr("GIF creation cancelled.");
       } else {
@@ -250,9 +351,9 @@ export function Mp4ToGif() {
     <Panel>
       {!v.url ? (
         <Dropzone
-          accept="video/*"
+          accept="video/mp4,video/*,.mp4,.mov,.webm"
           label="Drop an MP4, MOV or WebM clip"
-          onFiles={([f]) => v.pick(f)}
+          onFiles={([f]) => handleFilePick(f)}
           sample={{
             label: "Try a sample clip",
             busy: v.sampling,
@@ -264,7 +365,7 @@ export function Mp4ToGif() {
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="grid gap-3">
             <video
-              ref={v.ref}
+              ref={videoRef}
               src={v.url}
               controls
               muted
@@ -274,7 +375,20 @@ export function Mp4ToGif() {
               onLoadedMetadata={(e) => {
                 const d = e.currentTarget.duration;
                 v.setDur(d);
-                setEnd(Math.min(3, d));
+                const defaultEnd = Math.min(3, d);
+                setEndStr(Number(defaultEnd.toFixed(1)).toString());
+                setErr(null);
+              }}
+              onError={() => {
+                if (codecWarning) {
+                  setErr(
+                    "This video cannot be decoded by your browser. It uses HEVC/H.265 or an unsupported codec. Please convert it to standard H.264 MP4 and try again.",
+                  );
+                } else {
+                  setErr(
+                    "Could not decode this video. The file appears to be corrupted or in an unreadable format.",
+                  );
+                }
               }}
             />
             <div className="flex items-center justify-between text-xs text-[#4A4740]">
@@ -285,9 +399,9 @@ export function Mp4ToGif() {
                   onChange={(e) => setLoopPreview(e.target.checked)}
                   className="rounded border-[#D6CCB5] text-[#000000] focus:ring-[#7895B2]"
                 />
-                Loop preview between {start.toFixed(1)}s - {end.toFixed(1)}s
+                Loop preview between {Number.isFinite(start) ? start.toFixed(1) : "0.0"}s - {Number.isFinite(end) ? end.toFixed(1) : "0.0"}s
               </label>
-              <Btn variant="ghost" onClick={v.reset}>
+              <Btn variant="ghost" onClick={handleReset}>
                 Choose another video
               </Btn>
             </div>
@@ -302,23 +416,31 @@ export function Mp4ToGif() {
               <Field label="Start (s)">
                 <input
                   className={inputCls}
-                  type="number"
-                  step={0.1}
-                  min={0}
-                  max={v.dur}
-                  value={start}
-                  onChange={(e) => setStart(+e.target.value)}
+                  type="text"
+                  inputMode="decimal"
+                  value={startStr}
+                  onChange={handleStartChange}
+                  onFocus={(e) => e.target.select()}
+                  onBlur={() => {
+                    if (startStr.trim() === "") setStartStr("0");
+                  }}
+                  placeholder="0"
                 />
               </Field>
               <Field label="End (s)">
                 <input
                   className={inputCls}
-                  type="number"
-                  step={0.1}
-                  min={0}
-                  max={v.dur}
-                  value={end}
-                  onChange={(e) => setEnd(+e.target.value)}
+                  type="text"
+                  inputMode="decimal"
+                  value={endStr}
+                  onChange={handleEndChange}
+                  onFocus={(e) => e.target.select()}
+                  onBlur={() => {
+                    if (endStr.trim() === "") {
+                      setEndStr(v.dur > 0 ? Math.min(3, v.dur).toFixed(1) : "3");
+                    }
+                  }}
+                  placeholder="3"
                 />
               </Field>
             </div>
@@ -354,6 +476,39 @@ export function Mp4ToGif() {
                 className={rangeCls}
               />
             </Field>
+
+            {/* Real-time conversion progress bar */}
+            {(busy || (res && progress === 100)) && (
+              <div
+                role="progressbar"
+                aria-valuenow={progress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="GIF conversion progress"
+                className="grid gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-xs"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
+                  <span className="flex items-center gap-2 text-[#4A4740]">
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full bg-[#000000] ${
+                        busy ? "animate-pulse" : ""
+                      }`}
+                    />
+                    {progressStatus || (busy ? "Processing video..." : "Complete!")}
+                  </span>
+                  <span className="tabular-nums font-bold text-[#000000]">
+                    {progress}%
+                  </span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
+                  <div
+                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
+                    style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="flex gap-2">
               <Btn busy={busy} onClick={run}>
                 <span className="tabular-nums">
@@ -1164,11 +1319,10 @@ export function AspectRatio() {
                     type="button"
                     aria-pressed={ratio === r}
                     onClick={() => setRatio(r)}
-                    className={`cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${
-                      ratio === r
-                        ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-                        : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
-                    }`}
+                    className={`cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${ratio === r
+                      ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                      : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
+                      }`}
                   >
                     {r}
                   </button>
@@ -1233,38 +1387,136 @@ export function GifCompressor() {
   const [colors, setColors] = useState(64);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [progressStatus, setProgressStatus] = useState("");
   const [res, setRes] = useState<Res | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sampling, setSampling] = useState(false);
+  const cancelRef = useRef(false);
+
+  // Revoke blob URL on component unmount to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      if (res?.url) {
+        try {
+          URL.revokeObjectURL(res.url);
+        } catch {
+          // teardown
+        }
+      }
+    };
+  }, [res?.url]);
+
   const choose = (f?: File | null) => {
+    if (res?.url) {
+      try {
+        URL.revokeObjectURL(res.url);
+      } catch {
+        // Safe teardown
+      }
+    }
     setFile(f ?? null);
     setRes(null);
     setErr(null);
+    setProgress(0);
+    setProgressStatus("");
   };
+
+  const cancelCompress = () => {
+    cancelRef.current = true;
+    setBusy(false);
+    setProgress(0);
+    setProgressStatus("");
+    setErr("GIF compression cancelled.");
+  };
+
   const run = async () => {
     if (!file) return;
+
+    if (file.size === 0) {
+      return setErr("The selected file is empty (0 bytes). Please upload a valid animated GIF.");
+    }
+
+    if (
+      file.type &&
+      file.type !== "image/gif" &&
+      !file.name.toLowerCase().endsWith(".gif")
+    ) {
+      return setErr("Unsupported format. Please select an animated .gif file.");
+    }
+
+    if (file.size > 50 * 1024 * 1024) {
+      return setErr(
+        "This GIF is larger than 50MB. Please select a smaller GIF to compress in browser.",
+      );
+    }
+
     setBusy(true);
     setErr(null);
+    if (res?.url) {
+      try {
+        URL.revokeObjectURL(res.url);
+      } catch {
+        // Safe teardown
+      }
+    }
     setRes(null);
     setProgress(0);
+    setProgressStatus("Reading GIF file...");
+    cancelRef.current = false;
+
     try {
-      const gif = parseGIF(await file.arrayBuffer());
-      const frames = decompressFrames(gif, true);
-      if (!frames.length) throw new Error("no frames");
-      const W = gif.lsd.width,
-        H = gif.lsd.height;
+      const buffer = await file.arrayBuffer();
+      if (!buffer || buffer.byteLength === 0) {
+        throw new Error("The selected file is empty (0 bytes). Please upload a valid animated GIF.");
+      }
+
+      setProgress(5);
+      setProgressStatus("Parsing GIF headers...");
+      let gif;
+      try {
+        gif = parseGIF(buffer);
+      } catch {
+        throw new Error("That file couldn't be read as a GIF. Try another one.");
+      }
+
+      setProgress(10);
+      setProgressStatus("Decompressing animation frames...");
+      let frames;
+      try {
+        frames = decompressFrames(gif, true);
+      } catch {
+        throw new Error("Failed to decompress GIF animation frames.");
+      }
+
+      if (!frames || !frames.length) {
+        throw new Error("This GIF contains no valid animation frames.");
+      }
+
+      const W = gif.lsd.width;
+      const H = gif.lsd.height;
+      if (!W || !H || W <= 0 || H <= 0) {
+        throw new Error("Invalid GIF header dimensions.");
+      }
+
       const full = document.createElement("canvas");
       full.width = W;
       full.height = H;
-      const fctx = full.getContext("2d", { willReadFrequently: true })!;
+      const fctx = full.getContext("2d", { willReadFrequently: true });
       const patch = document.createElement("canvas");
-      const pctx = patch.getContext("2d")!;
-      const w = Math.max(1, Math.round((W * scale) / 100)),
-        h = Math.max(1, Math.round((H * scale) / 100));
+      const pctx = patch.getContext("2d");
+      const w = Math.max(1, Math.round((W * scale) / 100));
+      const h = Math.max(1, Math.round((H * scale) / 100));
       const out = document.createElement("canvas");
       out.width = w;
       out.height = h;
-      const octx = out.getContext("2d", { willReadFrequently: true })!;
+      const octx = out.getContext("2d", { willReadFrequently: true });
+
+      if (!fctx || !pctx || !octx) {
+        throw new Error(
+          "Failed to allocate 2D canvas context for GIF frames. Your device or browser may be low on memory.",
+        );
+      }
+
       octx.imageSmoothingQuality = "high";
       const enc = GIFEncoder();
       // What the viewer currently shows, so unchanged pixels can be left transparent.
@@ -1272,6 +1524,9 @@ export function GifCompressor() {
       let shownValid = false;
       let delay = 0;
       for (let i = 0; i < frames.length; i++) {
+        if (cancelRef.current) {
+          throw new Error("GIF compression cancelled.");
+        }
         const f = frames[i]!;
         const { width, height, top, left } = f.dims;
         const before = f.disposalType === 3 ? fctx.getImageData(0, 0, W, H) : null;
@@ -1318,9 +1573,9 @@ export function GifCompressor() {
               if (
                 !first &&
                 Math.abs(c[0]! - shown[o]!) +
-                  Math.abs(c[1]! - shown[o + 1]!) +
-                  Math.abs(c[2]! - shown[o + 2]!) <=
-                  18
+                Math.abs(c[1]! - shown[o + 1]!) +
+                Math.abs(c[2]! - shown[o + 2]!) <=
+                18
               ) {
                 index[p] = T;
               } else {
@@ -1342,20 +1597,38 @@ export function GifCompressor() {
         }
         if (f.disposalType === 2) fctx.clearRect(left, top, width, height);
         else if (before) fctx.putImageData(before, 0, 0);
-        setProgress(Math.round(((i + 1) / frames.length) * 100));
+
+        // Map frame processing smoothly from 15% to 92%
+        const fraction = (i + 1) / frames.length;
+        const mappedPercent = Math.min(92, Math.max(15, Math.round(15 + fraction * 77)));
+        setProgress(mappedPercent);
+        setProgressStatus(`Optimizing frame ${i + 1} of ${frames.length}...`);
         if (i % 2 === 0) await tick();
       }
+
+      setProgress(95);
+      setProgressStatus("Finalizing compressed GIF...");
       enc.finish();
       const blob = new Blob([enc.bytes()], { type: "image/gif" });
+      setProgress(100);
+      setProgressStatus("Complete!");
       setRes({
         blob,
         url: URL.createObjectURL(blob),
         name: `${baseName(file.name)}-compressed.gif`,
       });
-    } catch {
-      setErr("That file couldn't be read as a GIF. Try another one.");
+    } catch (err: unknown) {
+      setProgress(0);
+      setProgressStatus("");
+      setRes(null);
+      if (err instanceof Error) {
+        setErr(err.message);
+      } else {
+        setErr("That file couldn't be read as a GIF. Try another one.");
+      }
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
   const saved = res && file ? Math.round((1 - res.blob.size / file.size) * 100) : 0;
   return (
@@ -1413,12 +1686,52 @@ export function GifCompressor() {
               className={rangeCls}
             />
           </Field>
-          <div className="flex items-end">
+
+          {/* Real-time conversion progress bar */}
+          {(busy || (res && progress === 100)) && (
+            <div
+              role="progressbar"
+              aria-valuenow={progress}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="GIF compression progress"
+              className="grid gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-xs md:col-span-4"
+            >
+              <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
+                <span className="flex items-center gap-2 text-[#4A4740]">
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full bg-[#000000] ${
+                      busy ? "animate-pulse" : ""
+                    }`}
+                  />
+                  {progressStatus || (busy ? "Compressing GIF..." : "Complete!")}
+                </span>
+                <span className="tabular-nums font-bold text-[#000000]">{progress}%</span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
+                <div
+                  className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
+                  style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-end gap-2">
             <Btn busy={busy} onClick={run}>
               <span className="tabular-nums">
                 {busy ? `Compressing… ${progress}%` : "Compress GIF"}
               </span>
             </Btn>
+            {busy && (
+              <button
+                type="button"
+                onClick={cancelCompress}
+                className="cursor-pointer rounded-full border border-red-300 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+              >
+                Cancel
+              </button>
+            )}
           </div>
         </div>
       )}

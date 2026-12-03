@@ -1,26 +1,89 @@
+"use server";
+
 /**
- * Next.js client adapter for AI Studio tools.
- * Preserves the exact function signatures of Final_tools_Marv's server functions.
- * Because this repository does not bundle an OpenAI API server backend,
- * invocations fail transparently with a clear configuration message.
+ * Next.js Server Actions for AI Tools.
+ *
+ * Provides server actions for:
+ * 1. AI YouTube Title & Description Generator (`youtube-title-generator`)
+ * 2. AI Content Repurposer (`content-repurposer`)
+ * 3. AI Subtitle & Caption Generator (`subtitle-generator`)
+ *
+ * Implements input validation with Zod and preserves the standard { data: ... }
+ * calling signature pattern established in marvedge-tools.
  */
 
-export async function runAiTool(_params: {
-  data: { tool: string; input: string; images?: string[] };
-}): Promise<{ text: string }> {
-  void _params;
-  throw new Error(
-    "AI generation requires a server-side OPENAI_API_KEY backend, which is not configured in this environment.",
-  );
+import { z } from "zod";
+import { generateText, transcribeAudio, getAiConfig } from "./ai/service.server";
+import { AI_PROMPTS } from "./ai/prompts";
+
+// ---------------------------------------------------------------------------
+// Schemas
+// ---------------------------------------------------------------------------
+
+const aiToolInputSchema = z.object({
+  tool: z.enum(["youtube-title-generator", "content-repurposer"]),
+  input: z
+    .string()
+    .min(3, "Input must be at least 3 characters")
+    .max(40000, "Input exceeds 40,000 characters"),
+});
+
+const transcribeInputSchema = z.object({
+  audio: z
+    .string()
+    .min(1, "Audio payload is missing")
+    .max(35_000_000, "Audio payload exceeds maximum size limit"),
+  mime: z.string().max(100),
+  name: z.string().max(200),
+});
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+export async function checkAiStatus(): Promise<{ configured: boolean; provider?: string }> {
+  const config = getAiConfig();
+  if (!config) {
+    return { configured: false };
+  }
+  return { configured: true, provider: config.provider };
 }
 
-export async function runTranscribe(_params: {
+export async function runAiTool({
+  data,
+}: {
+  data: { tool: string; input: string; images?: string[] };
+}): Promise<{ text: string }> {
+  const parsed = aiToolInputSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message || "Invalid input parameters.");
+  }
+
+  const prompt = AI_PROMPTS[parsed.data.tool];
+  if (!prompt) {
+    throw new Error(`Unsupported AI tool: ${parsed.data.tool}`);
+  }
+
+  const text = await generateText({
+    systemPrompt: prompt,
+    userPrompt: parsed.data.input,
+  });
+
+  return { text };
+}
+
+export async function runTranscribe({
+  data,
+}: {
   data: { audio: string; mime: string; name: string };
 }): Promise<{ text: string }> {
-  void _params;
-  throw new Error(
-    "Speech transcription requires a server-side OPENAI_API_KEY backend, which is not configured in this environment.",
-  );
+  const parsed = transcribeInputSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message || "Invalid audio file input.");
+  }
+
+  const text = await transcribeAudio(parsed.data.audio, parsed.data.mime, parsed.data.name);
+  return { text };
 }
 
 export async function runVoiceover(_params: {
@@ -28,6 +91,6 @@ export async function runVoiceover(_params: {
 }): Promise<{ audio: string; type: string }> {
   void _params;
   throw new Error(
-    "AI voiceover synthesis requires a server-side OPENAI_API_KEY backend, which is not configured in this environment.",
+    "AI voiceover synthesis requires a server-side voiceover endpoint, which is not configured in this environment.",
   );
 }

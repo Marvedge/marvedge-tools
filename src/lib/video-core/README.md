@@ -143,7 +143,6 @@ import {
   seekVideo,
   DEFAULT_THRESHOLD_MB,
   MOBILE_SAFE_THRESHOLD_MB,
-  ORIGINAL_SPEC_THRESHOLD_MB,
   type VideoMetadata,
   type EncodingOptions,
   type VideoProcessResult,
@@ -157,7 +156,6 @@ const check = validateVideoFile(file);
 if (!check.valid) {
   throw new Error(check.error);
 }
-```
 
 ### B. Metadata Probing (`probeVideo`)
 
