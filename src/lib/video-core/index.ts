@@ -19,6 +19,7 @@ export type {
   ProgressStage,
 } from "./types";
 
+// 2. Export Video Probing capabilities
 export {
   probeVideo,
   canBrowserDecodeHevc,
@@ -26,8 +27,10 @@ export {
   type FileValidationResult,
 } from "./probe";
 
+// 3. Export Universal GIF Encoder and Palette Quantization
 export { GIFEncoder, quantize, applyPalette } from "./gifenc";
 
+// 4. Export Memory Guard & Budgeting utilities
 export {
   estimateMemoryBudget,
   validateInputFileSize,

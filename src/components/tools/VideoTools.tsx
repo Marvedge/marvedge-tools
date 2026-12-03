@@ -131,6 +131,7 @@ export function Mp4ToGif() {
   const [res, setRes] = useState<Res | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [codecWarning, setCodecWarning] = useState<string | null>(null);
+  const [fileSizeWarning, setFileSizeWarning] = useState<string | null>(null);
   const [loopPreview, setLoopPreview] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -405,6 +406,11 @@ export function Mp4ToGif() {
                 Choose another video
               </Btn>
             </div>
+            {fileSizeWarning && (
+              <p className="rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-2 text-xs font-medium text-blue-800">
+                {fileSizeWarning}
+              </p>
+            )}
             {codecWarning && (
               <p className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-800">
                 {codecWarning}

@@ -27,6 +27,7 @@ const ContentRepurposer = lazy(() => import("./ContentRepurposer").then((m) => (
 const ProductDescriptionGenerator = lazy(() => import("./ProductDescriptionGenerator").then((m) => ({ default: m.ProductDescriptionGenerator })));
 const DemoScriptGenerator = lazy(() => import("./DemoScriptGenerator").then((m) => ({ default: m.DemoScriptGenerator })));
 
+// Loading spinner shown while a tool chunk loads
 function ToolFallback() {
   return (
     <div className="flex min-h-[240px] items-center justify-center">

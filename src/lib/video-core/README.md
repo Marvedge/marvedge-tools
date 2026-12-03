@@ -117,6 +117,7 @@ src/lib/video-core/
 ├── types.ts          # TypeScript contracts (VideoMetadata, EncodingOptions, MemoryBudgetEstimate, Worker messages)
 ├── validation.ts     # Authoritative VIDEO_CONFIG, isMobileDevice(), and validateVideoFile()
 ├── probe.ts          # Browser-native HTMLVideoElement metadata prober & early format rejection
+├── gifenc.ts         # Universal ESM/CJS resolver for GIFEncoder, quantize, and applyPalette
 ├── memory-guard.ts   # Pure working-memory budget estimator (250 MB desktop / 150 MB mobile)
 ├── video.worker.ts   # Dedicated Web Worker executing NeuQuant palette quantization & LZW GIF encoding
 ├── controller.ts     # Streaming frame extractor, worker lifecycle, seekVideo(), and AbortSignal handling
@@ -156,6 +157,7 @@ const check = validateVideoFile(file);
 if (!check.valid) {
   throw new Error(check.error);
 }
+```
 
 ### B. Metadata Probing (`probeVideo`)
 
