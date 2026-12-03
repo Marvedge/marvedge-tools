@@ -37,7 +37,6 @@ export interface ParsedDemoScript {
 export function sanitizeDemoScriptField(value: string | undefined): string {
   if (!value) return "";
   return value
-    // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
     .replace(/\r\n?/g, "\n")
     .trim();
