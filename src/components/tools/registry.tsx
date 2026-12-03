@@ -21,6 +21,9 @@ const LinkShortener = lazy(() => import("./LinkShortener").then((m) => ({ defaul
 const SubtitleGenerator = lazy(() => import("./AiTools").then((m) => ({ default: m.SubtitleGenerator })));
 const YoutubeTitleGenerator = lazy(() => import("./AiTools").then((m) => ({ default: m.YoutubeTitleGenerator })));
 const ContentRepurposer = lazy(() => import("./ContentRepurposer").then((m) => ({ default: m.ContentRepurposer })));
+const DemoScriptGenerator = lazy(() =>
+  import("./DemoScriptGenerator").then((m) => ({ default: m.DemoScriptGenerator })),
+);
 
 // Loading spinner shown while a tool chunk loads
 function ToolFallback() {
@@ -78,6 +81,8 @@ export function ToolWorkspace({ slug }: { slug: string }): ReactNode {
         return <YoutubeTitleGenerator />;
       case "content-repurposer":
         return <ContentRepurposer />;
+      case "demo-script-generator":
+        return <DemoScriptGenerator />;
       default:
         return <AiToolPlaceholder slug={slug} />;
     }
