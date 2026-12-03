@@ -177,7 +177,6 @@ export function Mp4ToGif() {
     }
     setErr(null);
     setCodecWarning(null);
-    setFileSizeWarning(validation.warning || null);
     setRes(null);
     setProgress(0);
     setProgressStatus("");
@@ -211,7 +210,6 @@ export function Mp4ToGif() {
 
   const handleReset = () => {
     setCodecWarning(null);
-    setFileSizeWarning(null);
     setErr(null);
     setStartStr("0");
     setEndStr("3");
@@ -553,221 +551,439 @@ async function recordVideo(
   signal?: AbortSignal,
 ): Promise<Blob> {
   if (signal?.aborted) {
-    throw new DOMException("Recording cancelled", "AbortError");
+    throw new DOMException("Export cancelled", "AbortError");
+  }
+  if (typeof MediaRecorder === "undefined") {
+    throw new Error("Video recording is not supported in this browser.");
   }
 
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  if (typeof c.captureStream !== "function") {
+    c.width = 0;
+    c.height = 0;
+    throw new Error("Canvas stream capture is not supported in this browser.");
+  }
 
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Could not create video canvas");
+  const ctx = c.getContext("2d");
+  if (!ctx) {
+    c.width = 0;
+    c.height = 0;
+    throw new Error("Could not acquire 2D canvas context for video export.");
+  }
 
-  const stream = canvas.captureStream(30);
-  const videoStream = (
-    vid as HTMLVideoElement & {
+  const stream = c.captureStream(30);
+  try {
+    const captureVid = vid as HTMLVideoElement & {
       captureStream?: () => MediaStream;
-    }
-  ).captureStream?.();
-
-  videoStream?.getAudioTracks().forEach((track) => {
-    stream.addTrack(track);
-  });
+      mozCaptureStream?: () => MediaStream;
+    };
+    const vs = captureVid.captureStream?.() ?? captureVid.mozCaptureStream?.();
+    vs?.getAudioTracks().forEach((t) => stream.addTrack(t));
+  } catch {
+    // Some browsers restrict audio track capture on local video elements.
+  }
 
   const mime =
-    [
-      "video/mp4;codecs=avc1",
-      "video/webm;codecs=vp9",
-      "video/webm",
-    ].find((type) => MediaRecorder.isTypeSupported(type)) ??
-    "video/webm";
+    ["video/mp4;codecs=avc1", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find(
+      (m) => MediaRecorder.isTypeSupported(m),
+    ) ?? "";
+  if (!mime) {
+    stream.getTracks().forEach((t) => t.stop());
+    c.width = 0;
+    c.height = 0;
+    throw new Error("This browser does not support MP4 or WebM video recording.");
+  }
 
-  const recorder = new MediaRecorder(stream, {
-    mimeType: mime,
-    videoBitsPerSecond: bitrate,
-  });
-
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrate });
   const chunks: Blob[] = [];
+  rec.ondataavailable = (e) => {
+    if (e.data.size > 0) chunks.push(e.data);
+  };
+
+  const prevMuted = vid.muted;
   let raf = 0;
   let settled = false;
 
-  const previousEnded = vid.onended;
-  const previousMuted = vid.muted;
+  const cleanup = () => {
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+    vid.onended = null;
+    try {
+      vid.pause();
+    } catch {
+      // Ignore pause errors in non-media test environments
+    }
+    vid.muted = prevMuted;
+    stream.getTracks().forEach((t) => t.stop());
+    c.width = 0;
+    c.height = 0;
+  };
+
+  await seek(vid, 0);
+  if (signal?.aborted) {
+    cleanup();
+    throw new DOMException("Export cancelled", "AbortError");
+  }
+
+  vid.muted = false;
 
   return new Promise<Blob>((resolve, reject) => {
-    const cleanup = () => {
-      cancelAnimationFrame(raf);
-      vid.pause();
-      vid.onended = previousEnded;
-      vid.muted = previousMuted;
-
-      stream.getTracks().forEach((track) => track.stop());
-      videoStream?.getTracks().forEach((track) => track.stop());
-
-      signal?.removeEventListener("abort", cancel);
-    };
-
-    const finish = (blob?: Blob, error?: Error) => {
+    const onAbort = () => {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      try {
+        if (rec.state === "recording") rec.stop();
+      } catch {
+        // Ignore stop errors during abort
+      }
       cleanup();
-
-      if (error) reject(error);
-      else if (blob) resolve(blob);
-      else reject(new Error("Recording failed"));
+      reject(new DOMException("Export cancelled", "AbortError"));
     };
 
-    const cancel = () => {
-      if (recorder.state !== "inactive") {
-        recorder.stop();
-      }
+    signal?.addEventListener("abort", onAbort, { once: true });
 
-      finish(
-        undefined,
-        new DOMException("Recording cancelled", "AbortError"),
-      );
-    };
-
-    signal?.addEventListener("abort", cancel, { once: true });
-
-    recorder.ondataavailable = (event) => {
-      if (event.data.size) chunks.push(event.data);
-    };
-
-    recorder.onerror = () => {
-      finish(undefined, new Error("Video recording failed"));
-    };
-
-    recorder.onstop = () => {
+    rec.onerror = () => {
       if (settled) return;
-
-      finish(
-        new Blob(chunks, {
-          type: mime.split(";")[0] ?? "video/webm",
-        }),
-      );
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      cleanup();
+      reject(new Error("An error occurred while recording the exported video."));
     };
 
-    vid.onended = () => {
-      cancelAnimationFrame(raf);
-
-      if (recorder.state !== "inactive") {
-        recorder.stop();
+    rec.onstop = () => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      cleanup();
+      const blob = new Blob(chunks, { type: mime.split(";")[0] ?? "video/webm" });
+      if (!blob.size) {
+        reject(new Error("The exported video is empty. Please try again."));
+        return;
       }
+      resolve(blob);
     };
 
     const loop = () => {
       if (settled || signal?.aborted) return;
-
       draw(ctx);
-      onProgress(
-        Math.round((vid.currentTime / vid.duration) * 100),
-      );
-
+      if (Number.isFinite(vid.duration) && vid.duration > 0) {
+        onProgress(Math.min(99, Math.round((vid.currentTime / vid.duration) * 100)));
+      }
       raf = requestAnimationFrame(loop);
     };
 
-    const start = async () => {
-      try {
-        await seek(vid, 0);
-
-        if (signal?.aborted) {
-          cancel();
-          return;
-        }
-
-        vid.muted = false;
-        recorder.start(500);
-
-        await vid.play();
-
-        if (!settled) loop();
-      } catch (error) {
-        finish(
-          undefined,
-          error instanceof Error
-            ? error
-            : new Error("Could not start video recording"),
-        );
+    vid.onended = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      if (rec.state === "recording") {
+        rec.stop();
       }
     };
 
-    void start();
+    draw(ctx);
+    rec.start(500);
+    vid.play().then(
+      () => {
+        if (!settled && !signal?.aborted) {
+          loop();
+        }
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        try {
+          if (rec.state === "recording") rec.stop();
+        } catch {
+          // Ignore stop errors
+        }
+        cleanup();
+        reject(err instanceof Error ? err : new Error("Could not play video for export."));
+      },
+    );
   });
 }
 const extOf = (b: Blob) => (b.type.includes("mp4") ? "mp4" : "webm");
 
-/* ---------- Video Compressor ---------- */
+/* ---------- Video Compressor (Original UI + T-00023 Presets & Bitrate Logic) ---------- */
+const COMPRESS_MAX_FILE_SIZE_MB = 100;
+const COMPRESS_AUDIO_BITRATE = 128_000;
+const COMPRESS_PRESETS = [
+  { label: "Chat / Web — 25 MB", size: 25 },
+  { label: "Standard — 50 MB", size: 50 },
+  { label: "High quality — 100 MB", size: 100 },
+] as const;
+const COMPRESS_RESOLUTIONS = [1080, 720, 480, 360] as const;
+
 export function VideoCompressor() {
   const v = useVideo();
-  const abortRef = useRef<AbortController | null>(null);
-  const [height, setHeight] = useState(720);
-  const [mbps, setMbps] = useState(1.5);
+  const [resolution, setResolution] = useState<number>(720);
+  const [targetSize, setTargetSize] = useState<number>(25);
   const [p, setP] = useState(0);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Res | null>(null);
-  const est = v.dur ? (mbps * 1e6 * v.dur) / 8 : 0;
-  const run = async () => {
-    const vid = v.ref.current;
-    if (!vid || !v.file || busy) return;
+  const [err, setErr] = useState<string | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const animationRef = useRef<number | null>(null);
+  const cancelledRef = useRef(false);
 
-    const controller = new AbortController();
-    abortRef.current = controller;
+  useEffect(() => {
+    return () => {
+      if (res?.url) {
+        try {
+          URL.revokeObjectURL(res.url);
+        } catch {
+          // Safe teardown
+        }
+      }
+    };
+  }, [res]);
 
-    setBusy(true);
+  useEffect(() => {
+    return () => {
+      cancelledRef.current = true;
+      if (animationRef.current !== null) {
+        cancelAnimationFrame(animationRef.current);
+        animationRef.current = null;
+      }
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // Safe teardown
+        }
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const estimatedBitrate =
+    v.dur > 0
+      ? Math.max(
+          150_000,
+          Math.floor((targetSize * 1024 * 1024 * 8) / v.dur - COMPRESS_AUDIO_BITRATE),
+        )
+      : 0;
+
+  const estimatedOutputSize =
+    v.dur > 0 ? ((estimatedBitrate + COMPRESS_AUDIO_BITRATE) * v.dur) / 8 : 0;
+
+  const handleFile = (f?: File) => {
+    if (!f) return;
+    setErr(null);
     setRes(null);
     setP(0);
 
-    try {
-      const h = Math.min(height, vid.videoHeight);
-      const w =
-        Math.round(((vid.videoWidth / vid.videoHeight) * h) / 2) * 2;
+    if (!f.type.startsWith("video/")) {
+      setErr("Please select a valid video file.");
+      return;
+    }
 
-      const blob = await recordVideo(
-        vid,
-        w,
-        h,
-        mbps * 1e6,
-        (ctx) => ctx.drawImage(vid, 0, 0, w, h),
-        setP,
-        controller.signal,
+    const maxBytes = COMPRESS_MAX_FILE_SIZE_MB * 1024 * 1024;
+    if (f.size > maxBytes) {
+      setErr(
+        `This file is ${fmtBytes(f.size)}. The current limit is ${COMPRESS_MAX_FILE_SIZE_MB} MB.`,
       );
+      return;
+    }
 
-      if (controller.signal.aborted) return;
+    v.setDur(0);
+    v.pick(f);
+  };
 
-      setRes({
-        blob,
-        url: URL.createObjectURL(blob),
-        name: `${baseName(v.file.name)}-compressed.${extOf(blob)}`,
-      });
-    } catch (error) {
-      if (
-        error instanceof DOMException &&
-        error.name === "AbortError"
-      ) {
-        return;
-      }
-
-      console.error("Video compression failed:", error);
-    } finally {
-      if (abortRef.current === controller) {
-        abortRef.current = null;
-        setBusy(false);
-      }
+  const stopRecording = () => {
+    cancelledRef.current = true;
+    if (animationRef.current !== null) {
+      cancelAnimationFrame(animationRef.current);
+      animationRef.current = null;
+    }
+    v.ref.current?.pause();
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop();
     }
   };
+
+  const handleReset = () => {
+    if (busy) stopRecording();
+    setBusy(false);
+    setP(0);
+    setErr(null);
+    setRes(null);
+    v.setDur(0);
+    v.reset();
+  };
+
+  const run = async () => {
+    const vid = v.ref.current;
+    if (!v.file || !vid) {
+      setErr("Please select a video first.");
+      return;
+    }
+    if (!vid.videoWidth || !vid.videoHeight || !v.dur) {
+      setErr("Wait until the video has loaded before compressing.");
+      return;
+    }
+    if (typeof MediaRecorder === "undefined") {
+      setErr("Your browser does not support video recording.");
+      return;
+    }
+    const mimeType =
+      ["video/mp4;codecs=avc1", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find(
+        (m) => MediaRecorder.isTypeSupported(m),
+      ) ?? "";
+    if (!mimeType) {
+      setErr("Your browser does not support a compatible video format.");
+      return;
+    }
+
+    cancelledRef.current = false;
+    setBusy(true);
+    setP(0);
+    setErr(null);
+    setRes(null);
+
+    let canvasStream: MediaStream | null = null;
+    let sourceStream: MediaStream | null = null;
+
+    try {
+      vid.pause();
+      const outputHeight = Math.min(resolution, vid.videoHeight);
+      const outputWidth = Math.max(
+        2,
+        Math.round(((vid.videoWidth / vid.videoHeight) * outputHeight) / 2) * 2,
+      );
+
+      const canvas = document.createElement("canvas");
+      canvas.width = outputWidth;
+      canvas.height = outputHeight;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        throw new Error("Could not create the video processing canvas.");
+      }
+
+      const totalTargetBitrate = (targetSize * 1024 * 1024 * 8) / v.dur;
+      const videoBitrate = Math.max(
+        150_000,
+        Math.floor(totalTargetBitrate - COMPRESS_AUDIO_BITRATE),
+      );
+
+      canvasStream = canvas.captureStream(30);
+      streamRef.current = canvasStream;
+
+      const captureVideo = vid as HTMLVideoElement & {
+        captureStream?: () => MediaStream;
+        mozCaptureStream?: () => MediaStream;
+      };
+      sourceStream = captureVideo.captureStream?.() ?? captureVideo.mozCaptureStream?.() ?? null;
+      sourceStream?.getAudioTracks().forEach((track) => {
+        canvasStream?.addTrack(track);
+      });
+
+      const recorder = new MediaRecorder(canvasStream, {
+        mimeType,
+        videoBitsPerSecond: videoBitrate,
+        audioBitsPerSecond: COMPRESS_AUDIO_BITRATE,
+      });
+      recorderRef.current = recorder;
+
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+
+      await seek(vid, 0);
+
+      const outputBlob = await new Promise<Blob>((resolve, reject) => {
+        recorder.onerror = () => reject(new Error("Compression failed during recording."));
+        recorder.onstop = () => {
+          if (animationRef.current !== null) {
+            cancelAnimationFrame(animationRef.current);
+            animationRef.current = null;
+          }
+          vid.onended = null;
+          vid.pause();
+          canvasStream?.getTracks().forEach((t) => t.stop());
+          sourceStream?.getTracks().forEach((t) => t.stop());
+          canvas.width = 0;
+          canvas.height = 0;
+
+          if (cancelledRef.current) {
+            reject(new DOMException("Compression cancelled", "AbortError"));
+            return;
+          }
+          const blob = new Blob(chunks, { type: mimeType.split(";")[0] ?? "video/webm" });
+          if (!blob.size) {
+            reject(new Error("The compressed video is empty. Please try again."));
+            return;
+          }
+          resolve(blob);
+        };
+
+        const loop = () => {
+          if (cancelledRef.current || recorder.state !== "recording") return;
+          context.drawImage(vid, 0, 0, outputWidth, outputHeight);
+          if (v.dur > 0) {
+            setP(Math.min(99, Math.round((vid.currentTime / v.dur) * 100)));
+          }
+          animationRef.current = requestAnimationFrame(loop);
+        };
+
+        vid.onended = () => {
+          if (recorder.state !== "inactive") recorder.stop();
+        };
+
+        context.drawImage(vid, 0, 0, outputWidth, outputHeight);
+        recorder.start(500);
+        vid.play().then(loop, reject);
+      });
+
+      setP(100);
+      setRes({
+        blob: outputBlob,
+        url: URL.createObjectURL(outputBlob),
+        name: `${baseName(v.file.name)}-compressed.${extOf(outputBlob)}`,
+      });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") {
+        setP(0);
+      } else {
+        setErr(e instanceof Error ? e.message : "Failed to compress video.");
+      }
+    } finally {
+      recorderRef.current = null;
+      streamRef.current = null;
+      setBusy(false);
+    }
+  };
+
   return (
     <Panel>
       {!v.url ? (
         <Dropzone
           accept="video/*"
           label="Drop a video to compress"
-          onFiles={([f]) => v.pick(f)}
+          onFiles={([f]) => handleFile(f)}
           sample={{
             label: "Try a sample clip",
             busy: v.sampling,
-            onPick: v.pickSample,
-            note: "A 5-second dummy video — compression runs in real time.",
+            onPick: async () => {
+              setErr(null);
+              try {
+                handleFile(await loadSample("clip"));
+              } catch (e) {
+                setErr(e instanceof Error ? e.message : "Could not load the sample clip.");
+              }
+            },
+            note: `A 5-second dummy video — max ${COMPRESS_MAX_FILE_SIZE_MB} MB, compression runs in real time.`,
           }}
         />
       ) : (
@@ -784,139 +1000,297 @@ export function VideoCompressor() {
             <p className="text-sm tabular-nums text-[#000000]">
               Original: <b>{fmtBytes(v.file!.size)}</b> · {v.dur.toFixed(1)}s
             </p>
-            <Field label="Resolution">
+            <Field label="Target preset">
+              <div className="flex flex-wrap gap-2">
+                {COMPRESS_PRESETS.map((preset) => (
+                  <button
+                    key={preset.size}
+                    type="button"
+                    aria-pressed={targetSize === preset.size}
+                    onClick={() => setTargetSize(preset.size)}
+                    className={`cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      targetSize === preset.size
+                        ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                        : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2]"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </Field>
+            <Field
+              label="Resolution"
+              hint={`Estimated output ≈ ${fmtBytes(estimatedOutputSize)} (${Math.round(estimatedBitrate / 1000)} kbps video + 128 kbps audio)`}
+            >
               <select
                 className={inputCls}
-                value={height}
-                onChange={(e) => setHeight(+e.target.value)}
+                value={resolution}
+                onChange={(e) => setResolution(+e.target.value)}
               >
-                {[1080, 720, 480, 360].map((r) => (
+                {COMPRESS_RESOLUTIONS.map((r) => (
                   <option key={r} value={r}>
                     {r}p
                   </option>
                 ))}
               </select>
             </Field>
-            <Field label={`Quality ${mbps} Mbps`} hint={`Estimated output ≈ ${fmtBytes(est)}`}>
-              <input
-                type="range"
-                min={0.3}
-                max={6}
-                step={0.1}
-                value={mbps}
-                onChange={(e) => setMbps(+e.target.value)}
-                className={rangeCls}
-              />
-            </Field>
-            <Btn busy={busy} onClick={run}>
-              <span className="tabular-nums">{busy ? `Compressing… ${p}%` : "Compress video"}</span>
-            </Btn>
+            <div className="flex gap-2">
+              <Btn busy={busy} onClick={run}>
+                <span className="tabular-nums">{busy ? `Compressing… ${p}%` : "Compress video"}</span>
+              </Btn>
+              {busy && (
+                <button
+                  type="button"
+                  onClick={stopRecording}
+                  className="cursor-pointer rounded-full border border-red-300 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
             <p className="text-xs text-[#4A4740]">
               Processing plays the video in real time inside your browser — keep this tab open.
             </p>
-            <Btn
-              variant="ghost"
-              onClick={() => {
-                abortRef.current?.abort();
-                abortRef.current = null;
-
-                if (res) URL.revokeObjectURL(res.url);
-
-                setRes(null);
-                setP(0);
-                setBusy(false);
-                v.reset();
-              }}
-            >
+            <Btn variant="ghost" onClick={handleReset}>
               Choose another video
             </Btn>
           </div>
         </div>
       )}
+      <ErrorNote msg={err} />
       {res && <ResultBox res={res} kind="video" />}
     </Panel>
   );
 }
 
 /* ---------- Aspect Ratio ---------- */
-const RATIOS = {
+export const ASPECT_RATIOS = {
   "16:9": [1280, 720],
   "9:16": [720, 1280],
   "1:1": [1080, 1080],
   "4:5": [1080, 1350],
 } as const;
+
+export type AspectRatioKey = keyof typeof ASPECT_RATIOS;
+export type AspectFillMode = "blur" | "pad" | "crop";
+
+export function paintAspectFrame(
+  ctx: CanvasRenderingContext2D,
+  vid: HTMLVideoElement,
+  W: number,
+  H: number,
+  mode: AspectFillMode,
+  color: string,
+) {
+  const vw = vid.videoWidth;
+  const vh = vid.videoHeight;
+  if (!vw || !vh) return;
+  const cover = Math.max(W / vw, H / vh);
+  const contain = Math.min(W / vw, H / vh);
+  if (mode === "crop") {
+    ctx.drawImage(vid, (W - vw * cover) / 2, (H - vh * cover) / 2, vw * cover, vh * cover);
+    return;
+  }
+  if (mode === "blur") {
+    ctx.save();
+    ctx.filter = "blur(24px) brightness(0.7)";
+    ctx.drawImage(vid, (W - vw * cover) / 2, (H - vh * cover) / 2, vw * cover, vh * cover);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.drawImage(vid, (W - vw * contain) / 2, (H - vh * contain) / 2, vw * contain, vh * contain);
+}
+
 export function AspectRatio() {
   const v = useVideo();
-  const [ratio, setRatio] = useState<keyof typeof RATIOS>("9:16");
-  const [mode, setMode] = useState<"blur" | "pad" | "crop">("blur");
+  const [ratio, setRatio] = useState<AspectRatioKey>("9:16");
+  const [mode, setMode] = useState<AspectFillMode>("blur");
   const [color, setColor] = useState("#000000");
   const [p, setP] = useState(0);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Res | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [meta, setMeta] = useState<VideoMetadata | null>(null);
   const preview = useRef<HTMLCanvasElement>(null);
-  const paint = (ctx: CanvasRenderingContext2D, vid: HTMLVideoElement, W: number, H: number) => {
-    const vw = vid.videoWidth,
-      vh = vid.videoHeight;
-    if (!vw) return;
-    const cover = Math.max(W / vw, H / vh),
-      contain = Math.min(W / vw, H / vh);
-    if (mode === "crop") {
-      ctx.drawImage(vid, (W - vw * cover) / 2, (H - vh * cover) / 2, vw * cover, vh * cover);
+  const abortRef = useRef<AbortController | null>(null);
+  const pickSeqRef = useRef(0);
+
+  // Revoke exported result URL whenever replaced or unmounted.
+  useEffect(() => {
+    return () => {
+      if (res?.url) {
+        try {
+          URL.revokeObjectURL(res.url);
+        } catch {
+          // Safe teardown
+        }
+      }
+    };
+  }, [res]);
+
+  // Abort any active export on unmount.
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
+  const handleFile = async (f?: File) => {
+    if (!f) return;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+    setP(0);
+    setErr(null);
+    setRes(null);
+    setMeta(null);
+
+    const validation = validateVideoFile(f);
+    if (!validation.valid) {
+      setErr(validation.error ?? "Invalid video file.");
       return;
     }
-    if (mode === "blur") {
-      ctx.filter = "blur(24px) brightness(0.7)";
-      ctx.drawImage(vid, (W - vw * cover) / 2, (H - vh * cover) / 2, vw * cover, vh * cover);
-      ctx.filter = "none";
-    } else {
-      ctx.fillStyle = color;
-      ctx.fillRect(0, 0, W, H);
+
+    const seq = ++pickSeqRef.current;
+    try {
+      const probed = await probeVideo(f);
+      if (seq !== pickSeqRef.current) return;
+      setMeta(probed);
+      v.pick(f);
+    } catch (e) {
+      if (seq !== pickSeqRef.current) return;
+      setErr(e instanceof Error ? e.message : "Could not read video metadata.");
     }
-    ctx.drawImage(vid, (W - vw * contain) / 2, (H - vh * contain) / 2, vw * contain, vh * contain);
   };
+
+  const handleSample = async () => {
+    setErr(null);
+    const seq = ++pickSeqRef.current;
+    try {
+      const sampleFile = await loadSample("clip");
+      if (seq !== pickSeqRef.current) return;
+      await handleFile(sampleFile);
+    } catch (e) {
+      if (seq !== pickSeqRef.current) return;
+      setErr(e instanceof Error ? e.message : "Could not load the sample clip.");
+    }
+  };
+
+  const handleReset = () => {
+    pickSeqRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+    setP(0);
+    setErr(null);
+    setRes(null);
+    setMeta(null);
+    v.reset();
+  };
+
+  const cancelExport = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  };
+
   useEffect(() => {
-    const vid = v.ref.current,
-      c = preview.current;
+    const vid = v.ref.current;
+    const c = preview.current;
     if (!vid || !c) return;
-    const [W, H] = RATIOS[ratio];
+    const [W, H] = ASPECT_RATIOS[ratio];
     c.width = W / 4;
     c.height = H / 4;
-    const ctx = c.getContext("2d")!;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
     let raf = 0;
-    const loop = () => {
+    const renderFrame = () => {
       ctx.save();
       ctx.scale(0.25, 0.25);
-      paint(ctx, vid, W, H);
+      paintAspectFrame(ctx, vid, W, H, mode, color);
       ctx.restore();
+    };
+    const loop = () => {
+      renderFrame();
       raf = requestAnimationFrame(loop);
     };
+    vid.addEventListener("loadeddata", renderFrame);
     loop();
-    return () => cancelAnimationFrame(raf);
-  }, [v.url, ratio, mode, color]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      cancelAnimationFrame(raf);
+      vid.removeEventListener("loadeddata", renderFrame);
+    };
+  }, [v.url, ratio, mode, color, v.ref]);
+
   const run = async () => {
-    const vid = v.ref.current!;
-    const [W, H] = RATIOS[ratio];
+    const vid = v.ref.current;
+    if (!vid || !v.file) return;
+    if (!vid.videoWidth || !vid.videoHeight) {
+      setErr("Wait until the video finishes loading before exporting.");
+      return;
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const [W, H] = ASPECT_RATIOS[ratio];
     setBusy(true);
+    setP(0);
+    setErr(null);
     setRes(null);
-    const blob = await recordVideo(vid, W, H, 4e6, (ctx) => paint(ctx, vid, W, H), setP);
-    setRes({
-      blob,
-      url: URL.createObjectURL(blob),
-      name: `${baseName(v.file!.name)}-${ratio.replace(":", "x")}.${extOf(blob)}`,
-    });
-    setBusy(false);
+
+    try {
+      const blob = await recordVideo(
+        vid,
+        W,
+        H,
+        4e6,
+        (ctx) => paintAspectFrame(ctx, vid, W, H, mode, color),
+        setP,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setP(100);
+      setRes({
+        blob,
+        url: URL.createObjectURL(blob),
+        name: `${baseName(v.file.name)}-${ratio.replace(":", "x")}.${extOf(blob)}`,
+      });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") {
+        setP(0);
+      } else {
+        setErr(e instanceof Error ? e.message : "Failed to export video.");
+      }
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
+      setBusy(false);
+    }
   };
+
+  const [outW, outH] = ASPECT_RATIOS[ratio];
+
   return (
     <Panel>
       {!v.url ? (
         <Dropzone
           accept="video/*"
           label="Drop a video to reframe"
-          onFiles={([f]) => v.pick(f)}
+          onFiles={([f]) => {
+            void handleFile(f);
+          }}
           sample={{
             label: "Try a sample clip",
             busy: v.sampling,
-            onPick: v.pickSample,
+            onPick: () => {
+              void handleSample();
+            },
             note: "A 5-second dummy video so you can preview every ratio.",
           }}
         />
@@ -937,9 +1311,15 @@ export function AspectRatio() {
             />
           </div>
           <div className="grid content-start gap-4">
+            {meta && (
+              <p className="rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3 py-2 text-xs text-[#4A4740] tabular-nums">
+                Source: {meta.width}×{meta.height} ({meta.aspectRatio.toFixed(2)}:1) · Output:{" "}
+                {outW}×{outH}
+              </p>
+            )}
             <Field label="Aspect ratio">
               <div className="flex flex-wrap gap-2">
-                {(Object.keys(RATIOS) as (keyof typeof RATIOS)[]).map((r) => (
+                {(Object.keys(ASPECT_RATIOS) as AspectRatioKey[]).map((r) => (
                   <button
                     key={r}
                     type="button"
@@ -959,7 +1339,7 @@ export function AspectRatio() {
               <select
                 className={inputCls}
                 value={mode}
-                onChange={(e) => setMode(e.target.value as typeof mode)}
+                onChange={(e) => setMode(e.target.value as AspectFillMode)}
               >
                 <option value="blur">Blurred background</option>
                 <option value="pad">Solid color bars</option>
@@ -977,15 +1357,27 @@ export function AspectRatio() {
                 />
               </Field>
             )}
-            <Btn busy={busy} onClick={run}>
-              <span className="tabular-nums">{busy ? `Exporting… ${p}%` : "Export video"}</span>
-            </Btn>
-            <Btn variant="ghost" onClick={v.reset}>
+            <div className="flex gap-2">
+              <Btn busy={busy} onClick={run}>
+                <span className="tabular-nums">{busy ? `Exporting… ${p}%` : "Export video"}</span>
+              </Btn>
+              {busy && (
+                <button
+                  type="button"
+                  onClick={cancelExport}
+                  className="cursor-pointer rounded-full border border-red-300 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+            <Btn variant="ghost" onClick={handleReset}>
               Choose another video
             </Btn>
           </div>
         </div>
       )}
+      <ErrorNote msg={err} />
       {res && <ResultBox res={res} kind="video" />}
     </Panel>
   );

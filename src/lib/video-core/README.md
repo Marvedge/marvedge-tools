@@ -1,538 +1,276 @@
 # Marvedge Shared Video Core (`src/lib/video-core`)
 
-> **Developer:** Jitendra Kumar Verma (`jvjitendra`)  
-> **Date:** 1 December 2026  
-> **Target Audience:** Engineering Team (specifically Engineers 3 & 6: Abhishek and Kajal)  
-> **Status:** Production Ready (Tasks T-00012 through T-00018 Complete; T-00019 Handover Delivered; T-00020 Regression Complete)  
-> **Package / Module:** `@/lib/video-core`  
+**Module:** Marvedge Shared Video Core
+**Updated by:** Jitendra Kumar Verma
+**Last Updated:** 03 December 2026
 
 ---
 
-## 1. Overview & Purpose
+## 1. Overview and Ownership
 
-The **Marvedge Shared Video Core** is a client-side media pipeline engineered for high-performance, in-browser video inspection, frame extraction, palette quantization, and GIF encoding. 
+The **Marvedge Shared Video Core** is a shared, browser-native media infrastructure module in `marvedge-tools` (`src/lib/video-core`). It provides platform-aware file validation, video metadata probing, pre-flight working-memory budgeting, seek synchronization, and off-thread Web Worker GIF encoding for client-side video utilities.
 
-### Why It Was Built
-In early prototypes of Marvedge Tools, media utilities suffered from three critical problems:
-1. **Browser Tab Crashes:** In-memory allocation of uncompressed video frame buffers frequently exceeded the V8 memory limits on mobile Safari and lower-end Android devices, crashing tabs with `Error code: Out of Memory`.
-2. **Main Thread Freezing:** Synchronous NeuQuant/color quantization on the main UI thread caused 10–30 second UI freezes, dropping frame rates to 0 FPS and triggering browser "Page Unresponsive" dialogs.
-3. **Format Blindness & Codec Traps:** When users uploaded videos encoded with modern codecs (such as HEVC/H.265 or ProRes), HTML5 `<video>` elements silently failed to render or produced black frames without informative user feedback.
-
-The Shared Video Core eliminates these failure modes by providing:
-- **Binary Pre-Flight Probing (`probe.ts`):** Parses raw MP4 ISOBMFF box headers (`ftyp`, `moov`, `trak`, `mdia`, `minf`, `stbl`) in ~15 milliseconds to detect video resolution, aspect ratio, duration, and codec profiles (AVC/H.264 vs. HEVC/H.265) before allocation.
-- **Predictive Memory Ceiling Guard (`memory-guard.ts`):** Calculates exact uncompressed byte footprints (`width * height * 4 * frames`) against device-specific ceilings (150 MB mobile, 250 MB desktop) and throws actionable errors before crashing.
-- **Off-Thread Web Worker Encoding (`controller.ts` & `video.worker.ts`):** Offloads color quantization, spatial palette reduction, and GIF byte assembly to background Web Workers via zero-copy `ArrayBuffer` transfers, keeping the UI at a buttery 60 FPS.
-- **Cooperative Cancellation & Teardown:** Full `AbortController` signal propagation stops frame loops immediately, revokes canvas memory, terminates worker threads, and releases `blob:` URLs to eliminate memory leaks.
+- **Ownership:** Marvedge Platform (shared engineering module).
+- **Primary Consumers:** `Mp4ToGif` and `AspectRatio` in `src/components/tools/VideoTools.tsx` (imported exclusively via `@/lib/video-core`).
+- **Execution Model:** 100% client-side in the browser using standard Web APIs (`HTMLVideoElement`, `HTMLCanvasElement`, `Web Workers`, transferable `ArrayBuffer`s, and `AbortSignal`); no server-side upload or transcoding is performed.
 
 ---
 
-## 2. Architecture & Module Responsibilities
+## 2. Engineering Background
 
-```
-                         [ User Selected Video File ]
-                                      │
-                                      ▼
-                             probeVideo(file)
-                         (Binary ISOBMFF Parser)
-                                      │
-                 ┌────────────────────┴────────────────────┐
-                 ▼                                         ▼
-         Valid H.264 / AVC                        Unsupported Codec
-                 │                              (HEVC, ProRes, Corrupt)
-                 ▼                                         │
-        Memory Footprint Check                             ▼
-     MemoryGuard.estimateMemoryUsage()             User Alert / Codec Warning
-                 │
-                 ▼
-     Within Device Ceiling?
-     (Mobile <= 150MB, Desktop <= 250MB)
-                 │
-        ┌────────┴────────┐
-       YES                NO
-        │                 │
-        ▼                 ▼
-   Main Thread:      Reject early with
-Seek & Canvas Draw   Actionable Hint
-        │            ("Lower FPS / Duration")
-        ▼
-   Zero-Copy Transferable Buffer
-        │
-        ▼
-   Web Worker (Off-Thread):
-  - Palette Quantization (gifenc)
-  - Color Indexing
-  - Frame Delay Writing
-        │
-        ▼
-   Progress Callback (0% to 100%)
-        │
-        ▼
-   Completed Blob -> Download / Preview
-```
+In the initial prototype (`Mp4ToGif` in `VideoTools.tsx`, prior to Shared Video Core extraction), video conversion ran directly inside the React component:
 
-### Module Responsibilities
+- Frame extraction and `gifenc` NeuQuant color quantization executed synchronously on the main UI thread, freezing the browser window.
+- Files were assigned directly to `<video>` without pre-flight format validation, size-limit enforcement, or metadata probing, causing `NaN` dimension errors on invalid tracks.
+- No working-memory budget checks existed, risking out-of-memory (OOM) tab crashes on mobile browsers.
+- No `AbortSignal` cancellation or guaranteed Object URL / canvas teardown existed.
 
-| Module | Primary Responsibility | Critical APIs |
-| :--- | :--- | :--- |
-| `probe.ts` | Binary MP4 container parsing, dimensions, duration, codec detection. | `probeVideo(file: File): Promise<VideoMetadata>` |
-| `memory-guard.ts` | Memory allocation limits, mobile UA detection, pre-flight safety estimation. | `MemoryGuard.estimateMemoryUsage()`, `MemoryGuard.assertSafeMemory()` |
-| `controller.ts` | High-level orchestrator: seeks video element, draws to canvas, pipes buffers to worker. | `encodeVideoToGif(params: EncodeVideoOptions): Promise<EncodeVideoResult>` |
-| `video.worker.ts` | Background Web Worker running `gifenc` for palette quantization and GIF stream assembly. | Self-contained Web Worker message protocol (`INIT`, `ADD_FRAME`, `FINISH`) |
-| `types.ts` | Strict TypeScript interface definitions and worker message protocols. | `VideoMetadata`, `EncodeVideoOptions`, `WorkerInMessage`, `WorkerOutMessage` |
-| `index.ts` | Unified public export barrel for Engineers 3 and 6. | Re-exports all public APIs and contracts |
+The Shared Video Core was introduced to isolate these concerns into a tested, reusable module with strict TypeScript contracts and explicit resource cleanup.
 
 ---
 
-## 3. Directory & File Structure
+## 3. Architecture and Processing Workflow
 
+```text
+                        Input File / Blob
+                                │
+                                ▼
+                     [ validateVideoFile() ]
+        Platform-aware type, 0-byte & size-limit check
+              (250 MB desktop / 150 MB mobile)
+                                │
+                                ▼
+                        [ probeVideo() ]
+       HTMLVideoElement metadata probe & format validation
+        (Duration, Width, Height, Aspect Ratio, Codec)
+                                │
+          ┌─────────────────────┴─────────────────────┐
+          ▼                                           ▼
+  [ GIF Pipeline (Mp4ToGif) ]            [ Video Reframe (AspectRatio) ]
+          │                                           │
+          ▼                                           ▼
+[ estimateMemoryBudget() ]             [ paintAspectFrame() + recordVideo() ]
+  250 MB desktop / 150 MB mobile        Canvas 30 FPS captureStream + MediaRecorder
+          │                               (Audio tracks preserved where supported)
+          ▼                                           │
+ [ encodeVideoToGif() ]                               │
+  Canvas RGBA -> Transferable ArrayBuffer             │
+          │                                           │
+          ▼                                           │
+  [ video.worker.ts ]                                 │
+  Off-thread NeuQuant + LZW                           │
+          │                                           │
+          └─────────────────────┬─────────────────────┘
+                                ▼
+             Progress, AbortSignal Cancellation & Cleanup
 ```
+
+### Zero-Copy Frame Streaming (GIF Pipeline)
+
+Instead of buffering all raw RGBA frames in the main-thread heap, `encodeVideoToGif()` captures one frame at a time on an offscreen `HTMLCanvasElement` and transfers ownership of the underlying `ArrayBuffer` to `video.worker.ts` via `postMessage(..., [buffer])`.
+
+---
+
+## 4. Complete Development History — Chronological
+
+| Date | Commit | Task ID | Official / Recorded Task Name | Contributor | Summary of Changes |
+| --- | --- | --- | --- | --- | --- |
+| 2026-11-22 | `7e067ee` | — | Initial commit from Create Next App | Sarthak | Repository bootstrap (`marvedge-tools`). |
+| 2026-11-25 | `08ebd57` (PR #1 `8eb5c1b`) | **T-00021** | Video Processing Architecture Decision | Abhishek Singh Chauhan | Documented browser-only video processing decision in `docs/T-00021-video-processing-decision.md`. |
+| 2026-11-25 | `4ee7cae` (PR #2 `b763ac0`) | **T-00023** | Video Compressor Presets | Abhishek Singh Chauhan | Added standalone `/video-compressor` presets (`25/50/100 MB`, `100 MB` limit, `128 kbps` audio). |
+| 2026-11-25 | `3b96221` (PR #3 `63a4b6e`) | **T-00012** | Shared Video Core & MP4 to GIF | Jitendra Kumar Verma | Created `src/lib/video-core/` (`types.ts`, `probe.ts`, `memory-guard.ts`, `video.worker.ts`, `controller.ts`, `index.ts`, `README.md`) and integrated `Mp4ToGif`. |
+| 2026-11-25 | `cf2a07a` (PR #3 `63a4b6e`) | **T-00012** / UI Migration | Migration of Original UI, 19 Tools & Test Suites | Jitendra Kumar Verma | Migrated original UI, `VideoTools.tsx` (`Mp4ToGif`, `VideoCompressor`, `AspectRatio`, `GifCompressor`), and core tests. |
+| 2026-11-26 | `0953ad0` | **T-00024** | Video Aspect Ratio | Abhishek Singh Chauhan | Added initial standalone `app/video-aspect-ratio/page.tsx`. |
+| 2026-12-03 | `f249ae2` | **T-00019** | Video Aspect Ratio Peer Review | Jitendra Kumar Verma | Added `src/lib/video-core/validation.ts` (`VIDEO_CONFIG`, `validateVideoFile()`, `isMobileDevice()`), exported from `index.ts`, integrated `AspectRatio` with `validateVideoFile()`, `probeVideo()`, and `AbortController` cleanup, restored `T-00023` logic in `VideoCompressor`, and added `src/test/video-aspect-ratio.test.tsx`. |
+| 2026-12-03 | *(current)* | **T-00019** | Documentation Redesign & Audit Finalization | Jitendra Kumar Verma | Redesigned `src/lib/video-core/README.md` into a unified technical & historical reference. |
+
+---
+
+## 5. Task-wise Implementation Record
+
+### T-00012 — Shared Video Core & MP4 to GIF (Jitendra Kumar Verma, `2026-11-25`)
+- **Files:** `src/lib/video-core/{types.ts,probe.ts,memory-guard.ts,video.worker.ts,controller.ts,index.ts,README.md}`, `Mp4ToGif` in `src/components/tools/VideoTools.tsx`.
+- **Delivered:** Off-thread GIF encoding via Web Worker + transferable `ArrayBuffer`s, `probeVideo()` metadata inspection, `estimateMemoryBudget()` (`250 MB` desktop / `150 MB` mobile), `seekVideo()` timeout guard, and `AbortSignal` cancellation.
+
+### T-00021 — Video Processing Architecture Decision (Abhishek Singh Chauhan, `2026-11-25`)
+- **Files:** `docs/T-00021-video-processing-decision.md`.
+- **Delivered:** Architectural decision keeping initial video tools browser-only without server-side FFmpeg fallback; deferred server fallback until justified by usage/testing.
+
+### T-00023 — Video Compressor Presets (Abhishek Singh Chauhan, `2026-11-25`; UI Integration by Jitendra Kumar Verma, `2026-12-03`)
+- **Files:** `app/video-compressor/page.tsx`, `src/components/tools/VideoTools.tsx` (`VideoCompressor`).
+- **Delivered:** `100 MB` input limit, `25/50/100 MB` presets, target bitrate calculation, `128 kbps` audio bitrate, and cancellation. *(T-00023 uses its own `100 MB` limit inside `VideoCompressor` and leaves `src/lib/video-core/` boundaries unchanged.)*
+
+### T-00024 & T-00019 — Video Aspect Ratio & Peer Review (Abhishek Singh Chauhan `2026-11-26`; Remediation by Jitendra Kumar Verma `2026-12-03`)
+- **Files:** `src/lib/video-core/validation.ts`, `src/lib/video-core/index.ts`, `app/video-aspect-ratio/page.tsx`, `src/components/tools/VideoTools.tsx` (`AspectRatio`, `paintAspectFrame`, `recordVideo`), `src/test/video-aspect-ratio.test.tsx`.
+- **Delivered:**
+  - Replaced standalone `/video-aspect-ratio` UI with the original Marvedge `ToolPage` + `AspectRatio` interface.
+  - Added authoritative `VIDEO_CONFIG` (`250 MB` desktop / `150 MB` mobile input limits) and `validateVideoFile()`.
+  - Confirmed zero obsolete 200 MB warning logic (`LARGE_FILE_WARNING_MB` / `LARGE_INPUT_FILE_WARNING_BYTES` absent).
+  - Connected `AspectRatio` to `validateVideoFile()`, `probeVideo()`, shared `paintAspectFrame()` (for `16:9`, `9:16`, `1:1`, `4:5` and `blur`, `pad`, `crop`), audio track capture where supported, and `AbortController` + `URL.revokeObjectURL()` cleanup.
+
+---
+
+## 6. Module Structure and Responsibilities
+
+```text
 src/lib/video-core/
-├── README.md               # Complete engineering guide & handover notes
-├── index.ts                # Public entry point exporting all contracts
-├── types.ts                # Complete TypeScript type definitions & message contracts
-├── probe.ts                # Raw binary MP4 ISOBMFF metadata parser
-├── memory-guard.ts         # Pre-flight buffer calculation & device safety limits
-├── controller.ts           # Frame extraction & worker pipeline coordinator
-└── video.worker.ts         # Standalone TypeScript Web Worker source
-public/workers/
-├── mp4-to-gif.worker.js    # Production worker bundle for MP4 to GIF
-└── gif-compressor.worker.js# Production worker bundle for GIF Compressor
+├── types.ts          # TypeScript contracts (VideoMetadata, EncodingOptions, MemoryBudgetEstimate, Worker messages)
+├── validation.ts     # Authoritative VIDEO_CONFIG, isMobileDevice(), and validateVideoFile()
+├── probe.ts          # Browser-native HTMLVideoElement metadata prober & early format rejection
+├── gifenc.ts         # Universal ESM/CJS resolver for GIFEncoder, quantize, and applyPalette
+├── memory-guard.ts   # Pure working-memory budget estimator (250 MB desktop / 150 MB mobile)
+├── video.worker.ts   # Dedicated Web Worker executing NeuQuant palette quantization & LZW GIF encoding
+├── controller.ts     # Streaming frame extractor, worker lifecycle, seekVideo(), and AbortSignal handling
+├── index.ts          # Public barrel export (@/lib/video-core)
+└── README.md         # Engineering architecture, history, and API reference
 ```
 
 ---
 
-## 4. Public APIs, TypeScript Contracts & Types
+## 7. Public API and Integration Guide
 
-To integrate the video core into your tools, import from `@/lib/video-core`:
+All consumers must import through `@/lib/video-core` rather than internal sub-modules:
 
 ```typescript
 import {
+  VIDEO_CONFIG,
+  isMobileDevice,
+  getMaxVideoFileSizeMb,
+  getMaxVideoFileSizeBytes,
+  validateVideoFile,
   probeVideo,
+  estimateMemoryBudget,
   encodeVideoToGif,
-  MemoryGuard,
-  isMobileBrowser,
+  seekVideo,
   DEFAULT_THRESHOLD_MB,
   MOBILE_SAFE_THRESHOLD_MB,
   type VideoMetadata,
-  type EncodeVideoOptions,
-  type EncodeVideoResult,
+  type EncodingOptions,
+  type VideoProcessResult,
 } from "@/lib/video-core";
 ```
 
-### Key Type Contracts (`src/lib/video-core/types.ts`)
+### A. Pre-Flight File Validation (`validateVideoFile`)
 
 ```typescript
-export interface VideoMetadata {
-  duration: number;            // Duration in seconds
-  width: number;               // Video natural width in pixels
-  height: number;              // Video natural height in pixels
-  aspectRatio: number;         // Ratio (width / height)
-  codec?: string;              // Detected fourCC string (e.g., "avc1", "hvc1")
-  codecWarning?: string;       // Human-readable warning if codec is unsupported
-  isSupportedByBrowser: boolean;// True if browser decodes without error
-}
-
-export interface EncodeVideoOptions {
-  video: HTMLVideoElement;     // Loaded video element with valid source
-  filename: string;            // Original video file name
-  options: {
-    startTime: number;         // Start trim timestamp in seconds
-    endTime: number;           // End trim timestamp in seconds
-    width: number;             // Target width in pixels (160 to 960)
-    height: number;            // Target height in pixels
-    fps: number;               // Frame rate (5 to 25 FPS)
-    colors: number;            // Palette color count (16 to 256)
-    thresholdMegabytes?: number;// Custom memory ceiling (defaults by device)
-  };
-  signal?: AbortSignal;        // Optional AbortController signal for cancellation
-  onProgress?: (progress: {
-    currentFrame: number;
-    totalFrames: number;
-    percent: number;
-    stage?: "preparing" | "extracting" | "encoding" | "finalizing" | "complete";
-    statusText?: string;
-  }) => void;
-}
-
-export interface EncodeVideoResult {
-  blob: Blob;                  // Valid image/gif binary output
-  url: string;                 // Object URL ready for preview/download
-  size: number;                // Byte size of output GIF
-  dimensions: { width: number; height: number };
+const check = validateVideoFile(file);
+if (!check.valid) {
+  throw new Error(check.error);
 }
 ```
 
----
-
-## 5. Metadata Probing & Codec Detection (`probe.ts`)
-
-`probeVideo(file: File)` reads the first **128 KB** of the video container using the browser's `FileReader` API. It traverses the ISOBMFF atom hierarchy:
-
-1. **`ftyp` (File Type Box):** Reads major and compatible brands (`isom`, `mp41`, `mp42`, `avc1`, `qt`).
-2. **`moov.mvhd` (Movie Header Box):** Extracts container-level time scale and duration ticks.
-3. **`trak.mdia.minf.stbl.stsd` (Sample Description Box):** Scans codec FourCC signatures:
-   - `avc1`, `avc3`: Standard H.264 — **Supported across all browsers**.
-   - `hvc1`, `hev1`: HEVC / H.265 — **Flagged with warning**: *"This file uses HEVC/H.265 compression which may fail in Chrome and Firefox on Windows/Linux without hardware extensions."*
-   - `mp4v`: Legacy MPEG-4 Part 2.
-4. **Fallback:** If headers are fragmented or located at the tail of the file (web-optimized vs. non-faststart MP4s), `probe.ts` gracefully falls back to an off-DOM `<video>` element event probe (`loadedmetadata`), ensuring 100% probing reliability.
-
----
-
-## 6. Frame Extraction & Video Seeking
-
-Frame extraction in `controller.ts` utilizes an HTML5 `<canvas>` and an asynchronous precision seek loop:
+### B. Metadata Probing (`probeVideo`)
 
 ```typescript
-const seekVideo = (vid: HTMLVideoElement, targetTime: number): Promise<void> =>
-  new Promise((resolve) => {
-    if (Math.abs(vid.currentTime - targetTime) < 0.01 && vid.readyState >= 2) {
-      return resolve();
-    }
-    const onSeeked = () => {
-      vid.removeEventListener("seeked", onSeeked);
-      resolve();
-    };
-    vid.addEventListener("seeked", onSeeked);
-    vid.currentTime = targetTime;
-  });
+const meta: VideoMetadata = await probeVideo(file, { timeoutMs: 6000 });
+// Exposes: meta.duration, meta.width, meta.height, meta.aspectRatio, meta.mimeType, meta.isPlayable, meta.codecWarning
 ```
 
-- **Canvas Buffer Copying:** Each extracted frame is painted to an off-screen canvas sized to target dimensions (`ctx.drawImage(vid, 0, 0, width, height)`).
-- **Pixel Extraction:** `ctx.getImageData(0, 0, width, height).data.buffer` extracts the 32-bit RGBA pixel buffer.
-- **Zero-Copy Message Transfer:** The `ArrayBuffer` is passed as a **Transferable Object** into `worker.postMessage(...)`, transferring memory ownership immediately to the worker thread without memory duplication.
-
----
-
-## 7. Web Worker Architecture & Message Flow
-
-Encoding is handled off the main thread to ensure smooth UI responsiveness:
-
-```mermaid
-sequenceDiagram
-    participant UI as Controller (Main Thread)
-    participant Worker as Web Worker (Background Thread)
-
-    UI->>Worker: INIT { width, height, colors }
-    loop For each frame (time = start to end)
-        UI->>UI: seekVideo(time)
-        UI->>UI: ctx.drawImage(...)
-        UI->>Worker: ADD_FRAME { frameIndex, totalFrames, rgbaBuffer, delayMs } [Transferable]
-        Worker->>Worker: quantize(rgba, colors)
-        Worker->>Worker: applyPalette(rgba, palette)
-        Worker->>Worker: encoder.writeFrame(...)
-        Worker-->>UI: PROGRESS { frameIndex, percent }
-    end
-    UI->>Worker: FINISH
-    Worker->>Worker: encoder.finish()
-    Worker-->>UI: COMPLETE { gifBuffer }
-```
-
----
-
-## 8. Progress Reporting Across Tools & Cooperative Cancellation
-
-All three tools provide genuine, real-time stage progress without artificial timers:
-
-### A. MP4 to GIF (`/mp4-to-gif`)
-- `stage: "preparing"`, `percent: 0%`: Pre-flight setup, video element pausing, and memory validation.
-- `stage: "extracting"`, `percent: 2%`: Initial frame seek and canvas context allocation.
-- `stage: "encoding"`, `percent: 5% - 94%`: Smoothly mapped Web Worker frame quantization and palette indexing (`statusText: "Encoding GIF... (frame X of Y)"`).
-- `stage: "finalizing"`, `percent: 95%`: Worker finishing byte stream compilation upon dispatch of `FINISH`.
-- `stage: "complete"`, `percent: 100%`: Binary GIF Blob generated, sanitized URL created, and preview displayed.
-
-### B. GIF Compressor (`/gif-compressor`)
-- `0% - 10%`: File reading, header parsing, and frame decompression via `gifuct-js`.
-- `15% - 92%`: Quantizing, downsampling, and writing frames (`statusText: "Optimizing frame X of Y..."`).
-- `95%`: Finalizing GIF binary structure and output encoding.
-- `100%`: Complete, rendering size savings badge (`X% smaller`) and download button.
-
-### C. Favicon Generator (`/favicon-generator`)
-- `10%`: Preparing and rasterizing 6 PNG icon resolutions.
-- `35%`: Compiling multi-resolution binary Windows `.ico` container (16, 32, 48px).
-- `55%`: Generating `site.webmanifest` and HTML snippet tags.
-- `65% - 95%`: Real JSZip binary compression streaming.
-- `100%`: Complete, triggering automated ZIP archive download.
-
-### Cooperative AbortSignal & Cancellation
-If the user clicks **Cancel** or navigates away during processing:
-1. Active `AbortController` triggers `signal.abort()`.
-2. Controller detects abortion and dispatches `ABORT` message to the background worker.
-3. Worker execution halts immediately; worker is terminated via `worker.terminate()`.
-4. Scratch canvas contexts are zeroed out and active `blob:` URLs are safely revoked.
-5. Clean `AbortError` / cancellation notice is surfaced without crashing or leaking memory.
-
----
-
-## 9. Centralized Video Limits & Memory Management (`memory-guard.ts`)
-
-All video file-size boundaries and working-memory budgets are strictly centralized in `VIDEO_CONFIG` within [`src/lib/video-core/memory-guard.ts`](memory-guard.ts).
-
-### Centralized Configuration Matrix
-
-| Parameter | Configuration Key | Limit | Scope |
-| :--- | :--- | :---: | :--- |
-| **Desktop Max Input Size** | `VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB` | **300 MB** | Maximum video file upload size on desktop browsers |
-| **Mobile Max Input Size** | `VIDEO_CONFIG.MOBILE_INPUT_MAX_MB` | **155 MB** | Maximum upload size on mobile devices to prevent OS watchdog kills |
-| **Advisory Large-File Warning**| `VIDEO_CONFIG.LARGE_FILE_WARNING_MB`| **200 MB** | Informative warning that seeking and extraction may take longer |
-| **Desktop Working-Memory Budget**| `VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB`| **250 MB** | Decoded RGBA frame and accumulation memory ceiling |
-| **Mobile Working-Memory Budget** | `VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB` | **150 MB** | Conservative working-memory budget for Mobile Safari & low-spec runtimes |
-
-> [!IMPORTANT]
-> **Strict Separation of Concerns:**
-> 1. **Input File Size Limits:** Governs raw video container size on disk/upload. Evaluated upfront via `validateInputFileSize(file)` before video allocation.
-> 2. **Working-Memory Budgets:** Governs in-memory uncompressed frame pixels (`width * height * 4 * frames`) and GIF accumulation buffers. Evaluated via `estimateMemoryBudget(options)`.
-> 3. Changing these limits in the future requires editing only the relevant numeric MB constant in `VIDEO_CONFIG`.
-
-### Pre-Flight Footprint Calculation
-Before extracting a single frame:
-$$\text{Memory Footprint (Bytes)} = \text{width} \times \text{height} \times 4 \times (\text{duration} \times \text{fps})$$
-
-If the estimated memory footprint exceeds the device threshold, `estimateMemoryBudget()` returns `isSafe: false` with actionable user guidance:
-> *"Estimated memory footprint (312 MB) exceeds the safe mobile limit of 150 MB. Reduce clip duration, width, or frame rate."*
-
----
-
-## 10. Error Handling & Resource Cleanup
-
-To prevent memory leaks:
-1. Every `URL.createObjectURL` created for preview or download is tracked and revoked via `URL.revokeObjectURL` on component unmount or file reset.
-2. Canvas contexts have their width/height reset to 0 upon completion to release underlying GPU textures.
-3. Worker instances are explicitly terminated in `finally` blocks.
-
----
-
-## 11. Browser Compatibility Matrix
-
-| Feature | Chrome / Edge | Safari (macOS) | Mobile Safari (iOS) | Firefox |
-| :--- | :---: | :---: | :---: | :---: |
-| **MP4 (H.264/AVC) Probing** | ✅ Full | ✅ Full | ✅ Full | ✅ Full |
-| **HEVC/H.265 Detection** | ⚠️ Warning | ✅ Hardware | ✅ Hardware | ⚠️ Warning |
-| **Off-Screen Web Worker** | ✅ Full | ✅ Full | ✅ Full | ✅ Full |
-| **ArrayBuffer Transfer** | ✅ Full | ✅ Full | ✅ Full | ✅ Full |
-| **Video inline preview** | ✅ `playsInline` | ✅ `playsInline` | ✅ `playsInline` | ✅ `playsInline` |
-| **Max Safe GIF Duration** | 20 seconds | 20 seconds | 15–20 seconds | 20 seconds |
-
----
-
-## 12. Integration Instructions & Handover for Engineer 3 (Abhishek)
-
-This section provides the complete handover and integration contracts for **Engineer 3 (Abhishek)** to integrate the Shared Video Core into the **Video Aspect Ratio** tool (`/video-aspect-ratio`, PR #4).
-
-### Shared Modules to Reuse (Do Not Duplicate)
-All video inspection, memory safety, and file validation logic must be imported directly from `@/lib/video-core`:
+### C. Working-Memory Budgeting (`estimateMemoryBudget`)
 
 ```typescript
-import {
-  // File Probing & Codec Detection
-  probeVideo,
-  validateVideoFile,
-  canBrowserDecodeHevc,
-  
-  // Centralized Configuration & Memory Budgeting
-  VIDEO_CONFIG,
-  estimateMemoryBudget,
-  validateInputFileSize,
-  isMobileBrowser,
-  DEFAULT_THRESHOLD_MB,
-  MOBILE_SAFE_THRESHOLD_MB,
-  
-  // Seeking & Worker Orchestration
-  seekVideo,
-  encodeVideoToGif,
-  createVideoWorker,
-} from "@/lib/video-core";
-
-import type { VideoMetadata, EncodingOptions, ProgressInfo } from "@/lib/video-core";
-```
-
-### Integration Workflow for Video Aspect Ratio
-1. **Pre-Flight File Validation:** Call `validateVideoFile(file)` before rendering video tags or media recorders. It rejects non-video files (PDFs, images, audio, documents, 0-byte files) upfront and checks file size against the centralized 300 MB desktop / 155 MB mobile limits.
-2. **Metadata & Codec Probing:** Call `probeVideo(file)` to extract exact `width`, `height`, `aspectRatio`, and `codecWarning`.
-3. **Prevent Aspect Distortion:** Use `aspectRatio` to compute correct pillarbox / letterbox canvas margins when transforming aspect ratios (e.g., 16:9 to 9:16, 1:1, or 4:5).
-4. **Cooperative Cancellation:** Pass an `AbortSignal` to any canvas rendering or recording loops so user cancellations cleanly halt processing and prevent zombie threads.
-
-### Verification Matrix for Video Aspect Ratio
-
-| Test Case | Steps | Expected Result |
-| :--- | :--- | :--- |
-| **Valid MP4 Video** | Upload standard 1080p H.264 MP4 | Loads video player, displays original aspect ratio and dimensions. |
-| **Non-Video File** | Upload `.pdf`, `.png`, or `.mp3` | Immediate rejection with `"Unsupported file type. Please upload a valid MP4 video."` |
-| **Corrupt Video** | Upload 0-byte or corrupted file | Rejection banner: `"The selected file is empty (0 bytes)."` or decoding error. |
-| **Oversized Video** | Upload >300 MB file on desktop | Blocked upfront: `"File size (X MB) exceeds the maximum in-browser processing limit of 300 MB."` |
-| **Aspect Conversion**| Select 9:16 vertical crop | Preview updates in real-time with letterboxing or center crop. |
-| **Export Cancel** | Start export, click Cancel | Recording terminates cleanly, scratch buffers cleared, no memory leak. |
-
-### Peer Review Checklist (For Abhishek)
-- [ ] Imports `validateVideoFile` and `probeVideo` from `@/lib/video-core` (no duplicated atom parsing).
-- [ ] Respects `VIDEO_CONFIG` limits (300 MB desktop, 155 MB mobile, 200 MB warning).
-- [ ] Confirms aspect ratio transformations (16:9, 9:16, 1:1, 4:5) preserve visual sharpness.
-- [ ] Supports cooperative `AbortSignal` cancellation.
-- [ ] All TypeScript types and lint checks pass cleanly.
-
----
-
-## 13. Practical Usage Examples
-
-### Example 1: Probing Video File Metadata
-```typescript
-import { probeVideo, validateVideoFile } from "@/lib/video-core";
-
-async function handleFileSelect(file: File) {
-  const validation = validateVideoFile(file);
-  if (!validation.valid) {
-    alert(validation.error);
-    return;
-  }
-
-  try {
-    const meta = await probeVideo(file);
-    console.log(`Video: ${meta.width}x${meta.height}, Duration: ${meta.duration}s`);
-    
-    if (meta.codecWarning) {
-      alert(meta.codecWarning);
-    }
-  } catch (err) {
-    console.error("Probing failed:", err);
-  }
+const budget = estimateMemoryBudget({
+  width: 640,
+  height: 360,
+  fps: 15,
+  duration: 5.0,
+  thresholdMegabytes: DEFAULT_THRESHOLD_MB, // 250 MB desktop, or MOBILE_SAFE_THRESHOLD_MB (150 MB)
+});
+if (!budget.isSafe) {
+  throw new Error(budget.reason);
 }
 ```
 
-### Example 2: Converting Video Clip to High-Quality GIF with Cancellation
+### D. Off-Thread GIF Encoding (`encodeVideoToGif`)
+
 ```typescript
-import { encodeVideoToGif, isMobileBrowser, MOBILE_SAFE_THRESHOLD_MB, DEFAULT_THRESHOLD_MB } from "@/lib/video-core";
-
-async function generateGif(videoEl: HTMLVideoElement, file: File) {
-  const abortCtrl = new AbortController();
-
-  try {
-    const result = await encodeVideoToGif({
-      video: videoEl,
-      filename: file.name,
-      options: {
-        startTime: 0,
-        endTime: 4.5,
-        width: 480,
-        height: 270,
-        fps: 15,
-        colors: 128,
-        thresholdMegabytes: isMobileBrowser() ? MOBILE_SAFE_THRESHOLD_MB : DEFAULT_THRESHOLD_MB,
-      },
-      signal: abortCtrl.signal,
-      onProgress: ({ percent, statusText }) => {
-        console.log(`Progress: ${percent}% - ${statusText}`);
-      },
-    });
-
-    console.log("GIF Generated successfully:", result.url, `${result.sizeBytes} bytes`);
-    return result;
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      console.log("User cancelled encoding.");
-    } else {
-      console.error("Encoding failed:", err);
-    }
-  }
-}
+const abortCtrl = new AbortController();
+const result: VideoProcessResult = await encodeVideoToGif({
+  video: videoElement,
+  filename: "clip.mp4",
+  options: { startTime: 0, endTime: 3.5, width: 480, height: 270, fps: 15, colors: 128 },
+  signal: abortCtrl.signal,
+  onProgress: ({ percent }) => setProgress(percent),
+});
 ```
 
 ---
 
-## 14. Testing & Verification Results
+## 8. Memory Management and Resource Limits
 
-### Developer-Confirmed Manual Verification
-All three tools have been manually tested and verified by the developer in the browser. All planned functional checks passed:
+Input file-size limits (`validation.ts`) and working-memory budgets (`memory-guard.ts`) are maintained as separate safeguards:
 
-- **MP4 to GIF:**
-  - Valid MP4 upload and metadata extraction verified.
-  - Duration and dimensions detection verified.
-  - Video preview and loop playback verified.
-  - Upfront rejection of non-video files (PDF, images, audio) verified.
-  - Corrupt video and 0-byte upload error handling verified.
-  - HEVC video detection and compatibility advisory notice verified.
-  - Millisecond trimming, slider adjustments, cancellation, and download verified.
-- **GIF Compressor:**
-  - Multi-frame animated GIF upload verified.
-  - Palette reduction, frame skipping, and dimensional scaling verified.
-  - Before/after file size display and percentage savings verified.
-  - Output GIF animation smoothness and download verified.
-  - Cancellation and error boundaries verified.
-- **Favicon Generator:**
-  - Image upload (PNG, JPG, WebP, SVG) verified.
-  - Live browser tab preview and 6 PNG resolution previews verified.
-  - Corner rounding adjustment slider verified.
-  - Windows `.ico` binary integrity verified.
-  - HTML snippet copy button verified.
-  - ZIP package generation and automated download verified.
+| Safeguard Type | Desktop | Mobile | Source Constant |
+| --- | ---: | ---: | --- |
+| **Maximum Input File Size** | `250 MB` | `150 MB` | `VIDEO_CONFIG.DESKTOP_MAX_FILE_SIZE_MB` / `MOBILE_MAX_FILE_SIZE_MB` |
+| **Working-Memory Budget** | `250 MB` | `150 MB` | `DEFAULT_THRESHOLD_MB` / `MOBILE_SAFE_THRESHOLD_MB` |
 
-### Verified Automated Test Summary (314 Tests Passing)
+Additional encoding bounds in `memory-guard.ts`:
+- `MIN_DIMENSION = 16` px, `MAX_DIMENSION = 3840` px
+- `MAX_FPS = 60` FPS, `MAX_DURATION_SECONDS = 60` s
+- `ORIGINAL_SPEC_THRESHOLD_MB = 250` MB
+- **Obsolete 200 MB Warning:** Removed/absent; files between `200 MB` and `250 MB` on desktop are accepted without large-input warnings.
 
-All tests are verified via Vitest in DOM and Node environments:
+---
+
+## 9. Validation, Error Handling and Cancellation
+
+- **Early Format & Size Rejection:** `validateVideoFile()` rejects `null`/non-Blob inputs, 0-byte files, non-video MIME types/extensions (`image/*`, `audio/*`, `text/*`, `.pdf`, `.zip`, etc.), and oversized files before any `URL.createObjectURL()` call.
+- **Probe Timeout & Cleanup:** `probeVideo()` enforces `DEFAULT_PROBE_TIMEOUT_MS = 6000` ms, detaches handlers, resets `<video>`, and revokes temporary Object URLs on resolve, error, or timeout.
+- **Export Cancellation & Teardown:**
+  - `encodeVideoToGif()` listens to `AbortSignal`, posts `ABORT`, terminates the Web Worker, resets canvas dimensions to `0`, and rejects with `DOMException(..., "AbortError")`.
+  - `AspectRatio` and `recordVideo()` in `VideoTools.tsx` cancel active exports via `AbortController` on user cancel, video replacement, or unmount; stop `MediaRecorder` and all `MediaStream` tracks; cancel `requestAnimationFrame`; restore `vid.muted`; and revoke `res.url` Object URLs.
+
+---
+
+## 10. Testing and Practical Verification History
+
+### Completed Practical Testing
+- Interactive local browser testing on Desktop Chromium (upload/dropzone, format validation, metadata probing, trim preview, off-thread GIF encoding & download, Video Aspect Ratio `16:9` / `9:16` / `1:1` / `4:5` and `blur` / `pad` / `crop` preview/export, cancellation, and cleanup).
+- Browser UI parity verification on `http://localhost:3005` vs `http://localhost:3001` at `1280×800` desktop and `390×844` mobile viewports (confirming `Instrument Serif` + `Inter` fonts, sample clip loading, aspect ratio toggles, fill modes, and zero console/runtime errors).
+
+### Completed Automated Tests (`03 December 2026`, JSDOM / Mocked Media APIs)
+- **Full Vitest Suite (`pnpm exec vitest run`):** **11 / 11 test files passed, 64 / 64 tests passed**:
+  - `src/test/video-core.test.ts`: **7 passed** (`seekVideo`, `encodeVideoToGif`, `AbortSignal` cancellation)
+  - `src/test/memory-guard.test.ts`: **8 passed** (`250 MB` / `150 MB` budgets, bounds validation)
+  - `src/test/probe.test.ts`: **13 passed** (metadata extraction, early format rejection, timeout & URL cleanup)
+  - `src/test/mp4-to-gif.test.ts`: **6 passed**
+  - `src/test/video-aspect-ratio.test.tsx`: **13 passed** (`VIDEO_CONFIG`, `250 MB` / `150 MB` boundaries, no 200 MB warning, `paintAspectFrame`, `AspectRatio` ratios/fill styles/export/audio/cancel/cleanup)
+  - `src/test/tools-smoke.test.tsx`: **1 passed** (mounts all 19 tools and runs a core UI action)
+  - Remaining suites (`fit-size`, `presets`, `samples`, `tool-seo`, `tools`): **16 passed**
+- **Typecheck (`pnpm exec tsc --noEmit`):** **0 errors**.
+- **Production Build (`pnpm build`):** **Exit code 0** (Next.js 16.4.6 Turbopack, 24 routes).
 
 ```bash
-# Run all assigned departmental tests
-corepack pnpm test
-
-# Run Link Shortener backend tests
-corepack pnpm run test:links
+pnpm exec tsc --noEmit
+pnpm exec vitest run src/test/video-core.test.ts src/test/memory-guard.test.ts src/test/probe.test.ts src/test/video-aspect-ratio.test.tsx
+pnpm exec vitest run
+pnpm build
 ```
 
-| Test Suite | File | Tests Passed | Status |
-| :--- | :--- | :---: | :---: |
-| Shared Video Core Controller | `src/test/video-core.test.ts` | 12 / 12 | ✅ Passed |
-| Binary ISOBMFF Prober | `src/test/probe.test.ts` | 15 / 15 | ✅ Passed |
-| Centralized Video Configuration & Memory | `src/test/memory-guard.test.ts` | 14 / 14 | ✅ Passed |
-| MP4 to GIF Workflow & Boundaries | `src/test/mp4-to-gif.test.ts` | 17 / 17 | ✅ Passed |
-| MP4 to GIF Edge Cases & Leading Zeros | `src/test/mp4-to-gif-fixes.test.ts` | 18 / 18 | ✅ Passed |
-| MP4 to GIF Live Progress Reporting | `src/test/mp4-to-gif-progress.test.ts` | 4 / 4 | ✅ Passed |
-| GIF Compressor Functionality | `src/test/gif-compressor.test.ts` | 9 / 9 | ✅ Passed |
-| GIF Compressor Progress Stages | `src/test/gif-compressor-progress.test.ts` | 3 / 3 | ✅ Passed |
-| Favicon Generator & ICO Packaging | `src/test/favicon-generator.test.ts` | 11 / 11 | ✅ Passed |
-| Favicon Generator Progress & Packaging | `src/test/favicon-generator-progress.test.ts` | 3 / 3 | ✅ Passed |
-| Real DOM Accessibility & Contrast | `src/test/qa-accessibility.test.ts` | 8 / 8 | ✅ Passed |
-| Byte-Level Binary Output Verifier | `src/test/verify-outputs.test.ts` | 5 / 5 | ✅ Passed |
-| Image Helper Tests | `src/lib/image/__tests__/image-helpers.test.ts` | 67 / 67 | ✅ Passed |
-| Additional Tool & Preset Suites | `src/test/tools.test.ts`, `presets.test.ts`, etc. | 16 / 16 | ✅ Passed |
-| Link Shortener Backend Suites | `src/test/links-*.test.ts` (11 suites) | 112 / 112 | ✅ Passed |
-| **Total Automated Tests** | **18 Suites** | **314 / 314** | **100% Passing** |
+---
+
+## 11. Current Technical Status
+
+- `src/lib/video-core` is stable, typed, tested, and integrated with `Mp4ToGif` and `AspectRatio`.
+- `AspectRatio` (`/video-aspect-ratio`) supports `16:9` (`1280×720`), `9:16` (`720×1280`), `1:1` (`1080×1080`), and `4:5` (`1080×1350`) with `blur`, `pad` (custom bar color), and `crop` fill modes rendered identically in live preview and `MediaRecorder` export.
+- `VideoCompressor` (`/video-compressor`) preserves its `T-00023` `100 MB` limit and `25/50/100 MB` preset bitrate logic independently.
 
 ---
 
-## 15. Troubleshooting & Common Integration Errors
+## 12. Technical Considerations and Browser Compatibility
 
-| Error Symptom | Cause | Solution |
-| :--- | :--- | :--- |
-| `Memory budget exceeded` | Frame resolution or duration exceeds device memory budget. | Reduce target width (e.g. 480px), lower fps to 10–15, or reduce clip duration. |
-| `File size exceeds in-browser processing limit` | Raw video file exceeds 300 MB desktop or 155 MB mobile upload ceiling. | Compress or trim video container size before uploading. |
-| `GIFEncoder is not a function` | Module bundler ESM/CJS interop mismatch. | Use the universal resolver `src/lib/video-core/gifenc.ts` which handles all runtimes. |
-| Black frames in output GIF | Video element was seeking without awaiting the `seeked` event. | Use the built-in `seekVideo` function which guarantees frame arrival before capture. |
-| Unsupported file type alert | User selected non-video file (image, audio, PDF). | Handled cleanly by `validateVideoFile` before attempting video decoding. |
+1. **HEVC / H.265 Decoding:** QuickTime/iOS HEVC clips may fail to decode on browsers lacking OS-level HEVC support; `probeVideo()` surfaces `codecWarning` when detected.
+2. **Browser-Dependent `MediaRecorder` & Audio Capture:** Output container (`mp4` vs `webm`) depends on `MediaRecorder.isTypeSupported()`, and audio track capture via `HTMLVideoElement.captureStream()` / `mozCaptureStream()` is browser-dependent.
+3. **Client-Side Memory Heuristics:** `estimateMemoryBudget()` uses deterministic pixel/frame math (`singleFrameBytes * 4 + rawBytes * 0.20`) rather than querying OS hardware RAM directly.
 
 ---
 
-## 16. Development Timeline & Milestone History
+## 13. Contributors and Maintenance Information
 
-The following timeline is built from verifiable project records, git commits, and milestone reviews:
-
-- **November 24, 2026 (Task T-00012):** Initial audit of legacy MP4 to GIF converter. Designed the Shared Video Core architecture. Built binary ISOBMFF box parser (`probe.ts`) and memory safety model (`memory-guard.ts`).
-- **November 25, 2026 (Task T-00013 — Commit `3b96221`):** Integrated Shared Video Core into the official `marvedge-tools` repository. Implemented off-thread Web Worker controller, Transferable `ArrayBuffer` messaging, and comprehensive Vitest test coverage (100% pass).
-- **November 26, 2026 (Tasks T-00014 & T-00015):** Completed MP4 to GIF tool with 20-second duration caps, live sub-clip loop preview, and HEVC codec warning banners. Hardened edge cases for variable frame rates and mobile Safari memory ceilings.
-- **November 26, 2026 (Tasks T-00016 & T-00017):** Built GIF Compressor with frame dropping and palette re-quantization. Implemented binary Favicon Generator (`favicon.ts`) with multi-resolution Windows `.ico` packaging and ZIP bundling.
-- **November 27, 2026 (Task T-00018):** Completed Cross-Browser QA, real DOM accessibility tests, WCAG AAA color contrast verification, and final feature freeze.
-- **December 1, 2026 (Tasks T-00019 & T-00020):** 
-  - Standardized Centralized Video Configuration (`VIDEO_CONFIG`: 300 MB desktop, 155 MB mobile, 200 MB warning, 250 MB / 150 MB memory budget).
-  - Implemented genuine real-time progress indicators across all three tools (MP4 to GIF, GIF Compressor, Favicon Generator).
-  - Published comprehensive handover documentation for Engineer 3 (Abhishek).
-  - Executed full automated regression pass: 314 tests passing, 0 type errors, 0 lint errors, 27/27 production routes built.
-
----
-
-## 17. Known Limitations & Outstanding Dependencies
-
-1. **HEVC / ProRes Direct Transcoding:** In-browser decoding of HEVC depends on underlying OS hardware decoders. On systems without hardware acceleration, users are advised to upload standard H.264 MP4.
-2. **Audio Track Dropping:** In accordance with the GIF specification, audio tracks are stripped during GIF conversion.
-3. **Peer Review (T-00019):** Handover document delivered in Section 12 above. Reciprocal review and sign-off from Engineer 3 (Abhishek) is pending his availability.
-4. **Physical Device Coverage (T-00018):** In-browser simulation and automated accessibility tests passed. Physical mobile-device matrix (iPhone, Pixel) remains an operational device lab dependency.
-
-1. **HEVC / ProRes Direct Transcoding:** In-browser decoding of HEVC depends on underlying OS hardware decoders. On systems without hardware acceleration, users are advised to upload standard H.264 MP4.
-2. **Audio Track Dropping:** In accordance with the GIF specification, audio tracks are stripped during GIF conversion.
-3. **Peer Review (T-00019):** Verification of Engineer 3 (Abhishek)'s aspect ratio implementation is pending receipt of his finalized deliverables.
+- **Module Ownership:** Marvedge Shared Video Core (`marvedge-tools`).
+- **Contributors:**
+  - **Jitendra Kumar Verma (`jvjitendra`):** Original Shared Video Core (`T-00012`: `probe.ts`, `memory-guard.ts`, `video.worker.ts`, `controller.ts`, `types.ts`, `index.ts`, initial `README.md`), `Mp4ToGif` integration, `T-00019` `validation.ts` (`VIDEO_CONFIG` 250/150 MB limits), `AspectRatio` integration & lifecycle hardening, `video-aspect-ratio.test.tsx`, and documentation redesign (`03 December 2026`).
+  - **Abhishek Singh Chauhan:** `T-00021` browser-only architecture decision (`docs/T-00021-video-processing-decision.md`), `T-00023` Video Compressor presets, and initial `T-00024` Video Aspect Ratio feature (`0953ad0`).
+  - **Sarthak Kumar Behera:** Repository initialization (`7e067ee`) and PR merges (#1, #2, #3).
+- **Maintenance Note:** Keep all consumer imports pointed at `@/lib/video-core` and update `src/test/video-core.test.ts` / `src/test/video-aspect-ratio.test.tsx` whenever `VIDEO_CONFIG`, `estimateMemoryBudget()`, or `probeVideo()` contracts change.
