@@ -104,28 +104,36 @@
 
 - **Route**: `/image-format-converter`
 - **Component**: `FormatConverter` in [src/components/tools/ImageTools.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/ImageTools.tsx)
-- **Primary Goal**: Convert batches of images between standard raster formats.
+- **Conversion Engine**: [src/lib/image/convertImage.ts](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/lib/image/convertImage.ts) (hardened in T-00032)
+- **Primary Goal**: Convert batches of client-side images between PNG, JPEG, and WebP with per-file fault isolation, verified transparency behavior, and collision-safe ZIP downloads.
 
 ### Existing Functionality Verified
-- Accepts multiple files or bundled sample pair (photo JPEG + transparent logo PNG).
-- Target format pill selector: `PNG`, `JPG`, `WEBP`.
-- Contextual warning notice for JPEG: `"JPG has no transparency — transparent areas become white."`
-- Batch conversion processes each image and renders individual download cards with thumbnails, filename extensions matching selected format, and byte sizes.
-- Provides individual "Save" download buttons and a batch "Download all as ZIP" button using `jszip`.
-- Real browser test: Converted sample photo and logo to PNG (1.00 MB / 67.7 KB), JPG (1.00 MB / 67.7 KB with white background), and WebP (99.9 KB / 15.6 KB). Both individual save and ZIP download functioned without console errors.
+- Accepts multiple files filtered to decoder-supported raster MIME types (`SUPPORTED_IMAGE_MIME_TYPES`: JPEG, PNG, WebP, AVIF, BMP) or bundled sample pair (`photo` JPEG + transparent `logo` PNG).
+- Target format pill selector: `PNG`, `JPG`, `WEBP` (`SUPPORTED_CONVERTER_OUTPUT_FORMATS`), with a `Clear` control and automatic clearing of stale previous-format outputs when switching target formats.
+- Contextual transparency messaging:
+  - JPEG target: `"JPG does not support transparency — transparent areas become white."`
+  - PNG / WebP target: `"Preserves existing transparency (opaque inputs remain opaque)."` (never claims to recover lost transparency from opaque JPG sources).
+- Per-file fault isolation: invalid, corrupted, zero-byte, or unsupported files (such as `.svg`) display per-card `AlertTriangle` error status without aborting valid files in the same batch.
+- Deduplicated filenames via hardened `resolveUniqueFilenames` across exact duplicates, generated `(2)` suffixes, and case differences (`Logo.png` vs `logo.png`), ensuring individual `"Save"` downloads and `"Download all as ZIP"` entries match cleanly without overwriting each other.
+- Object URL lifecycle management revokes source and converted `blob:` URLs on replacement, format change, `"Clear"`, and unmount; ZIP generation handles loading state (`zipping`) and recoverable error state (`zipError`).
+- Real browser CDP verification (`feature/t-00032-image-format-converter`):
+  - Sample JPG/PNG converted to PNG (`1,051,664 B` / `69,274 B`, `marvedge-logo.png` corner RGBA `[0,0,0,0]`), WebP (`105,898 B` / `20,922 B`, `marvedge-logo.webp` corner RGBA `[0,0,0,0]`), and JPG (`15,943 B` `marvedge-logo.jpg`, corner RGBA `[255,255,255,255]` white matte).
+  - Transparent WebP (`120x90`) -> PNG preserved corner RGBA `[0,0,0,0]`.
+  - Mixed 8-file batch (`photo.jpg`, `folderA/logo.png`, `folderB/logo.png`, `logo (2).png`, `Logo.png`, `alpha.webp`, `corrupt.jpg`, `vector.svg`) converted 6 valid outputs (`photo.png`, `logo.png`, `logo (2).png`, `logo (2) (2).png`, `Logo (3).png`, `alpha.png`), isolated 2 invalid inputs, and produced a verified `converted-images.zip` containing all 6 valid PNG files with zero console or page errors.
 
 ### Shared Helpers Integrated
-- `decodeImage(f)`: Validates each input file in the batch.
-- `correctImageOrientation(bitmap)`: Normalizes orientation across heterogeneous inputs.
-- `canvasToBlob(orientedCanvas, { type, quality: 0.92, backgroundColor: to === "image/jpeg" ? "#ffffff" : null })`: Preserves transparency for PNG and WebP; guarantees validated white background for JPEG.
-- `downloadBlob(blob, name)`: Used for both single file downloads and the compiled ZIP archive.
-- `bitmap.close()`: Frees resources per image in the conversion loop.
+- `convertBatch` / `convertSingleImage` / `createConvertedZipArchive` / `getExtensionForFormat` in `src/lib/image/convertImage.ts`.
+- `decodeImage(file)`: Validates magic bytes, rejects SVG/HTML/malformed headers, and decodes using `createImageBitmap` with EXIF orientation support.
+- `correctImageOrientation(bitmap)`: Normalizes pixel orientation on an alpha-enabled canvas (`{ alpha: true }`).
+- `canvasToBlob(orientedCanvas, { type, quality: 0.92, backgroundColor })`: Preserves alpha for PNG/WebP (`null`), flattens onto `#ffffff` for JPEG, and rejects silent browser MIME fallbacks.
+- `resolveUniqueFilenames(names)`: Generates collision-free output filenames case-insensitively across duplicate inputs and pre-existing numbered suffixes.
+- `downloadBlob(blob, name)`: Sanitizes output filenames and triggers safe downloads with URL cleanup.
+- `bitmap.close()`: Frees decoded bitmap memory in `finally` per image.
 
 ### Limitations & Missing Functionality
-- Limited to PNG, JPEG, and WebP; does not support AVIF, SVG, BMP, or ICO.
-- Quality is fixed at 0.92 for lossy conversions; no user-facing quality slider is exposed.
-- Transparent flattening color is fixed to `#ffffff`; custom matte colors are not configurable.
-- *[Pending Reference Site / Coda PDF Verification]*: Verify if AVIF input/output, ICO generation, or adjustable lossy quality are required by the reference specification.
+- Output conversion is intentionally limited to `PNG`, `JPEG`, and `WebP` (AVIF, BMP, SVG, and ICO outputs are out of scope for this tool; ICO lives in `FaviconGenerator`).
+- Lossy encoding quality defaults to `0.92` and JPEG transparency matte is fixed to `#ffffff` (no per-image quality slider or custom background color picker).
+- Multi-frame animated inputs (e.g., animated WebP) flatten to their first decoded frame.
 
 ---
 

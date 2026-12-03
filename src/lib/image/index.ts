@@ -37,3 +37,18 @@ export {
   type CompressionFailure,
   type CompressionResult,
 } from "./compressImage";
+export {
+  convertSingleImage,
+  convertBatch,
+  createConvertedZipArchive,
+  getExtensionForFormat,
+  isConvertedItem,
+  isConversionFailure,
+  SUPPORTED_CONVERTER_OUTPUT_FORMATS,
+  type ConversionFormat,
+  type ConvertOptions,
+  type ConvertBatchItemInput,
+  type ConvertedItem,
+  type ConversionFailure,
+  type ConversionResult,
+} from "./convertImage";

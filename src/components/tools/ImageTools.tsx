@@ -56,14 +56,19 @@ import {
   createZipArchive,
   calculateSavings,
   resolveUniqueFilenames,
+  convertBatch,
+  createConvertedZipArchive,
+  getExtensionForFormat,
+  isConvertedItem,
+  SUPPORTED_CONVERTER_OUTPUT_FORMATS,
+  SUPPORTED_IMAGE_MIME_TYPES,
   type CompressionFormat,
   type CompressedItem,
   type BatchItemInput,
   type PngOptimizationLevel,
-  type SupportedCanvasOutputType,
+  type ConversionFormat,
+  type ConvertedItem,
 } from "@/lib/image";
-
-type Out = { name: string; before: number; blob: Blob; url: string };
 
 interface ProcessedItem extends CompressedItem {
   originalUrl: string;
@@ -808,74 +813,325 @@ export function ImageResizer() {
 }
 
 /* ---------- Format Converter ---------- */
+type ConverterStatus = "pending" | "converting" | "converted" | "error";
+
+interface ConverterFileItem {
+  id: string;
+  file: File;
+  originalUrl: string;
+  status: ConverterStatus;
+  convertedUrl?: string;
+  output?: ConvertedItem;
+  error?: string;
+}
+
+function revokeConverterItemUrls(items: ConverterFileItem[], includeOriginal = true) {
+  for (const item of items) {
+    if (includeOriginal && item.originalUrl) {
+      URL.revokeObjectURL(item.originalUrl);
+    }
+    if (item.convertedUrl) {
+      URL.revokeObjectURL(item.convertedUrl);
+    }
+  }
+}
+
 export function FormatConverter() {
-  const [files, setFiles] = useState<File[]>([]);
-  const [to, setTo] = useState("image/png");
-  const [out, setOut] = useState<Out[]>([]);
+  const [items, setItems] = useState<ConverterFileItem[]>([]);
+  const [to, setTo] = useState<ConversionFormat>("image/png");
   const [busy, setBusy] = useState(false);
   const [sampling, setSampling] = useState(false);
+  const [zipping, setZipping] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [zipError, setZipError] = useState<string | null>(null);
+
+  const itemsRef = useRef<ConverterFileItem[]>([]);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  useEffect(() => {
+    return () => {
+      revokeConverterItemUrls(itemsRef.current, true);
+    };
+  }, []);
+
+  const handleFiles = (newFiles: File[]) => {
+    if (newFiles.length === 0) return;
+    revokeConverterItemUrls(itemsRef.current, true);
+
+    const created: ConverterFileItem[] = newFiles.map((file, idx) => ({
+      id: `conv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+      file,
+      originalUrl: URL.createObjectURL(file),
+      status: "pending",
+    }));
+
+    setItems(created);
+    setBatchError(null);
+    setZipError(null);
+  };
+
+  const handleClear = () => {
+    revokeConverterItemUrls(itemsRef.current, true);
+    setItems([]);
+    setBatchError(null);
+    setZipError(null);
+  };
+
+  const handleFormatChange = (nextFormat: ConversionFormat) => {
+    if (nextFormat === to) return;
+    setTo(nextFormat);
+    setBatchError(null);
+    setZipError(null);
+
+    // Clear stale outputs so users do not download previous-format conversions
+    setItems((prev) => {
+      if (prev.length === 0) return prev;
+      revokeConverterItemUrls(prev, false);
+      return prev.map((item) => ({
+        ...item,
+        status: "pending",
+        convertedUrl: undefined,
+        output: undefined,
+        error: undefined,
+      }));
+    });
+  };
+
   const run = async () => {
-    setBusy(true); const res: Out[] = [];
-    for (const f of files) {
-      const bitmap = await decodeImage(f);
-      try {
-        const orientedCanvas = correctImageOrientation(bitmap);
-        const blob = await canvasToBlob(orientedCanvas, {
-          type: to as SupportedCanvasOutputType,
-          quality: 0.92,
-          backgroundColor: to === "image/jpeg" ? "#ffffff" : null,
-        });
-        res.push({ name: `${baseName(f.name)}.${extFor(to)}`, before: f.size, blob, url: URL.createObjectURL(blob) });
-      } finally {
-        bitmap.close();
-      }
+    const current = itemsRef.current;
+    if (current.length === 0) return;
+
+    setBusy(true);
+    setBatchError(null);
+    setZipError(null);
+
+    revokeConverterItemUrls(current, false);
+    setItems((prev) =>
+      prev.map((item) => ({
+        ...item,
+        status: "converting",
+        convertedUrl: undefined,
+        output: undefined,
+        error: undefined,
+      }))
+    );
+
+    try {
+      const results = await convertBatch(
+        current.map((item) => ({
+          file: item.file,
+          id: item.id,
+          originalFilename: item.file.name,
+        })),
+        { format: to, quality: 0.92 }
+      );
+
+      setItems((prev) =>
+        prev.map((item, idx) => {
+          const res = results[idx];
+          if (!res || !isConvertedItem(res)) {
+            return {
+              ...item,
+              status: "error",
+              convertedUrl: undefined,
+              output: undefined,
+              error: res?.error || "Failed to convert image.",
+            };
+          }
+
+          return {
+            ...item,
+            status: "converted",
+            convertedUrl: URL.createObjectURL(res.blob),
+            output: res,
+            error: undefined,
+          };
+        })
+      );
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "Format conversion failed.");
+      setItems((prev) =>
+        prev.map((item) =>
+          item.status === "converting"
+            ? {
+                ...item,
+                status: "error",
+                error: err instanceof Error ? err.message : "Failed to convert image.",
+              }
+            : item
+        )
+      );
+    } finally {
+      setBusy(false);
     }
-    setOut(res); setBusy(false);
   };
+
+  const successfulOutputs = items
+    .map((it) => it.output)
+    .filter((out): out is ConvertedItem => Boolean(out));
+
+  const failureCount = items.filter((it) => it.status === "error").length;
+
   const zip = async () => {
-    const z = new JSZip();
-    out.forEach((o) => z.file(o.name, o.blob));
-    downloadBlob(await z.generateAsync({ type: "blob" }), "converted-images.zip");
+    if (successfulOutputs.length === 0) return;
+    setZipping(true);
+    setZipError(null);
+    try {
+      const zipBlob = await createConvertedZipArchive(successfulOutputs);
+      downloadBlob(zipBlob, "converted-images.zip");
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : "Could not create ZIP archive.");
+    } finally {
+      setZipping(false);
+    }
   };
+
   return (
     <Panel>
-      <Dropzone accept="image/*" multiple label="Drop images to convert" onFiles={(f) => { setFiles(f); setOut([]); }}
-        sample={{ label: "Try sample images", busy: sampling, onPick: async () => { setSampling(true); const [a, b] = await Promise.all([loadSample("photo"), loadSample("logo")]); setFiles([a, b]); setOut([]); setSampling(false); } }} />
-      {files.length > 0 && (
+      <Dropzone
+        accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
+        multiple
+        label="Drop JPG, PNG, WebP, AVIF or BMP images to convert"
+        onFiles={handleFiles}
+        sample={{
+          label: "Try sample images",
+          busy: sampling,
+          onPick: async () => {
+            setSampling(true);
+            setBatchError(null);
+            try {
+              const [a, b] = await Promise.all([loadSample("photo"), loadSample("logo")]);
+              handleFiles([a, b]);
+            } catch (err) {
+              setBatchError(err instanceof Error ? err.message : "Could not load sample images.");
+            } finally {
+              setSampling(false);
+            }
+          },
+        }}
+      />
+
+      {items.length > 0 && (
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Convert to">
             <div className="flex gap-2">
-              {["image/png", "image/jpeg", "image/webp"].map((m) => (
+              {SUPPORTED_CONVERTER_OUTPUT_FORMATS.map((m) => (
                 <button
                   key={m}
                   type="button"
                   aria-pressed={to === m}
-                  onClick={() => setTo(m)}
-                  className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${to === m
-                    ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-                    : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
-                    }`}
+                  onClick={() => handleFormatChange(m)}
+                  className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${
+                    to === m
+                      ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                      : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
+                  }`}
                 >
-                  {extFor(m).toUpperCase()}
+                  {getExtensionForFormat(m).toUpperCase()}
                 </button>
               ))}
             </div>
           </Field>
-          <Btn busy={busy} onClick={run}>Convert {files.length} file{files.length > 1 ? "s" : ""}</Btn>
-          {to === "image/jpeg" && <span className="text-xs text-[#4A4740]">JPG has no transparency — transparent areas become white.</span>}
+
+          <Btn busy={busy} onClick={run}>
+            Convert {items.length} file{items.length > 1 ? "s" : ""}
+          </Btn>
+          <Btn variant="ghost" disabled={busy} onClick={handleClear}>
+            Clear
+          </Btn>
+
+          <span className="text-xs text-[#4A4740]">
+            {to === "image/jpeg"
+              ? "JPG does not support transparency — transparent areas become white."
+              : "Preserves existing transparency (opaque inputs remain opaque)."}
+          </span>
         </div>
       )}
-      {out.length > 0 && (
+
+      <ErrorNote msg={batchError} />
+
+      {failureCount > 0 && (
+        <p role="status" className="rounded-2xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-2.5 text-xs font-medium text-[#9F2D18]">
+          {failureCount} file{failureCount > 1 ? "s" : ""} failed to convert. Other valid files were still processed.
+        </p>
+      )}
+
+      {items.length > 0 && (
         <div className="grid gap-3">
-          {out.map((o) => (
-            <div key={o.name} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-3 text-sm">
-              <img src={o.url} alt="" width={48} height={48} className="h-12 w-12 shrink-0 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] object-cover" />
-              <span className="min-w-0 flex-1 truncate font-semibold text-[#000000]">{o.name}</span>
-              <span className="tabular-nums text-[#4A4740]">{fmtBytes(o.blob.size)}</span>
-              <DownloadBtn onClick={() => downloadBlob(o.blob, o.name)}>Save</DownloadBtn>
+          {items.map((item) => (
+            <div
+              key={item.id}
+              data-testid="converter-card"
+              className={`flex flex-wrap items-center gap-3 rounded-2xl border p-3.5 text-sm ${
+                item.status === "error"
+                  ? "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                  : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
+              }`}
+            >
+              {item.convertedUrl ? (
+                <img
+                  src={item.convertedUrl}
+                  alt={`Converted ${item.output?.name ?? item.file.name}`}
+                  width={48}
+                  height={48}
+                  className="h-12 w-12 shrink-0 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] object-cover"
+                />
+              ) : item.originalUrl ? (
+                <img
+                  src={item.originalUrl}
+                  alt={`Source ${item.file.name}`}
+                  width={48}
+                  height={48}
+                  className="h-12 w-12 shrink-0 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] object-cover"
+                />
+              ) : (
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] text-xs text-[#4A4740]">
+                  N/A
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <p data-testid="converted-name" className="truncate font-semibold text-[#000000]">
+                  {item.output ? item.output.name : item.file.name}
+                </p>
+
+                {item.status === "error" ? (
+                  <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-[#9F2D18]">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{item.error}</span>
+                  </p>
+                ) : item.output ? (
+                  <p className="mt-0.5 text-xs tabular-nums text-[#4A4740]">
+                    {fmtBytes(item.output.originalSize)} → <b className="text-[#000000]">{fmtBytes(item.output.convertedSize)}</b> · {item.output.width} × {item.output.height} px · {getExtensionForFormat(item.output.format).toUpperCase()}
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-xs tabular-nums text-[#4A4740]">
+                    {fmtBytes(item.file.size)} · {item.status === "converting" ? "Converting…" : `Ready (${getExtensionForFormat(to).toUpperCase()})`}
+                  </p>
+                )}
+              </div>
+
+              {item.output && (
+                <DownloadBtn onClick={() => downloadBlob(item.output!.blob, item.output!.name)}>
+                  Save
+                </DownloadBtn>
+              )}
             </div>
           ))}
-          {out.length > 1 && <div><DownloadBtn onClick={zip}>Download all as ZIP</DownloadBtn></div>}
+
+          {(successfulOutputs.length > 1 || (items.length > 1 && successfulOutputs.length >= 1)) && (
+            <div>
+              <Btn onClick={zip} busy={zipping}>
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download all as ZIP ({successfulOutputs.length} file{successfulOutputs.length > 1 ? "s" : ""})
+              </Btn>
+            </div>
+          )}
+
+          <ErrorNote msg={zipError} />
         </div>
       )}
     </Panel>

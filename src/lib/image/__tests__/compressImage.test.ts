@@ -124,6 +124,28 @@ describe("compressImage helper functions", () => {
       const input = ["README", "README", "README"];
       expect(resolveUniqueFilenames(input)).toEqual(["README", "README (2)", "README (3)"]);
     });
+
+    it("prevents collisions when input names already contain generated suffixes", () => {
+      expect(resolveUniqueFilenames(["photo.png", "photo.png", "photo (2).png"])).toEqual([
+        "photo.png",
+        "photo (2).png",
+        "photo (2) (2).png",
+      ]);
+
+      expect(resolveUniqueFilenames(["photo.png", "photo (2).png", "photo.png"])).toEqual([
+        "photo.png",
+        "photo (2).png",
+        "photo (3).png",
+      ]);
+    });
+
+    it("prevents case-insensitive filename collisions", () => {
+      expect(resolveUniqueFilenames(["Photo.png", "photo.png", "PHOTO.PNG"])).toEqual([
+        "Photo.png",
+        "photo (2).png",
+        "PHOTO (3).PNG",
+      ]);
+    });
   });
 
   describe("Type guard functions", () => {

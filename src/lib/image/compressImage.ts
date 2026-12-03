@@ -71,23 +71,36 @@ export function calculateSavings(originalSize: number, compressedSize: number): 
 
 /**
  * Disambiguates duplicate filenames by appending " (2)", " (3)", etc. before the extension.
- * The first occurrence remains unnumbered (e.g. photo-compressed.jpg).
- * Subsequent occurrences receive sequential numbers starting at 2 (e.g. photo-compressed (2).jpg).
+ * Handles case-insensitive collisions (e.g. "Photo.png" and "photo.png") and collisions
+ * with filenames that already contain generated numeric suffixes (e.g. "photo (2).png").
+ * The first occurrence remains unnumbered.
  */
 export function resolveUniqueFilenames(names: string[]): string[] {
-  const counts = new Map<string, number>();
+  const usedLower = new Set<string>();
+  const nextCounters = new Map<string, number>();
+
   return names.map((name) => {
+    const lowerName = name.toLowerCase();
+    if (!usedLower.has(lowerName)) {
+      usedLower.add(lowerName);
+      return name;
+    }
+
     const lastDot = name.lastIndexOf(".");
     const stem = lastDot === -1 ? name : name.slice(0, lastDot);
     const ext = lastDot === -1 ? "" : name.slice(lastDot);
+    const baseKey = `${stem.toLowerCase()}|${ext.toLowerCase()}`;
 
-    const existingCount = counts.get(name) ?? 0;
-    counts.set(name, existingCount + 1);
-
-    if (existingCount === 0) {
-      return name;
+    let counter = nextCounters.get(baseKey) ?? 2;
+    let candidate = `${stem} (${counter})${ext}`;
+    while (usedLower.has(candidate.toLowerCase())) {
+      counter += 1;
+      candidate = `${stem} (${counter})${ext}`;
     }
-    return `${stem} (${existingCount + 1})${ext}`;
+
+    nextCounters.set(baseKey, counter + 1);
+    usedLower.add(candidate.toLowerCase());
+    return candidate;
   });
 }
 
