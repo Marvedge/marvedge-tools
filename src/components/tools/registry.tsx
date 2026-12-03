@@ -1,7 +1,6 @@
 "use client";
 
 import { type ReactNode, lazy, Suspense } from "react";
-import { Sparkles } from "lucide-react";
 
 // --- Lazy wrappers for named tool exports ---
 const Mp4ToGif = lazy(() => import("./VideoTools").then((m) => ({ default: m.Mp4ToGif })));
@@ -18,31 +17,21 @@ const PdfTool = lazy(() => import("./ImageTools").then((m) => ({ default: m.PdfT
 
 const LinkShortener = lazy(() => import("./LinkShortener").then((m) => ({ default: m.LinkShortener })));
 
+const AiTextTool = lazy(() => import("./AiTools").then((m) => ({ default: m.AiTextTool })));
+const ScreenshotGuide = lazy(() => import("./ScreenshotGuide").then((m) => ({ default: m.ScreenshotGuide })));
 const SubtitleGenerator = lazy(() => import("./AiTools").then((m) => ({ default: m.SubtitleGenerator })));
+const VoiceoverGenerator = lazy(() => import("./VoiceoverGenerator").then((m) => ({ default: m.VoiceoverGenerator })));
+const VideoSummarizer = lazy(() => import("./AiTools").then((m) => ({ default: m.VideoSummarizer })));
 const YoutubeTitleGenerator = lazy(() => import("./AiTools").then((m) => ({ default: m.YoutubeTitleGenerator })));
 const ContentRepurposer = lazy(() => import("./ContentRepurposer").then((m) => ({ default: m.ContentRepurposer })));
+const ProductDescriptionGenerator = lazy(() => import("./ProductDescriptionGenerator").then((m) => ({ default: m.ProductDescriptionGenerator })));
+const DemoScriptGenerator = lazy(() => import("./DemoScriptGenerator").then((m) => ({ default: m.DemoScriptGenerator })));
 
 // Loading spinner shown while a tool chunk loads
 function ToolFallback() {
   return (
     <div className="flex min-h-[240px] items-center justify-center">
       <div className="h-6 w-6 animate-spin rounded-full border-2 border-black border-t-transparent" />
-    </div>
-  );
-}
-
-function AiToolPlaceholder({ slug }: { slug: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#D6CCB5] bg-[#FAF7F0] p-12 text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-black text-white shadow-sm">
-        <Sparkles className="h-6 w-6 text-[#7895B2]" />
-      </div>
-      <h3 className="mt-4 font-serif text-2xl font-normal text-black">
-        AI Studio Workflow
-      </h3>
-      <p className="mt-2 max-w-md text-sm text-[#4A4740]">
-        This AI-powered tool ({slug}) connects to the Marvedge Cloud Engine for heavy background generation. Check out the client-side media utilities above!
-      </p>
     </div>
   );
 }
@@ -72,14 +61,24 @@ export function ToolWorkspace({ slug }: { slug: string }): ReactNode {
         return <LinkShortener />;
       case "video-aspect-ratio":
         return <AspectRatio />;
+      case "screenshot-to-guide":
+        return <ScreenshotGuide />;
       case "subtitle-generator":
         return <SubtitleGenerator />;
+      case "voiceover-generator":
+        return <VoiceoverGenerator />;
+      case "video-summarizer":
+        return <VideoSummarizer />;
       case "youtube-title-generator":
         return <YoutubeTitleGenerator />;
       case "content-repurposer":
         return <ContentRepurposer />;
+      case "product-description-generator":
+        return <ProductDescriptionGenerator />;
+      case "demo-script-generator":
+        return <DemoScriptGenerator />;
       default:
-        return <AiToolPlaceholder slug={slug} />;
+        return <AiTextTool slug={slug} />;
     }
   })();
 

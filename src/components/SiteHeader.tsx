@@ -166,12 +166,12 @@ export function SiteHeader() {
         </nav>
 
         {/* Right CTA Actions */}
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-3">
           <a
             href={MARVEDGE_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="btn-pure-black text-xs font-semibold tracking-wide"
+            className="btn-pure-black hidden whitespace-nowrap text-xs font-semibold tracking-wide sm:inline-flex"
           >
             Launch Marvedge
           </a>

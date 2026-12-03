@@ -59,6 +59,17 @@ export function formatLinkError(error: string, retryAfter?: number): string {
   }
 }
 
+/**
+ * Uniform, non-oracle error formatter for the public link-creation form.
+ * Collapses blocked_domain, invalid_url, and invalid_request into a single safe message.
+ */
+export function formatSafeCreateError(error: string, retryAfter?: number): string {
+  if (error === "blocked_domain" || error === "invalid_url" || error === "invalid_request") {
+    return "This destination URL is invalid or cannot be shortened.";
+  }
+  return formatLinkError(error, retryAfter);
+}
+
 // ---------------------------------------------------------------------------
 // Storage serialisation
 // ---------------------------------------------------------------------------

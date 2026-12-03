@@ -60,13 +60,19 @@ function Sheet(p: SheetProps) {
 
 /** Print-layout section for the QR Generator — reuses the designed code (content,
  *  shape, corners, colors, logo) and adds paper, border and copies-per-sheet settings. */
-export function QrPrintLayout({ value, fg, bg, shape, corner, logo }: {
-  value: string; fg: string; bg: string; shape: QrShape; corner: QrCorner; logo: HTMLImageElement | null;
+export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
+  value: string;
+  fg: string;
+  bg: string;
+  shape: QrShape;
+  corner: QrCorner;
+  logo: HTMLImageElement | null;
+  level: "L" | "M" | "Q" | "H";
 }) {
   const [paper, setPaper] = useState<PaperId>("a4");
   const [landscape, setLandscape] = useState(false);
   const [margin, setMargin] = useState(10);
-  const [qrMm, setQrMm] = useState(45);
+  const [qrMm, setQrMm] = useState(35);
   const [borderOn, setBorderOn] = useState(true);
   const [borderMm, setBorderMm] = useState(1);
   const [borderColor, setBorderColor] = useState("#000000");
@@ -85,10 +91,19 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo }: {
     const c = canvasRef.current;
     if (!c || !value.trim()) { setPng(null); return; }
     try {
-      drawQr(c, value, { fg, bg, size: 800, level: logo ? "H" : "Q", shape, corner, frame: "none", logo });
+      drawQr(c, value, {
+        fg,
+        bg,
+        size: 800,
+        level: logo ? "H" : level,
+        shape,
+        corner,
+        frame: "none",
+        logo,
+      });
       setPng(c.toDataURL("image/png"));
     } catch { /* invalid content — keep last render */ }
-  }, [value, fg, bg, shape, corner, logo]);
+  }, [value, fg, bg, shape, corner, logo, level]);
 
   const p = PAPERS.find((x) => x.id === paper)!;
   const paperW = landscape ? p.h : p.w;
