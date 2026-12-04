@@ -2,6 +2,7 @@ import JSZip from "jszip";
 import { decodeImage } from "./decodeImage";
 import { correctImageOrientation } from "./correctImageOrientation";
 import { canvasToBlob, type SupportedCanvasOutputType } from "./canvasToBlob";
+import { resolveUniqueFilenames } from "./compressImage";
 import { fitToTarget } from "@/lib/fit-size";
 
 export interface CropRect {
@@ -530,24 +531,10 @@ export function applyCropAndResize(
 }
 
 /**
- * Disambiguates duplicate filenames by appending " (2)", " (3)", etc. before the extension.
+ * Disambiguates duplicate filenames using the shared collision-safe helper
+ * (handles exact duplicates, pre-existing "(N)" suffixes, and case differences).
  */
-export function resolveUniqueFilenames(names: string[]): string[] {
-  const counts = new Map<string, number>();
-  return names.map((name) => {
-    const lastDot = name.lastIndexOf(".");
-    const stem = lastDot === -1 ? name : name.slice(0, lastDot);
-    const ext = lastDot === -1 ? "" : name.slice(lastDot);
-
-    const existingCount = counts.get(name) ?? 0;
-    counts.set(name, existingCount + 1);
-
-    if (existingCount === 0) {
-      return name;
-    }
-    return `${stem} (${existingCount + 1})${ext}`;
-  });
-}
+export { resolveUniqueFilenames };
 
 export function baseName(filename: string): string {
   const lastDot = filename.lastIndexOf(".");
@@ -995,13 +982,12 @@ export function validateIndiaDocument(
 
   const valid = errors.length === 0;
   const officialComplianceVerified = valid && spec.verificationStatus === "verified";
-  const info = `${spec.title}: ${spec.width}×${spec.height} px${
-    spec.minKb != null && spec.maxKb != null
-      ? ` · ${spec.minKb}–${spec.maxKb} KB`
-      : spec.maxKb != null
-        ? ` · ≤ ${spec.maxKb} KB`
-        : ""
-  }${spec.note ? ` (${spec.note})` : ""}`;
+  const info = `${spec.title}: ${spec.width}×${spec.height} px${spec.minKb != null && spec.maxKb != null
+    ? ` · ${spec.minKb}–${spec.maxKb} KB`
+    : spec.maxKb != null
+      ? ` · ≤ ${spec.maxKb} KB`
+      : ""
+    }${spec.note ? ` (${spec.note})` : ""}`;
 
   return {
     valid,
