@@ -4,6 +4,7 @@ import { Instrument_Serif, Inter } from "next/font/google";
 import "./globals.css";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/MarvedgeCTA";
+import { AnalyticsConsent } from "@/components/AnalyticsConsent";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -42,6 +43,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           {children}
         </main>
         <SiteFooter />
+        <AnalyticsConsent />
       </body>
     </html>
   );
