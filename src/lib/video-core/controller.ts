@@ -18,6 +18,12 @@ import {
   MOBILE_SAFE_THRESHOLD_MB,
 } from "./memory-guard";
 
+/** Yield one animation frame so React can paint a stage transition without fake delays */
+const nextPaint = () =>
+  typeof requestAnimationFrame === "function"
+    ? new Promise<void>((r) => requestAnimationFrame(() => r()))
+    : Promise.resolve();
+
 /** Maximum time in milliseconds to wait for a single video seek operation */
 export const SEEK_TIMEOUT_MS = 5000;
 
@@ -171,7 +177,7 @@ export async function encodeVideoToGif({
       currentFrame: 0,
       totalFrames,
       stage: "preparing",
-      statusText: "Preparing video...",
+      statusText: "Queuing up your clip...",
     });
 
     worker.onmessage = (e: MessageEvent<WorkerOutMessage>) => {
@@ -180,12 +186,12 @@ export async function encodeVideoToGif({
 
       switch (msg.type) {
         case "PROGRESS": {
-          // Scale worker frame progress across 5% to 94% to prevent premature 100% jumping
+          // Scale worker frame progress across 35% to 90%
           const fraction =
             msg.totalFrames > 0 ? msg.currentFrame / msg.totalFrames : 0;
           const mappedPercent = Math.min(
-            94,
-            Math.max(5, Math.round(5 + fraction * 89)),
+            90,
+            Math.max(35, Math.round(35 + fraction * 55)),
           );
 
           onProgress?.({
@@ -193,7 +199,10 @@ export async function encodeVideoToGif({
             currentFrame: msg.currentFrame,
             totalFrames: msg.totalFrames,
             stage: "encoding",
-            statusText: `Encoding GIF... (frame ${msg.currentFrame} of ${msg.totalFrames})`,
+            statusText:
+              mappedPercent < 65
+                ? "Crafting crisp motion..."
+                : "Bringing your GIF to life...",
           });
           break;
         }
@@ -204,7 +213,7 @@ export async function encodeVideoToGif({
             currentFrame: msg.totalFrames,
             totalFrames: msg.totalFrames,
             stage: "complete",
-            statusText: "Complete!",
+            statusText: "Your GIF is ready to download!",
           });
 
           const blob = new Blob([msg.gifBuffer], { type: "image/gif" });
@@ -268,13 +277,17 @@ export async function encodeVideoToGif({
           }
 
           if (i === 0) {
+            await nextPaint();
+            if (signal?.aborted || settled) return;
             onProgress?.({
-              percent: 2,
+              percent: 20,
               currentFrame: 0,
               totalFrames,
               stage: "extracting",
-              statusText: "Extracting frames...",
+              statusText: "Capturing the best frames...",
             });
+            await nextPaint();
+            if (signal?.aborted || settled) return;
           }
 
           // Clamp target time for Variable Frame Rate (VFR) videos to not overshoot video bounds
@@ -319,9 +332,12 @@ export async function encodeVideoToGif({
             currentFrame: totalFrames,
             totalFrames,
             stage: "finalizing",
-            statusText: "Finalizing GIF...",
+            statusText: "Rendering the final reel...",
           });
-          worker.postMessage({ type: "FINISH" });
+          await nextPaint();
+          if (!settled && !signal?.aborted) {
+            worker.postMessage({ type: "FINISH" });
+          }
         }
       } catch (err) {
         cleanup();

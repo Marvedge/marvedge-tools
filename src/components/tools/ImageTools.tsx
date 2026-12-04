@@ -23,6 +23,10 @@ import {
 } from "@/lib/qr-render";
 import { QrPrintLayout } from "./QrPrinter";
 import { QrCollage } from "./QrCollage";
+import { exportBrandedQrPng, getQrCardDetails, wrapBrandedQrSvg } from "@/lib/qr-card";
+import { buildQrPayload, validateQrLogoFile } from "@/lib/qr-payload";
+import { DEFAULT_PHONE_COUNTRY, type CountryCode } from "@/lib/qr-phone";
+import { PhoneCountryInput } from "./PhoneCountryInput";
 import {
   Btn,
   CopyBtn,
@@ -2400,10 +2404,12 @@ function FrameThumb({ id, fg }: { id: QrFrame; fg: string }) {
 export function QrGenerator() {
   const [mode, setMode] = useState<"design" | "print" | "collage">("design");
   const [type, setType] = useState<QrType>("url");
-  const [text, setText] = useState("https://marvedge.com/");
+  const [urlInput, setUrlInput] = useState("https://marvedge.com/");
+  const [textInput, setTextInput] = useState("");
   const [ssid, setSsid] = useState(""); const [pass, setPass] = useState(""); const [enc, setEnc] = useState("WPA");
   const [mailTo, setMailTo] = useState(""); const [mailSub, setMailSub] = useState(""); const [mailBody, setMailBody] = useState("");
   const [phone, setPhone] = useState("");
+  const [phoneCountry, setPhoneCountry] = useState<CountryCode>(DEFAULT_PHONE_COUNTRY);
   const [vName, setVName] = useState(""); const [vOrg, setVOrg] = useState(""); const [vTel, setVTel] = useState(""); const [vMail, setVMail] = useState(""); const [vUrl, setVUrl] = useState("");
   const [fg, setFg] = useState("#000000"); const [bg, setBg] = useState("#FFFFFF");
   const [size, setSize] = useState(512);
@@ -2413,64 +2419,94 @@ export function QrGenerator() {
   const [shape, setShape] = useState<QrShape>("square");
   const [corner, setCorner] = useState<QrCorner>("square");
   const [logo, setLogo] = useState<HTMLImageElement | null>(null);
+  const [logoError, setLogoError] = useState("");
+  const [exportError, setExportError] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
-  const value =
-    type === "wifi" ? `WIFI:T:${enc};S:${ssid};P:${pass};;`
-      : type === "email" ? `mailto:${mailTo}?subject=${encodeURIComponent(mailSub)}&body=${encodeURIComponent(mailBody)}`
-        : type === "phone" ? `tel:${phone.replace(/[^+\d]/g, "")}`
-          : type === "vcard" ? ["BEGIN:VCARD", "VERSION:3.0", `FN:${vName}`, vOrg && `ORG:${vOrg}`, vTel && `TEL:${vTel}`, vMail && `EMAIL:${vMail}`, vUrl && `URL:${vUrl}`, "END:VCARD"].filter(Boolean).join("\n")
-            : text;
+  const effectiveLevel = logo ? "H" : level;
+  const payloadResult = buildQrPayload(
+    {
+      type,
+      url: urlInput,
+      text: textInput,
+      ssid,
+      pass,
+      enc,
+      mailTo,
+      mailSub,
+      mailBody,
+      phone,
+      phoneCountry,
+      vName,
+      vOrg,
+      vTel,
+      vMail,
+      vUrl,
+    },
+    effectiveLevel,
+  );
+  const value = payloadResult.value ?? "";
+  const qrError = payloadResult.error ?? "";
   const plainSvg = shape === "square" && corner === "square" && frame === "none" && !logo;
-
-  let qrError = "";
-  if (!value.trim()) {
-    qrError = "Enter content to generate a QR code.";
-  } else {
-    try {
-      QRCode.create(value, { errorCorrectionLevel: level });
-    } catch {
-      qrError = "This content is too long or invalid for a QR code. Please shorten or check it.";
-    }
-  }
 
   useEffect(() => {
     const c = canvasRef.current;
     if (!c) return;
 
-    if (qrError) {
+    if (qrError || !value) {
       c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
       return;
     }
 
     try {
-      drawQr(c, value, { fg, bg, size, level, shape, corner, frame, logo });
+      drawQr(c, value, { fg, bg, size, level: effectiveLevel, shape, corner, frame, logo });
     } catch {
       c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
     }
-  }, [value, fg, bg, size, level, shape, corner, frame, logo, qrError]);
+  }, [value, fg, bg, size, effectiveLevel, shape, corner, frame, logo, qrError]);
+
+  const cardDetails = getQrCardDetails({
+    type,
+    text: type === "url" ? urlInput : textInput,
+    ssid,
+    mailTo,
+    mailSub,
+    phone,
+    phoneCountry,
+    vName,
+    vOrg,
+    vTel,
+    vMail,
+    vUrl,
+  });
 
   const downloadPng = () => {
     const c = canvasRef.current;
-    if (!c || qrError) return;
-    download(c.toDataURL("image/png"), "qr-code.png");
+    if (!c || qrError || !value) return;
+    setExportError("");
+    try {
+      download(exportBrandedQrPng(c, cardDetails), "qr-code.png");
+    } catch {
+      setExportError("Could not export PNG. Please try again.");
+    }
   };
 
   const downloadSvg = async () => {
-    if (qrError || !plainSvg) return;
-
+    if (qrError || !value || !plainSvg) return;
+    setExportError("");
     try {
       const svg = await QRCode.toString(value, {
         width: size,
-        margin: 2,
+        margin: 4,
         color: { dark: fg, light: bg },
-        errorCorrectionLevel: level,
+        errorCorrectionLevel: effectiveLevel,
         type: "svg",
       });
-      download(new Blob([svg], { type: "image/svg+xml" }), "qr-code.svg");
+      const brandedSvg = wrapBrandedQrSvg(svg, cardDetails, size);
+      download(new Blob([brandedSvg], { type: "image/svg+xml" }), "qr-code.svg");
     } catch {
-      // Invalid content is handled by qrError.
+      setExportError("Could not export SVG for this content. Try PNG instead.");
     }
   };
   return (
@@ -2525,10 +2561,10 @@ export function QrGenerator() {
           level={level}
         />
       ) : mode === "collage" ? (
-        <QrCollage value={value} fg={fg} bg={bg} shape={shape} corner={corner} logo={logo} />
+        <QrCollage value={value} fg={fg} bg={bg} shape={shape} corner={corner} logo={logo} level={effectiveLevel} />
       ) : (
-        <div className="grid gap-8 lg:grid-cols-[1fr_300px]">
-          <div className="grid content-start gap-7">
+        <div className="grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <div className="grid min-w-0 content-start gap-7">
             {/* step 1: content */}
             <div className="grid gap-3">
               <StepHead n={1} title="Complete the content" />
@@ -2549,20 +2585,42 @@ export function QrGenerator() {
                 </div>
               )}
               {type === "phone" && (
-                <Field label="Phone number" hint="Include the country code, e.g. +91 98765 43210"><input className={inputCls} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" /></Field>
+                <Field label="Phone number" hint="Select a country code or enter an international number">
+                  <PhoneCountryInput
+                    country={phoneCountry}
+                    onCountryChange={setPhoneCountry}
+                    value={phone}
+                    onChange={setPhone}
+                    ariaLabel="Phone number"
+                  />
+                </Field>
               )}
               {type === "vcard" && (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Full name"><input className={inputCls} value={vName} onChange={(e) => setVName(e.target.value)} placeholder="Asha Verma" /></Field>
                   <Field label="Company"><input className={inputCls} value={vOrg} onChange={(e) => setVOrg(e.target.value)} /></Field>
-                  <Field label="Phone"><input className={inputCls} value={vTel} onChange={(e) => setVTel(e.target.value)} /></Field>
+                  <Field label="Phone">
+                    <PhoneCountryInput
+                      country={phoneCountry}
+                      onCountryChange={setPhoneCountry}
+                      value={vTel}
+                      onChange={setVTel}
+                      ariaLabel="vCard phone number"
+                    />
+                  </Field>
                   <Field label="Email"><input className={inputCls} value={vMail} onChange={(e) => setVMail(e.target.value)} /></Field>
-                  <Field label="Website"><input className={inputCls} value={vUrl} onChange={(e) => setVUrl(e.target.value)} /></Field>
+                  <Field label="Website"><input className={inputCls} value={vUrl} onChange={(e) => setVUrl(e.target.value)} placeholder="https://www.example.com" /></Field>
                 </div>
               )}
               {(type === "url" || type === "text") && (
                 <Field label={type === "url" ? "Enter your website" : "Enter your text"}>
-                  <textarea rows={type === "url" ? 1 : 3} className={inputCls} value={text} onChange={(e) => setText(e.target.value)} placeholder={type === "url" ? "E.g. https://www.myweb.com/" : "Anything you like…"} />
+                  <textarea
+                    rows={type === "url" ? 1 : 3}
+                    className={inputCls}
+                    value={type === "url" ? urlInput : textInput}
+                    onChange={(e) => (type === "url" ? setUrlInput(e.target.value) : setTextInput(e.target.value))}
+                    placeholder={type === "url" ? "E.g. https://www.myweb.com/" : "Anything you like…"}
+                  />
                 </Field>
               )}
             </div>
@@ -2706,10 +2764,35 @@ export function QrGenerator() {
                 <div className="grid gap-3">
                   <div className="flex flex-wrap items-center gap-3">
                     <Btn variant="ghost" onClick={() => logoInputRef.current?.click()}><Upload className="h-4 w-4" aria-hidden="true" />{logo ? "Change logo" : "Upload a logo"}</Btn>
-                    {logo && <Btn variant="ghost" onClick={() => setLogo(null)}><X className="h-4 w-4" aria-hidden="true" />Remove</Btn>}
+                    {logo && <Btn variant="ghost" onClick={() => { setLogo(null); setLogoError(""); }}><X className="h-4 w-4" aria-hidden="true" />Remove</Btn>}
                     <input ref={logoInputRef} type="file" hidden accept="image/*"
-                      onChange={async (e) => { const f = e.target.files?.[0]; if (f) setLogo(await loadImage(f)); e.target.value = ""; }} />
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        const fileErr = validateQrLogoFile(f);
+                        if (fileErr) {
+                          setLogoError(fileErr);
+                          return;
+                        }
+                        setLogoError("");
+                        const objectUrl = URL.createObjectURL(f);
+                        try {
+                          const img = await new Promise<HTMLImageElement>((res, rej) => {
+                            const el = new Image();
+                            el.onload = () => res(el);
+                            el.onerror = () => rej(new Error("Could not read logo image."));
+                            el.src = objectUrl;
+                          });
+                          setLogo(img);
+                        } catch {
+                          setLogoError("Could not read that logo image. Try a valid PNG, JPG, or SVG.");
+                        } finally {
+                          URL.revokeObjectURL(objectUrl);
+                        }
+                      }} />
                   </div>
+                  {logoError && <p role="alert" className="text-xs text-red-700">{logoError}</p>}
                   <p className="text-xs text-[#4A4740]">Your logo sits in the middle on a clean patch. We automatically switch to the strongest error correction (H) so the code keeps scanning.</p>
                 </div>
               )}
@@ -2739,10 +2822,22 @@ export function QrGenerator() {
           </div>
 
           {/* step 3: download */}
-          <div className="grid content-start justify-items-center gap-4 rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-6">
+          <div className="grid min-w-0 content-start justify-items-center gap-4 rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-6">
             <StepHead n={3} title="Download your QR" />
-            <div className="rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-4 shadow-sm">
-              <canvas ref={canvasRef} className="w-56 rounded-lg" aria-label="QR code preview" />
+            <div className="w-full min-w-0 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-sm">
+              <div className="mb-3 min-w-0 text-center">
+                <p className="break-words text-base font-bold text-[#000000]">{cardDetails.heading}</p>
+                <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-xs font-medium leading-snug text-[#4A4740] line-clamp-3">
+                  {cardDetails.label}: {cardDetails.detail}
+                </p>
+              </div>
+              <div className="flex justify-center rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] p-3">
+                <canvas ref={canvasRef} className="h-auto w-52 max-w-full rounded-lg" aria-label="QR code preview" />
+              </div>
+              <div className="mt-3 text-right leading-tight">
+                <span className="block text-[10px] text-[#4A4740]">Create your own QR code</span>
+                <span className="block text-[11px] font-semibold text-[#000000]">marvedge.com ↗</span>
+              </div>
             </div>
             <div className="flex flex-wrap justify-center gap-2">
               <DownloadBtn onClick={downloadPng} disabled={!!qrError}>PNG</DownloadBtn>
@@ -2750,6 +2845,7 @@ export function QrGenerator() {
             </div>
             {!plainSvg && <p className="text-center text-xs text-[#4A4740]">SVG export is available for the classic square style without a frame or logo.</p>}
             {qrError && <p role="alert" className="text-center text-sm text-red-700">{qrError}</p>}
+            {exportError && <p role="alert" className="text-center text-sm text-red-700">{exportError}</p>}
             <p className="text-center text-xs text-[#4A4740]">Updates live as you type — scan it with your phone to test.</p>
             <Btn variant="ghost" onClick={() => setMode("print")}><Printer className="h-4 w-4" aria-hidden="true" />Print this design</Btn>
           </div>
@@ -2803,7 +2899,16 @@ export function FaviconGenerator() {
         return setErr("Could not read image dimensions. Please try another image.");
       }
       setFileName(baseName(f.name) || "favicon");
-      setImg(loaded);
+      setImg((prev) => {
+        if (prev?.src?.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(prev.src);
+          } catch {
+            // Safe teardown
+          }
+        }
+        return loaded;
+      });
     } catch {
       setErr("Could not decode the selected image file. It may be corrupted or unsupported.");
     }
@@ -2869,8 +2974,13 @@ export function FaviconGenerator() {
     setBusy(true);
     setErr(null);
     setProgress(10);
-    setProgressStatus("Preparing PNG icon sizes...");
+    setProgressStatus("Preparing your brand mark...");
+    const paint = () =>
+      typeof requestAnimationFrame === "function"
+        ? new Promise<void>((r) => requestAnimationFrame(() => r()))
+        : Promise.resolve();
     try {
+      await paint();
       const z = new JSZip();
 
       // 1. Package individual PNG icons
@@ -2879,13 +2989,14 @@ export function FaviconGenerator() {
         z.file(name, i.blob);
       });
 
-      setProgress(35);
-      setProgressStatus("Compiling binary Windows ICO (16, 32, 48)...");
+      setProgress(25);
+      setProgressStatus("Sculpting crisp icon sizes...");
+      await paint();
       const icoSizes = [16, 32, 48];
       const icoSources = await Promise.all(
         icoSizes.map(async (size) => {
           const match = icons.find((i) => i.s === size);
-          if (!match) throw new Error(`Missing icon size ${size} for ICO packaging.`);
+          if (!match) throw new Error(`Missing ${size}×${size} icon needed for favicon.ico.`);
           const buffer = await match.blob.arrayBuffer();
           return {
             width: size,
@@ -2899,20 +3010,29 @@ export function FaviconGenerator() {
       z.file("favicon.ico", icoBinary);
 
       // 3. Package web manifest & HTML snippet
-      setProgress(55);
-      setProgressStatus("Generating web manifest & HTML snippet...");
+      setProgress(45);
+      setProgressStatus("Assembling multi-size ICO & manifest...");
+      await paint();
       z.file("site.webmanifest", generateWebManifest(fileName));
       z.file("snippet.html", generateFaviconHtmlSnippet());
 
       setProgress(65);
-      setProgressStatus("Compressing ZIP archive...");
+      setProgressStatus("Polishing your icon pack...");
+      await paint();
       const zipBlob = await z.generateAsync({ type: "blob" }, (metadata) => {
-        const mapped = Math.min(95, Math.max(65, Math.round(65 + (metadata.percent / 100) * 30)));
+        const mapped = Math.min(94, Math.max(65, Math.round(65 + (metadata.percent / 100) * 29)));
         setProgress(mapped);
       });
 
+      setProgress(96);
+      setProgressStatus("Verifying your ZIP bundle...");
+      await paint();
+      if (!zipBlob || zipBlob.size === 0) {
+        throw new Error("The generated icon pack ZIP was empty. Please try uploading your logo again.");
+      }
+
       setProgress(100);
-      setProgressStatus("Complete!");
+      setProgressStatus("Your icons are ready to download!");
       download(zipBlob, `${fileName}-favicons.zip`);
     } catch (e: unknown) {
       setProgress(0);
@@ -3007,7 +3127,7 @@ export function FaviconGenerator() {
                       busy ? "animate-pulse" : ""
                     }`}
                   />
-                  {progressStatus || (busy ? "Packaging icon pack..." : "Complete!")}
+                  {progressStatus || (busy ? "Assembling multi-size ICO & manifest..." : "Your icons are ready to download!")}
                 </span>
                 <span className="tabular-nums font-bold text-[#000000]">{progress}%</span>
               </div>

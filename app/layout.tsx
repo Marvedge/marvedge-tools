@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { headers } from "next/headers";
 import { Instrument_Serif, Inter } from "next/font/google";
 import "./globals.css";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -24,7 +25,9 @@ export const metadata: Metadata = {
     "Nineteen lightweight browser utilities and AI media tools for founders, creators, and engineers. Zero server uploads, instant execution.",
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // Opt into per-request dynamic SSR so Next.js reads x-nonce from proxy.ts and stamps framework scripts
+  await headers();
   return (
     <html
       lang="en"

@@ -121,7 +121,7 @@ describe("Memory Guard — estimateMemoryBudget", () => {
 
     expect(result.isSafe).toBe(false);
     expect(result.code).toBe("EXCEEDS_BUDGET");
-    expect(result.reason).toContain("exceeds the configured safe threshold");
+    expect(result.reason).toContain("Safe limit: 50 MB");
     expect(result.estimatedPeakMegabytes).toBeGreaterThan(50);
   });
 
