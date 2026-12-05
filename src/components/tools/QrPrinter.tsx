@@ -2,11 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Printer } from "lucide-react";
+import QRCode from "qrcode";
+import { AlertTriangle, Maximize2, Printer } from "lucide-react";
 import { drawQr, type QrCorner, type QrShape } from "@/lib/qr-render";
 import { Btn, Field, inputCls, rangeCls } from "./ui";
 
 const MM = 96 / 25.4; // css px per mm
+const PRINT_HEADER_MM = 8;
+const PRINT_FOOTER_MM = 7;
 
 const PAPERS = [
   { id: "a4", label: "A4", w: 210, h: 297 },
@@ -18,6 +21,75 @@ type PaperId = (typeof PAPERS)[number]["id"];
 
 const SWATCHES = ["#000000", "#1e1b4b", "#537190", "#0f766e", "#b45309", "#be123c"];
 
+export interface PrintFitMetrics {
+  paperW: number;
+  paperH: number;
+  availW: number;
+  availH: number;
+  itemW: number;
+  itemH: number;
+  totalGridW: number;
+  totalGridH: number;
+  fitsW: boolean;
+  fitsH: boolean;
+  fits: boolean;
+  minSafeQrMm: number;
+  maxFittingQrMm: number;
+  canShrinkToFit: boolean;
+}
+
+export function computePrintFitMetrics(params: {
+  paperW: number;
+  paperH: number;
+  margin: number;
+  qrMm: number;
+  borderOn: boolean;
+  borderMm: number;
+  caption: string;
+  cols: number;
+  rows: number;
+  gap: number;
+  moduleCount: number;
+}): PrintFitMetrics {
+  const { paperW, paperH, margin, qrMm, borderOn, borderMm, caption, cols, rows, gap, moduleCount } =
+    params;
+  const availW = Math.max(0, paperW - margin * 2);
+  const availH = Math.max(0, paperH - margin * 2 - PRINT_HEADER_MM - PRINT_FOOTER_MM);
+  const borderPad = borderOn ? borderMm * 2 + 3 : 0;
+  const captionH = caption.trim() ? 7 : 0;
+  const itemW = qrMm + borderPad;
+  const itemH = itemW + captionH;
+  const totalGridW = cols * itemW + Math.max(0, cols - 1) * gap;
+  const totalGridH = rows * itemH + Math.max(0, rows - 1) * gap;
+  const fitsW = totalGridW <= availW + 0.01;
+  const fitsH = totalGridH <= availH + 0.01;
+  const fits = fitsW && fitsH;
+
+  // Density-aware minimum safe QR size (~0.45mm per module, minimum 15mm)
+  const minSafeQrMm = Math.max(15, Math.ceil(Math.max(21, moduleCount) * 0.45));
+  const maxQrFromW = (availW - Math.max(0, cols - 1) * gap) / cols - borderPad;
+  const maxQrFromH = (availH - Math.max(0, rows - 1) * gap) / rows - borderPad - captionH;
+  const maxFittingQrMm = Math.floor(Math.min(120, maxQrFromW, maxQrFromH));
+  const canShrinkToFit = maxFittingQrMm >= minSafeQrMm;
+
+  return {
+    paperW,
+    paperH,
+    availW,
+    availH,
+    itemW,
+    itemH,
+    totalGridW,
+    totalGridH,
+    fitsW,
+    fitsH,
+    fits,
+    minSafeQrMm,
+    maxFittingQrMm,
+    canShrinkToFit,
+  };
+}
+
 type SheetProps = {
   png: string | null; paperW: number; paperH: number; margin: number;
   qrMm: number; borderOn: boolean; borderMm: number; borderColor: string; radiusMm: number;
@@ -25,34 +97,73 @@ type SheetProps = {
 };
 
 function Sheet(p: SheetProps) {
-  const itemW = p.qrMm + (p.borderOn ? p.borderMm * 2 + 3 : 0);
-  const itemH = itemW + (p.caption ? 7 : 0);
+  const borderPad = p.borderOn ? p.borderMm * 2 + 3 : 0;
+  const itemW = p.qrMm + borderPad;
+  const itemH = itemW + (p.caption.trim() ? 7 : 0);
   return (
     <div
-      className="grid content-start overflow-hidden bg-white"
+      className="qr-print-sheet flex flex-col justify-between overflow-hidden bg-white"
       style={{
-        width: `${p.paperW}mm`, height: `${p.paperH}mm`, padding: `${p.margin}mm`,
-        gridTemplateColumns: `repeat(${p.cols}, ${itemW}mm)`, gap: `${p.gap}mm`,
-        justifyContent: "center", alignContent: "center",
+        width: `${p.paperW}mm`,
+        height: `${p.paperH}mm`,
+        padding: `${p.margin}mm`,
+        boxSizing: "border-box",
       }}
     >
-      {Array.from({ length: p.cols * p.rows }).map((_, i) => (
-        <div key={i} className="flex flex-col items-center justify-center" style={{ width: `${itemW}mm`, height: `${itemH}mm` }}>
+      <div className="text-center font-bold text-[#000000]" style={{ fontSize: "3.4mm", lineHeight: 1.2, height: `${PRINT_HEADER_MM}mm` }}>
+        Scan to connect
+      </div>
+      <div
+        className="grid flex-1"
+        style={{
+          gridTemplateColumns: `repeat(${p.cols}, ${itemW}mm)`,
+          gap: `${p.gap}mm`,
+          justifyContent: "center",
+          alignContent: "center",
+        }}
+      >
+        {Array.from({ length: p.cols * p.rows }).map((_, i) => (
           <div
+            key={i}
+            className="qr-print-item flex flex-col items-center justify-center"
             style={{
-              border: p.borderOn ? `${p.borderMm}mm solid ${p.borderColor}` : undefined,
-              borderRadius: `${p.radiusMm}mm`, padding: p.borderOn ? "1.5mm" : 0, lineHeight: 0,
+              width: `${itemW}mm`,
+              height: `${itemH}mm`,
+              breakInside: "avoid",
+              pageBreakInside: "avoid",
             }}
           >
-            {p.png && <img src={p.png} alt="QR code" style={{ width: `${p.qrMm}mm`, height: `${p.qrMm}mm` }} />}
+            <div
+              style={{
+                border: p.borderOn ? `${p.borderMm}mm solid ${p.borderColor}` : undefined,
+                borderRadius: `${p.radiusMm}mm`,
+                padding: p.borderOn ? "1.5mm" : 0,
+                lineHeight: 0,
+                backgroundColor: "#FFFFFF",
+              }}
+            >
+              {p.png && <img src={p.png} alt="QR code" style={{ width: `${p.qrMm}mm`, height: `${p.qrMm}mm` }} />}
+            </div>
+            {p.caption.trim() && (
+              <p
+                className="w-full truncate text-center font-bold"
+                style={{
+                  color: p.fg,
+                  fontSize: `${Math.max(2.2, p.qrMm * 0.09)}mm`,
+                  marginTop: "1.2mm",
+                  lineHeight: 1.2,
+                }}
+              >
+                {p.caption}
+              </p>
+            )}
           </div>
-          {p.caption && (
-            <p className="text-center font-bold" style={{ color: p.fg, fontSize: `${Math.max(2.2, p.qrMm * 0.09)}mm`, marginTop: "1.2mm", lineHeight: 1.2 }}>
-              {p.caption}
-            </p>
-          )}
-        </div>
-      ))}
+        ))}
+      </div>
+      <div className="flex flex-col items-end justify-end" style={{ height: `${PRINT_FOOTER_MM}mm`, lineHeight: 1.15 }}>
+        <span style={{ fontSize: "2.2mm", color: "#4A4740" }}>Create your own QR code</span>
+        <span style={{ fontSize: "2.3mm", fontWeight: 600, color: "#000000" }}>marvedge.com ↗</span>
+      </div>
     </div>
   );
 }
@@ -80,9 +191,11 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
   const [cols, setCols] = useState(3);
   const [rows, setRows] = useState(4);
   const [gap, setGap] = useState(6);
+  const [fitNote, setFitNote] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [png, setPng] = useState<string | null>(null);
+  const [moduleCount, setModuleCount] = useState(25);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
@@ -90,6 +203,8 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
     const c = canvasRef.current;
     if (!c || !value.trim()) { setPng(null); return; }
     try {
+      const qr = QRCode.create(value, { errorCorrectionLevel: logo ? "H" : level });
+      setModuleCount(qr.modules.size);
       drawQr(c, value, {
         fg,
         bg,
@@ -107,11 +222,28 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
   const p = PAPERS.find((x) => x.id === paper)!;
   const paperW = landscape ? p.h : p.w;
   const paperH = landscape ? p.w : p.h;
-  const itemW = qrMm + (borderOn ? borderMm * 2 + 3 : 0);
-  const itemH = itemW + (caption ? 7 : 0);
-  const fitsW = cols * itemW + (cols - 1) * gap <= paperW - margin * 2;
-  const fitsH = rows * itemH + (rows - 1) * gap <= paperH - margin * 2;
-  const fits = fitsW && fitsH;
+  const metrics = computePrintFitMetrics({
+    paperW,
+    paperH,
+    margin,
+    qrMm,
+    borderOn,
+    borderMm,
+    caption,
+    cols,
+    rows,
+    gap,
+    moduleCount,
+  });
+  const { fits, fitsW, fitsH, availW, availH, totalGridW, totalGridH, minSafeQrMm, maxFittingQrMm, canShrinkToFit } =
+    metrics;
+
+  const handleFitToPage = () => {
+    if (!canShrinkToFit) return;
+    const prev = qrMm;
+    setQrMm(maxFittingQrMm);
+    setFitNote(`Adjusted QR size from ${prev} mm to ${maxFittingQrMm} mm to fit ${p.label} ${landscape ? "landscape" : "portrait"}.`);
+  };
 
   const sheetProps: SheetProps = { png, paperW, paperH, margin, qrMm, borderOn, borderMm, borderColor, radiusMm, caption, fg, cols, rows, gap };
   const previewScale = Math.min(1, 340 / (paperW * MM));
@@ -204,8 +336,39 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
           {p.label} {landscape ? "landscape" : "portrait"} · {cols * rows} code{cols * rows > 1 ? "s" : ""} · {qrMm} mm each
         </p>
         {!fits && (
-          <p role="alert" className="flex items-center gap-2 rounded-xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-2.5 text-center text-xs font-medium text-[#9F2D18]">
-            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" /> This layout doesn&apos;t fit the page — shrink the code, add margin room, or use fewer copies.
+          <div role="alert" className="grid w-full gap-2 rounded-xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-3 text-xs font-medium text-[#9F2D18]">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <div>
+                <p>
+                  This layout overflows { !fitsW && !fitsH ? "page width and height" : !fitsW ? "page width" : "page height" } (grid needs {Math.ceil(totalGridW)}×{Math.ceil(totalGridH)} mm, printable area is {Math.floor(availW)}×{Math.floor(availH)} mm).
+                </p>
+                {canShrinkToFit ? (
+                  <p className="mt-1 text-[#4A4740]">
+                    Max safe QR size for this layout: <strong className="text-[#000000]">{maxFittingQrMm} mm</strong> (min scannable: {minSafeQrMm} mm).
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[#4A4740]">
+                    Cannot fit even at minimum scannable size ({minSafeQrMm} mm for this code — max available is {Math.max(0, maxFittingQrMm)} mm). Reduce columns/rows, lower gap or margins, or choose a larger paper size.
+                  </p>
+                )}
+              </div>
+            </div>
+            {canShrinkToFit && (
+              <button
+                type="button"
+                onClick={handleFitToPage}
+                className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-full border border-[#000000] bg-[#000000] px-3 py-1.5 text-xs font-semibold text-[#FFFFFF] transition-colors hover:bg-[#1A1A1A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+              >
+                <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Fit to page ({qrMm} mm → {maxFittingQrMm} mm)
+              </button>
+            )}
+          </div>
+        )}
+        {fitNote && fits && (
+          <p className="rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-2 text-center text-xs font-medium text-[#000000]">
+            {fitNote}
           </p>
         )}
         <Btn onClick={() => window.print()} disabled={!png || !fits}><Printer className="h-4 w-4" aria-hidden="true" />Print this sheet</Btn>
@@ -214,7 +377,37 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
 
       {mounted && createPortal(
         <div className="qr-print-portal">
-          <style>{`@page { size: ${p.id === "letter" ? "letter" : p.id} ${landscape ? "landscape" : "portrait"}; margin: 0; }`}</style>
+          <style>{`
+            .qr-print-portal { display: none; }
+            @media print {
+              @page { size: ${p.id === "letter" ? "letter" : p.id} ${landscape ? "landscape" : "portrait"}; margin: 0; }
+              html, body {
+                margin: 0 !important;
+                padding: 0 !important;
+                background: #ffffff !important;
+                min-height: 0 !important;
+                height: auto !important;
+                display: block !important;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+              }
+              body > *:not(.qr-print-portal) { display: none !important; }
+              .qr-print-portal {
+                display: block !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                width: ${paperW}mm !important;
+                height: ${paperH - 0.5}mm !important;
+                overflow: hidden !important;
+              }
+              .qr-print-sheet {
+                width: ${paperW}mm !important;
+                height: ${paperH - 0.5}mm !important;
+                break-inside: avoid;
+                page-break-inside: avoid;
+              }
+            }
+          `}</style>
           <Sheet {...sheetProps} />
         </div>,
         document.body,

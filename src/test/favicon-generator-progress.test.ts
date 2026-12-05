@@ -5,33 +5,37 @@ describe("Favicon Generator — Progress Indicators & ZIP Packaging Stages", () 
     const progressHistory: { percent: number; status: string }[] = [];
 
     // Stage 1
-    progressHistory.push({ percent: 10, status: "Preparing PNG icon sizes..." });
+    progressHistory.push({ percent: 10, status: "Preparing your brand mark..." });
     // Stage 2
-    progressHistory.push({ percent: 35, status: "Compiling binary Windows ICO (16, 32, 48)..." });
+    progressHistory.push({ percent: 25, status: "Sculpting crisp icon sizes..." });
     // Stage 3
-    progressHistory.push({ percent: 55, status: "Generating web manifest & HTML snippet..." });
+    progressHistory.push({ percent: 45, status: "Assembling multi-size ICO & manifest..." });
 
-    // Stage 4: Dynamic JSZip compression updates (0% to 100% of zip compression mapped to 65% - 95%)
+    // Stage 4: Dynamic JSZip compression updates (0% to 100% of zip compression mapped to 65% - 94%)
     const zipPercents = [0, 50, 100];
     for (const p of zipPercents) {
-      const mapped = Math.min(95, Math.max(65, Math.round(65 + (p / 100) * 30)));
+      const mapped = Math.min(94, Math.max(65, Math.round(65 + (p / 100) * 29)));
       progressHistory.push({
         percent: mapped,
-        status: "Compressing ZIP archive...",
+        status: "Polishing your icon pack...",
       });
     }
 
-    // Stage 5: Final completion
-    progressHistory.push({ percent: 100, status: "Complete!" });
+    // Stage 5: Bundle verification
+    progressHistory.push({ percent: 96, status: "Verifying your ZIP bundle..." });
+
+    // Final completion
+    progressHistory.push({ percent: 100, status: "Your icons are ready to download!" });
 
     expect(progressHistory[0].percent).toBe(10);
-    expect(progressHistory[1].percent).toBe(35);
-    expect(progressHistory[2].percent).toBe(55);
+    expect(progressHistory[1].percent).toBe(25);
+    expect(progressHistory[2].percent).toBe(45);
     expect(progressHistory[3].percent).toBe(65);
     expect(progressHistory[4].percent).toBe(80);
-    expect(progressHistory[5].percent).toBe(95);
-    expect(progressHistory[6].percent).toBe(100);
-    expect(progressHistory[6].status).toBe("Complete!");
+    expect(progressHistory[5].percent).toBe(94);
+    expect(progressHistory[6].percent).toBe(96);
+    expect(progressHistory[7].percent).toBe(100);
+    expect(progressHistory[7].status).toBe("Your icons are ready to download!");
 
     // Never emits 100% before final download readiness
     const priorToFinal = progressHistory.slice(0, -1);
