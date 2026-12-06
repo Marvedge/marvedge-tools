@@ -17,9 +17,18 @@ import {
   Package,
   Layers,
   ArrowRight,
+  AlertCircle,
+  Download,
 } from "lucide-react";
 const photoUrl = "/samples/photo.jpg";
-import { runAiTool } from "@/lib/ai.functions";
+import { checkAiStatus, generateProductDescription } from "@/lib/ai.functions";
+import {
+  formatAllVariantsAsMarkdown,
+  formatVariantAsText,
+  productDescriptionInputSchema,
+  type ProductDescriptionVariant,
+} from "@/lib/ai/product-description";
+import { download } from "./ui";
 
 const LANGUAGES = [
   { code: "en", label: "English" },
@@ -87,14 +96,8 @@ const WRITE_FORMATS = [
   { id: "social-ad", label: "Social Ad Copy" },
 ];
 
-interface GeneratedResult {
-  headline: string;
-  description: string;
-  bullets: string[];
-  specs: string;
-}
-
-const DEFAULT_SAMPLE_RESULT: GeneratedResult = {
+const DEFAULT_SAMPLE_RESULT: ProductDescriptionVariant = {
+  id: 1,
   headline: "Ultra-Light Ergonomic Ceramic Mug — Crafted for Mindful Mornings",
   description:
     "Engineered with double-walled artisan stoneware, this minimalist mug maintains your beverage at the ideal sipping temperature for up to 3 hours without burning your hands. Its tactile matte finish and balanced counter-weighted handle deliver an effortless, fatigue-free grip from your first pour to your final sip.",
@@ -104,7 +107,7 @@ const DEFAULT_SAMPLE_RESULT: GeneratedResult = {
     "Ergonomically counter-balanced handle prevents wrist strain",
     "Dishwasher and microwave safe with 100% lead-free artisan ceramic",
   ],
-  specs: "Capacity: 12 oz (350ml) | Weight: 310g | Material: High-density stoneware",
+  specs: "Sample Preview • 12 oz (350ml) • Stoneware",
 };
 
 export function ProductDescriptionGenerator() {
@@ -121,13 +124,16 @@ export function ProductDescriptionGenerator() {
   const [writeLength, setWriteLength] = useState("1 paragraph");
   const [isWriteOpen, setIsWriteOpen] = useState(false);
   const [makeStyle, setMakeStyle] = useState<"concise" | "detailed">("concise");
+  const [variantCount, setVariantCount] = useState<1 | 2 | 3>(2);
 
   const [descriptionInput, setDescriptionInput] = useState("");
   const [imageFile, setImageFile] = useState<{ name: string; size: string; dataUrl: string } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<GeneratedResult | null>(DEFAULT_SAMPLE_RESULT);
-  const [hasGenerated, setHasGenerated] = useState(false);
+  const [variants, setVariants] = useState<ProductDescriptionVariant[]>([DEFAULT_SAMPLE_RESULT]);
+  const [activeVariantIdx, setActiveVariantIdx] = useState(0);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [aiStatus, setAiStatus] = useState<{ configured: boolean; provider?: string } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -137,7 +143,11 @@ export function ProductDescriptionGenerator() {
   const customerRef = useRef<HTMLDivElement>(null);
   const writeRef = useRef<HTMLDivElement>(null);
 
-  const runAi = runAiTool;
+  useEffect(() => {
+    checkAiStatus()
+      .then(setAiStatus)
+      .catch(() => setAiStatus({ configured: false }));
+  }, []);
 
   // Close dropdowns when clicking outside
   useEffect(() => {
@@ -205,82 +215,39 @@ export function ProductDescriptionGenerator() {
   };
 
   const handleGenerate = async () => {
-    if (!descriptionInput.trim() && !imageFile) {
-      showToast("Please upload a product image or enter product notes.");
+    setErrMsg(null);
+    const notesForValidation =
+      descriptionInput.trim() || (imageFile ? `Product image uploaded: ${imageFile.name}` : "");
+
+    const parsed = productDescriptionInputSchema.safeParse({
+      productNotes: notesForValidation,
+      tone: selectedTone.label,
+      targetAudience: selectedCustomer.label,
+      language: selectedLanguage,
+      length: writeLength,
+      detailLevel: makeStyle,
+      variantCount,
+    });
+
+    if (!parsed.success) {
+      const msg = parsed.error.issues[0]?.message || "Please enter product details before generating.";
+      setErrMsg(msg);
+      showToast(msg);
       return;
     }
 
     setBusy(true);
     try {
-      const promptText = `
-Product Details / Notes: ${descriptionInput || "See attached product image"}
-Language: ${selectedLanguage}
-Writing Tone: ${selectedTone.label}
-Ideal Customer / Target Audience: ${selectedCustomer.label}
-Format/Length: ${writeLength}
-Detail Level: ${makeStyle === "concise" ? "Concise (tight, punchy, high-converting)" : "Detailed (in-depth benefits, technical specs & storytelling)"}
-
-Write an e-commerce product description tailored specifically to connect with ${selectedCustomer.label}, following this structure:
-Headline: [High-impact product title]
-Description: [The product copy formatted as ${writeLength}]
-Bullets:
-- [Benefit 1]
-- [Benefit 2]
-- [Benefit 3]
-- [Benefit 4]
-`;
-
-      const images = imageFile?.dataUrl ? [imageFile.dataUrl] : undefined;
-      const { text: rawOutput } = await runAi({
-        data: {
-          tool: "product-description-generator",
-          input: promptText,
-          images,
-        },
-      });
-
-      // Parse structured output
-      const headlineMatch = rawOutput.match(/Headline:\s*(.*)/i);
-      const descMatch = rawOutput.match(/Description:\s*([\s\S]*?)(?=Bullets:|$)/i);
-      const bulletsMatch = rawOutput.match(/Bullets:\s*([\s\S]*)/i);
-
-      const parsedHeadline = headlineMatch ? headlineMatch[1].trim() : "High-Performance Premium Product";
-      const parsedDesc = descMatch ? descMatch[1].trim() : rawOutput.trim();
-      const parsedBullets = bulletsMatch
-        ? bulletsMatch[1]
-            .split("\n")
-            .map((b) => b.replace(/^[-*•\d.]+\s*/, "").trim())
-            .filter((b) => b.length > 5)
-        : DEFAULT_SAMPLE_RESULT.bullets;
-
-      setResult({
-        headline: parsedHeadline,
-        description: parsedDesc,
-        bullets: parsedBullets.length > 0 ? parsedBullets : DEFAULT_SAMPLE_RESULT.bullets,
-        specs: `${selectedTone.label} Tone • For ${selectedCustomer.label} • ${selectedLanguage} • ${makeStyle.toUpperCase()}`,
-      });
-      setHasGenerated(true);
-      showToast("Description generated successfully!");
+      const res = await generateProductDescription({ data: parsed.data });
+      setVariants(res.variants);
+      setActiveVariantIdx(0);
+      showToast(`Generated ${res.variants.length} benefit-led variant${res.variants.length > 1 ? "s" : ""}!`);
     } catch (err) {
-      // Fallback with realistic tailored generator if API offline
-      setTimeout(() => {
-        setResult({
-          headline: `Premium ${descriptionInput.slice(0, 30) || "Artisan"} — Designed for Everyday Excellence`,
-          description:
-            makeStyle === "concise"
-              ? `Elevate your daily routine with thoughtful design and premium durability. Built with responsive ergonomics and durable materials, this delivers dependable quality from day one.`
-              : `Meticulously crafted for discerning users, this product pairs premium materials with functional precision. Every contour is optimized for daily use, offering unmatched resilience, elegant aesthetics, and long-term satisfaction.`,
-          bullets: [
-            "Precision-engineered with commercial-grade sustainable materials",
-            "Enhanced ergonomic grip prevents fatigue during extended use",
-            "Treated with a scratch-resistant and stain-repellent finish",
-            "Backed by a 100% satisfaction guarantee and 2-year warranty",
-          ],
-          specs: `${selectedTone.label} Tone • ${selectedLanguage} • ${makeStyle.toUpperCase()}`,
-        });
-        setHasGenerated(true);
-        showToast("Description generated!");
-      }, 700);
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Failed to generate product description. Please check your AI configuration.";
+      setErrMsg(msg);
     } finally {
       setBusy(false);
     }
@@ -293,9 +260,8 @@ Bullets:
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  const fullCopyText = result
-    ? `${result.headline}\n\n${result.description}\n\nKey Features:\n${result.bullets.map((b) => `• ${b}`).join("\n")}`
-    : "";
+  const result = variants[activeVariantIdx] ?? variants[0] ?? null;
+  const fullCopyText = result ? formatVariantAsText(result) : "";
 
   return (
     <div className="relative mx-auto max-w-5xl w-full px-4 py-8">
@@ -798,6 +764,30 @@ Bullets:
               </div>
             </div>
 
+            {/* Variants Selector (1, 2, 3) */}
+            <div>
+              <label className="block text-xs font-bold text-[#4A4740] uppercase tracking-wider mb-2.5">
+                Variants
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {([1, 2, 3] as const).map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    aria-pressed={variantCount === count}
+                    onClick={() => setVariantCount(count)}
+                    className={`cursor-pointer rounded-xl border py-2 text-xs font-bold transition ${
+                      variantCount === count
+                        ? "border-[#000000] bg-[#000000] text-white"
+                        : "border-[#D6CCB5] bg-white text-[#4A4740] hover:border-[#000000]"
+                    }`}
+                  >
+                    {count} {count === 1 ? "var" : "vars"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Helpful Micro-Tip */}
             <div className="mt-auto rounded-2xl border border-[#D6CCB5] bg-white p-4 text-xs text-[#78716C]">
               <p className="font-bold text-[#1A1917] mb-1">Pro Seller Tip</p>
@@ -809,9 +799,56 @@ Bullets:
         </div>
       </div>
 
+      {/* AI Config Notice & Validation/API Errors */}
+      {aiStatus && !aiStatus.configured && (
+        <div className="mt-6 flex items-start gap-3 rounded-2xl border border-amber-300/70 bg-amber-50/80 p-4 text-sm text-amber-950">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+          <div>
+            <p className="font-semibold">AI provider not configured</p>
+            <p className="mt-0.5 text-xs text-amber-900">
+              Set <code className="rounded bg-amber-100 px-1">OPENAI_API_KEY</code>,{" "}
+              <code className="rounded bg-amber-100 px-1">LOVABLE_API_KEY</code>, or{" "}
+              <code className="rounded bg-amber-100 px-1">GEMINI_API_KEY</code> in{" "}
+              <code className="rounded bg-amber-100 px-1">.env.local</code> to enable live generation.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {errMsg && (
+        <p
+          role="alert"
+          aria-live="polite"
+          className="mt-4 rounded-xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-3 text-sm font-medium text-[#9F2D18]"
+        >
+          {errMsg}
+        </p>
+      )}
+
       {/* RESULT VIEW / OUTPUT CARD */}
       {result && (
         <div className="mt-8 rounded-3xl border border-[#D6CCB5] bg-white p-6 md:p-8 shadow-xl animate-in fade-in slide-in-from-bottom-4 duration-300">
+          {variants.length > 1 && (
+            <div className="mb-5 flex flex-wrap items-center gap-2 border-b border-[#EFECE6] pb-4" role="tablist" aria-label="Generated description variants">
+              {variants.map((v, idx) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={idx === activeVariantIdx}
+                  onClick={() => setActiveVariantIdx(idx)}
+                  className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                    idx === activeVariantIdx
+                      ? "bg-[#000000] text-[#FAF7F0]"
+                      : "border border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#000000]"
+                  }`}
+                >
+                  Variant {idx + 1}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#EFECE6] pb-4 mb-6">
             <div>
               <div className="flex items-center gap-2">
@@ -826,7 +863,7 @@ Bullets:
               </h3>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={busy}
@@ -836,6 +873,19 @@ Bullets:
               >
                 <RotateCcw className={`h-3.5 w-3.5 ${busy ? "animate-spin text-[#F97316]" : ""}`} />
                 <span>{busy ? "Regenerating..." : "Regenerate"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  download(
+                    new Blob([formatAllVariantsAsMarkdown(variants)], { type: "text/markdown;charset=utf-8" }),
+                    "product-descriptions.md",
+                  )
+                }
+                className="flex items-center gap-1.5 rounded-xl border border-[#D6CCB5] bg-white hover:border-[#000000] px-3 py-2 text-xs font-bold text-[#000000] transition"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export .md</span>
               </button>
               <button
                 type="button"
