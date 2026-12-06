@@ -73,30 +73,32 @@
 
 - **Route**: `/image-resizer`
 - **Component**: `ImageResizer` in [src/components/tools/ImageTools.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/ImageTools.tsx)
-- **Primary Goal**: Resize pixel dimensions, crop/fit within framing targets, and iteratively tune quality/scale to meet target file sizes.
+- **Primary Goal**: Resize pixel dimensions, crop interactively or via framing modes, optimize to strict target file sizes (KB), format for Indian government and competitive exams, and process multi-image batches with ZIP export.
 
-### Existing Functionality Verified
-- Accepts single image upload or bundled passport portrait sample (`loadSample("portrait")`).
-- Reads native dimensions (`768 x 1024` px for portrait sample).
-- Provides preset dimensions via `PresetPicker` (e.g., passport, social media dimensions).
-- Width and Height numeric inputs with aspect ratio lock toggle.
-- Three framing modes: `cover` (crop to fill), `contain` (fit inside with white bars), and `stretch`.
-- Target file size optimization: Preset buttons (`≤ 10 KB`, `≤ 20 KB`, `≤ 50 KB`, `≤ 100 KB`, `≤ 200 KB`, `No target`) or custom KB input. Uses binary search in `@/lib/fit-size` to tune quality first, then scale if needed.
-- Live preview updates with 250ms debounce and displays match feedback (`under your target` vs `still above your target`).
-- Real browser test: Resized 768x1024 image to 400x500; with 20 KB target limit enabled, the optimizer produced a 19.8 KB output at 85% quality without downscaling pixels.
+### Existing Functionality Verified (Updated for T-00031)
+- **Three Mode Workflows**:
+  1. `Single Image & Crop`: Interactive pointer-based cropper with 8 handles, aspect ratio presets (`Free`, `1:1`, `4:3`, `16:9`, `3:2`, `35:45`), custom dimensions with bidirectional aspect ratio lock, framing modes (`cover`, `contain`, `stretch`), output format selection (`JPG`, `PNG`, `WebP`), and target file size optimizer.
+  2. `India Document Photo & Signature`: Dedicated Indian ID and exam presets (verified specs for Protean PAN Form 49A, Indian Visa, UPSC OTR, IBPS, and GATE; print/live-capture/unverified transparency labels for Aadhaar, SSC, Passport, NTA, Voter ID, Sarathi, and RRB). Real-time validation badge checks actual exported dimensions, exact byte bounds, JPEG format, and verification status.
+  3. `Batch Resizer`: Multi-file upload with portrait sample, unified batch settings bar, per-file result cards, fault isolation for corrupted or unreadable files, individual downloads, and duplicate-safe ZIP download (`resized-images.zip`).
+- **Interactive Cropper**: Visual bounding box with 8 handles (`nw`, `ne`, `se`, `sw`, `n`, `s`, `e`, `w`), center translation, rule-of-thirds grid, and live dimensions badge.
+- **Aspect Ratio Lock**: Bidirectional synchronization preserving original or target aspect ratio.
+- **Platform Presets**: Presets via `PresetPicker` from `src/lib/presets.ts`.
+- **Target File Size Optimization**: Target size buttons (`≤ 10 KB`, `≤ 20 KB`, `≤ 50 KB`, `≤ 100 KB`, `≤ 200 KB`, `No target`) or custom KB input with binary search in `@/lib/fit-size`.
+- **Duplicate Name Disambiguation**: Resolves collisions with natural sequential counters (`photo-400x300.jpg`, `photo-400x300 (2).jpg`).
 
 ### Shared Helpers Integrated
-- `decodeImage(f)`: Safe decoding and signature validation.
-- `correctImageOrientation(bitmap)`: Returns an `HTMLCanvasElement` oriented according to EXIF metadata.
-- `canvasToBlob(canvas, { type: "image/jpeg", quality, backgroundColor: "#ffffff" })`: Safe export with opaque white background and verified error handling.
-- `downloadBlob(blob, filename)`: Safe download trigger (`${name}-${w}x${h}.jpg`).
-- Resource cleanup: `bitmap.close()` in `pick()`, URL revocation on component unmount and preview updates.
+- `decodeImage(f)`: Safe decoding and signature validation with resource leak guard.
+- `correctImageOrientation(bitmap)`: Returns an `HTMLCanvasElement` oriented according to EXIF metadata without double-rotation.
+- `applyCropAndResize()`: High-quality canvas cropping and scaling with `imageSmoothingQuality = "high"`.
+- `validateDimensions()`: Clamps dimensions within 1 to 16,384px.
+- `validateIndiaDocument()`: Validates official Indian government specifications.
+- `canvasToBlob(canvas, options)`: Safe export with opaque white background for JPEG and transparency preservation for PNG/WebP.
+- `downloadBlob(blob, filename)`: Safe download trigger with filename sanitization.
+- `createResizedZipArchive()`: Compresses multi-image batch into a DEFLATE ZIP archive.
 
-### Limitations & Missing Functionality
-- Export format is hardcoded to JPEG (`image/jpeg`); PNG and WebP exports are not selectable in this tool.
-- Lacks interactive visual cropping UI (draggable bounding box handles); cropping is algorithmic based on `cover`/`contain`/`stretch`.
+### Limitations & Remaining Reference Items
 - Scaling uses Canvas 2D bilinear interpolation; does not use Lanczos-3 filtering (`pica`).
-- *[Pending Reference Site / Coda PDF Verification]*: Verify whether freeform interactive crop overlay, custom background color pickers, or non-JPEG export formats are required by the Coda specification.
+- *[Pending Reference Site / Coda PDF Verification]*: Verify whether external reference requires custom background color picking for non-transparent letterboxed exports or specific UI layouts beyond current implementation.
 
 ---
 
@@ -104,28 +106,36 @@
 
 - **Route**: `/image-format-converter`
 - **Component**: `FormatConverter` in [src/components/tools/ImageTools.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/ImageTools.tsx)
-- **Primary Goal**: Convert batches of images between standard raster formats.
+- **Conversion Engine**: [src/lib/image/convertImage.ts](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/lib/image/convertImage.ts) (hardened in T-00032)
+- **Primary Goal**: Convert batches of client-side images between PNG, JPEG, and WebP with per-file fault isolation, verified transparency behavior, and collision-safe ZIP downloads.
 
 ### Existing Functionality Verified
-- Accepts multiple files or bundled sample pair (photo JPEG + transparent logo PNG).
-- Target format pill selector: `PNG`, `JPG`, `WEBP`.
-- Contextual warning notice for JPEG: `"JPG has no transparency — transparent areas become white."`
-- Batch conversion processes each image and renders individual download cards with thumbnails, filename extensions matching selected format, and byte sizes.
-- Provides individual "Save" download buttons and a batch "Download all as ZIP" button using `jszip`.
-- Real browser test: Converted sample photo and logo to PNG (1.00 MB / 67.7 KB), JPG (1.00 MB / 67.7 KB with white background), and WebP (99.9 KB / 15.6 KB). Both individual save and ZIP download functioned without console errors.
+- Accepts multiple files filtered to decoder-supported raster MIME types (`SUPPORTED_IMAGE_MIME_TYPES`: JPEG, PNG, WebP, AVIF, BMP) or bundled sample pair (`photo` JPEG + transparent `logo` PNG).
+- Target format pill selector: `PNG`, `JPG`, `WEBP` (`SUPPORTED_CONVERTER_OUTPUT_FORMATS`), with a `Clear` control and automatic clearing of stale previous-format outputs when switching target formats.
+- Contextual transparency messaging:
+  - JPEG target: `"JPG does not support transparency — transparent areas become white."`
+  - PNG / WebP target: `"Preserves existing transparency (opaque inputs remain opaque)."` (never claims to recover lost transparency from opaque JPG sources).
+- Per-file fault isolation: invalid, corrupted, zero-byte, or unsupported files (such as `.svg`) display per-card `AlertTriangle` error status without aborting valid files in the same batch.
+- Deduplicated filenames via hardened `resolveUniqueFilenames` across exact duplicates, generated `(2)` suffixes, and case differences (`Logo.png` vs `logo.png`), ensuring individual `"Save"` downloads and `"Download all as ZIP"` entries match cleanly without overwriting each other.
+- Object URL lifecycle management revokes source and converted `blob:` URLs on replacement, format change, `"Clear"`, and unmount; ZIP generation handles loading state (`zipping`) and recoverable error state (`zipError`).
+- Real browser CDP verification (`feature/t-00032-image-format-converter`):
+  - Sample JPG/PNG converted to PNG (`1,051,664 B` / `69,274 B`, `marvedge-logo.png` corner RGBA `[0,0,0,0]`), WebP (`105,898 B` / `20,922 B`, `marvedge-logo.webp` corner RGBA `[0,0,0,0]`), and JPG (`15,943 B` `marvedge-logo.jpg`, corner RGBA `[255,255,255,255]` white matte).
+  - Transparent WebP (`120x90`) -> PNG preserved corner RGBA `[0,0,0,0]`.
+  - Mixed 8-file batch (`photo.jpg`, `folderA/logo.png`, `folderB/logo.png`, `logo (2).png`, `Logo.png`, `alpha.webp`, `corrupt.jpg`, `vector.svg`) converted 6 valid outputs (`photo.png`, `logo.png`, `logo (2).png`, `logo (2) (2).png`, `Logo (3).png`, `alpha.png`), isolated 2 invalid inputs, and produced a verified `converted-images.zip` containing all 6 valid PNG files with zero console or page errors.
 
 ### Shared Helpers Integrated
-- `decodeImage(f)`: Validates each input file in the batch.
-- `correctImageOrientation(bitmap)`: Normalizes orientation across heterogeneous inputs.
-- `canvasToBlob(orientedCanvas, { type, quality: 0.92, backgroundColor: to === "image/jpeg" ? "#ffffff" : null })`: Preserves transparency for PNG and WebP; guarantees validated white background for JPEG.
-- `downloadBlob(blob, name)`: Used for both single file downloads and the compiled ZIP archive.
-- `bitmap.close()`: Frees resources per image in the conversion loop.
+- `convertBatch` / `convertSingleImage` / `createConvertedZipArchive` / `getExtensionForFormat` in `src/lib/image/convertImage.ts`.
+- `decodeImage(file)`: Validates magic bytes, rejects SVG/HTML/malformed headers, and decodes using `createImageBitmap` with EXIF orientation support.
+- `correctImageOrientation(bitmap)`: Normalizes pixel orientation on an alpha-enabled canvas (`{ alpha: true }`).
+- `canvasToBlob(orientedCanvas, { type, quality: 0.92, backgroundColor })`: Preserves alpha for PNG/WebP (`null`), flattens onto `#ffffff` for JPEG, and rejects silent browser MIME fallbacks.
+- `resolveUniqueFilenames(names)`: Generates collision-free output filenames case-insensitively across duplicate inputs and pre-existing numbered suffixes.
+- `downloadBlob(blob, name)`: Sanitizes output filenames and triggers safe downloads with URL cleanup.
+- `bitmap.close()`: Frees decoded bitmap memory in `finally` per image.
 
 ### Limitations & Missing Functionality
-- Limited to PNG, JPEG, and WebP; does not support AVIF, SVG, BMP, or ICO.
-- Quality is fixed at 0.92 for lossy conversions; no user-facing quality slider is exposed.
-- Transparent flattening color is fixed to `#ffffff`; custom matte colors are not configurable.
-- *[Pending Reference Site / Coda PDF Verification]*: Verify if AVIF input/output, ICO generation, or adjustable lossy quality are required by the reference specification.
+- Output conversion is intentionally limited to `PNG`, `JPEG`, and `WebP` (AVIF, BMP, SVG, and ICO outputs are out of scope for this tool; ICO lives in `FaviconGenerator`).
+- Lossy encoding quality defaults to `0.92` and JPEG transparency matte is fixed to `#ffffff` (no per-image quality slider or custom background color picker).
+- Multi-frame animated inputs (e.g., animated WebP) flatten to their first decoded frame.
 
 ---
 

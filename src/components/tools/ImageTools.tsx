@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import JSZip from "jszip";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Check, Download, Globe, IdCard, LayoutGrid, Loader2, Mail, Phone, Printer, Type, Upload, Wifi, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Check, Crop, Download, Globe, IdCard, Layers, LayoutGrid, Loader2, Mail, Phone, Printer, ShieldCheck, Type, Upload, Wifi, X } from "lucide-react";
 import { loadSample } from "@/lib/samples";
 import { PresetPicker } from "@/components/tools/PresetPicker";
+import { type Preset } from "@/lib/presets";
+import { InteractiveCropper } from "./InteractiveCropper";
 
 import { fitToTarget } from "@/lib/fit-size";
 import {
@@ -21,6 +23,10 @@ import {
 } from "@/lib/qr-render";
 import { QrPrintLayout } from "./QrPrinter";
 import { QrCollage } from "./QrCollage";
+import { exportBrandedQrPng, getQrCardDetails, wrapBrandedQrSvg } from "@/lib/qr-card";
+import { buildQrPayload, validateQrLogoFile } from "@/lib/qr-payload";
+import { DEFAULT_PHONE_COUNTRY, type CountryCode } from "@/lib/qr-phone";
+import { PhoneCountryInput } from "./PhoneCountryInput";
 import {
   Btn,
   CopyBtn,
@@ -56,14 +62,32 @@ import {
   createZipArchive,
   calculateSavings,
   resolveUniqueFilenames,
+  convertBatch,
+  createConvertedZipArchive,
+  getExtensionForFormat,
+  isConvertedItem,
+  SUPPORTED_CONVERTER_OUTPUT_FORMATS,
+  SUPPORTED_IMAGE_MIME_TYPES,
+  validateDimensions,
+  resolveDimensionChange,
+  createDefaultCropRect,
+  applyCropAndResize,
+  validateIndiaDocument,
+  resizeBatch,
+  createResizedZipArchive,
+  INDIA_DOCUMENT_PRESETS,
+  isResizedItem,
   type CompressionFormat,
   type CompressedItem,
   type BatchItemInput,
   type PngOptimizationLevel,
+  type ConversionFormat,
+  type ConvertedItem,
+  type CropRect,
+  type IndiaDocumentSpec,
+  type ResizedItem,
   type SupportedCanvasOutputType,
 } from "@/lib/image";
-
-type Out = { name: string; before: number; blob: Blob; url: string };
 
 interface ProcessedItem extends CompressedItem {
   originalUrl: string;
@@ -634,248 +658,1654 @@ export function ImageCompressor() {
   );
 }
 
-/* ---------- Image Resizer ---------- */
-export function ImageResizer() {
+/* ---------- Image Resizer & Cropper ---------- */
+type ResizerMode = "single" | "india" | "batch";
 
+interface SingleResizerOutput {
+  blob: Blob;
+  url: string;
+  q: number;
+  scale: number;
+  hits: boolean;
+  width: number;
+  height: number;
+}
+
+interface BatchUiItem {
+  id: string;
+  file: File;
+  originalUrl: string;
+  resizedUrl?: string;
+  result?: ResizedItem;
+  error?: string;
+}
+
+function revokeBatchItemUrls(items: BatchUiItem[], includeOriginal = true) {
+  for (const item of items) {
+    if (includeOriginal && item.originalUrl) {
+      URL.revokeObjectURL(item.originalUrl);
+    }
+    if (item.resizedUrl) {
+      URL.revokeObjectURL(item.resizedUrl);
+    }
+  }
+}
+
+export function ImageResizer() {
+  const [mode, setMode] = useState<ResizerMode>("single");
+
+  // Single Image State
   const [img, setImg] = useState<HTMLCanvasElement | null>(null);
   const [name, setName] = useState("image");
-  const [w, setW] = useState(0); const [h, setH] = useState(0);
+  const [w, setW] = useState(0);
+  const [h, setH] = useState(0);
+  const [wInput, setWInput] = useState("");
+  const [hInput, setHInput] = useState("");
   const [lock, setLock] = useState(true);
   const [sampling, setSampling] = useState(false);
   const [fit, setFit] = useState<"cover" | "contain" | "stretch">("cover");
+  const [format, setFormat] = useState<SupportedCanvasOutputType>("image/jpeg");
   const [kb, setKb] = useState<number | "">("");
-  const [out, setOut] = useState<{ blob: Blob; url: string; q: number; scale: number; hits: boolean } | null>(null);
+  const [crop, setCrop] = useState<CropRect>({ x: 0, y: 0, width: 0, height: 0 });
+  const [cropAspect, setCropAspect] = useState<number | undefined>(undefined);
+  const [showCropper, setShowCropper] = useState(true);
+  const [out, setOut] = useState<SingleResizerOutput | null>(null);
   const [busy, setBusy] = useState(false);
-  const ratio = img ? img.width / img.height : 1;
+  const [dimError, setDimError] = useState<string | null>(null);
+  const [singleError, setSingleError] = useState<string | null>(null);
+
+  // India Document Mode State
+  const [selectedIndiaPreset, setSelectedIndiaPreset] = useState<IndiaDocumentSpec>(
+    INDIA_DOCUMENT_PRESETS[0]!
+  );
+
+  // Batch Resizing State
+  const [batchW, setBatchW] = useState(800);
+  const [batchH, setBatchH] = useState(600);
+  const [batchWInput, setBatchWInput] = useState("800");
+  const [batchHInput, setBatchHInput] = useState("600");
+  const [batchLock, setBatchLock] = useState(false);
+  const [batchRatio, setBatchRatio] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
+  const [batchDimError, setBatchDimError] = useState<string | null>(null);
+  const [batchFit, setBatchFit] = useState<"cover" | "contain" | "stretch">("cover");
+  const [batchFormat, setBatchFormat] = useState<SupportedCanvasOutputType>("image/jpeg");
+  const [batchKb, setBatchKb] = useState<number | "">("");
+  const [batchResults, setBatchResults] = useState<BatchUiItem[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchZipping, setBatchZipping] = useState(false);
+  const [batchZipError, setBatchZipError] = useState<string | null>(null);
+
+  const outRef = useRef<SingleResizerOutput | null>(null);
+  const batchResultsRef = useRef<BatchUiItem[]>([]);
+
+  useEffect(() => {
+    outRef.current = out;
+  }, [out]);
+
+  useEffect(() => {
+    batchResultsRef.current = batchResults;
+  }, [batchResults]);
+
+  // Ensure every generated preview URL is revoked on unmount
+  useEffect(() => {
+    return () => {
+      if (outRef.current?.url) {
+        URL.revokeObjectURL(outRef.current.url);
+      }
+      revokeBatchItemUrls(batchResultsRef.current, true);
+    };
+  }, []);
+
   const target = kb ? Math.max(1, Math.round(kb * 1024)) : 0;
 
-  const draw = (scale = 1) => {
-    if (!img || !w || !h) return null;
-    const W = Math.max(1, Math.round(w * scale)), H = Math.max(1, Math.round(h * scale));
-    const c = document.createElement("canvas"); c.width = W; c.height = H;
-    const ctx = c.getContext("2d")!; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
-    if (fit === "stretch") ctx.drawImage(img, 0, 0, W, H);
-    else {
-      const s = fit === "cover" ? Math.max(W / img.width, H / img.height) : Math.min(W / img.width, H / img.height);
-      const dw = img.width * s, dh = img.height * s;
-      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    }
-    return c;
+  const replaceSingleOutput = (next: SingleResizerOutput | null) => {
+    setOut((prev) => {
+      if (prev?.url) {
+        URL.revokeObjectURL(prev.url);
+      }
+      return next;
+    });
   };
 
-  // Hit the target file size: tune JPEG quality first, and only give up pixels if quality alone can't get there.
-  const make = async () => {
-    const base = draw(); if (!base) return null;
-    const mk = (blob: Blob, q: number, scale: number, hits: boolean) => ({ blob, url: URL.createObjectURL(blob), q, scale, hits });
-    if (!target) return mk(await canvasToBlob(base, { type: "image/jpeg", quality: 0.92, backgroundColor: "#ffffff" }), 0.92, 1, true);
-    const cache = new Map<string, Blob>();
+  // Single Image Rendering Function
+  const renderCurrentCrop = (scale = 1) => {
+    const dimCheck = validateDimensions(w, h);
+    if (!img || !dimCheck.valid) return null;
+    const destW = Math.max(1, Math.round(dimCheck.width * scale));
+    const destH = Math.max(1, Math.round(dimCheck.height * scale));
+    const scaledDimCheck = validateDimensions(destW, destH);
+    if (!scaledDimCheck.valid) return null;
+
+    const currentCrop =
+      crop.width > 0 && crop.height > 0
+        ? crop
+        : createDefaultCropRect(img.width, img.height, dimCheck.width / dimCheck.height);
+
+    return applyCropAndResize(img, currentCrop, scaledDimCheck.width, scaledDimCheck.height, {
+      fit,
+      backgroundColor: format === "image/jpeg" ? "#ffffff" : null,
+    });
+  };
+
+  const makeSingleOutput = async (): Promise<SingleResizerOutput | null> => {
+    const dimCheck = validateDimensions(w, h);
+    if (!img || !dimCheck.valid) return null;
+
+    const base = renderCurrentCrop();
+    if (!base) return null;
+
+    const mk = (
+      blob: Blob,
+      q: number,
+      scale: number,
+      hits: boolean,
+      width: number,
+      height: number
+    ): SingleResizerOutput => ({
+      blob,
+      url: URL.createObjectURL(blob),
+      q,
+      scale,
+      hits,
+      width,
+      height,
+    });
+
+    if (!target) {
+      const b = await canvasToBlob(base, {
+        type: format,
+        quality: 0.92,
+        backgroundColor: format === "image/jpeg" ? "#ffffff" : null,
+      });
+      return mk(b, 0.92, 1, true, base.width, base.height);
+    }
+
+    const cache = new Map<string, { size: number; blob: Blob; width: number; height: number }>();
     const encode = async (q: number, scale: number) => {
       const key = `${q}|${scale}`;
-      let blob = cache.get(key);
-      if (!blob) {
-        blob = await canvasToBlob(scale === 1 ? base : draw(scale)!, {
-          type: "image/jpeg",
+      let cached = cache.get(key);
+      if (!cached) {
+        const scaledCanvas = scale === 1 ? base : renderCurrentCrop(scale);
+        if (!scaledCanvas) {
+          throw new Error("Invalid output dimensions during size optimization.");
+        }
+        const blob = await canvasToBlob(scaledCanvas, {
+          type: format,
           quality: q,
-          backgroundColor: "#ffffff",
+          backgroundColor: format === "image/jpeg" ? "#ffffff" : null,
         });
-        cache.set(key, blob);
+        cached = {
+          size: blob.size,
+          blob,
+          width: scaledCanvas.width,
+          height: scaledCanvas.height,
+        };
+        cache.set(key, cached);
       }
-      return { size: blob.size, blob };
+      return cached;
     };
-    const fit = await fitToTarget(encode, target);
-    return mk((await encode(fit.q, fit.scale)).blob, fit.q, fit.scale, fit.hits);
+
+    const fitRes = await fitToTarget(encode, target);
+    const final = await encode(fitRes.q, fitRes.scale);
+    return mk(final.blob, fitRes.q, fitRes.scale, fitRes.hits, final.width, final.height);
   };
 
   useEffect(() => {
-    if (!img || !w || !h) return;
+    const dimCheck = validateDimensions(w, h);
+    if (!img || !dimCheck.valid || dimError) {
+      setBusy(false);
+      replaceSingleOutput(null);
+      return;
+    }
     let alive = true;
     const t = setTimeout(() => {
       setBusy(true);
-      make().then((r) => {
-        if (!alive) { if (r) URL.revokeObjectURL(r.url); return; }
-        setOut((prev) => { if (prev) URL.revokeObjectURL(prev.url); return r; });
-        setBusy(false);
-      });
-    }, 250);
-    return () => { alive = false; clearTimeout(t); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [img, w, h, fit, kb]);
+      setSingleError(null);
+      makeSingleOutput()
+        .then((r) => {
+          if (!alive) {
+            if (r?.url) URL.revokeObjectURL(r.url);
+            return;
+          }
+          replaceSingleOutput(r);
+        })
+        .catch((err) => {
+          if (!alive) return;
+          setSingleError(err instanceof Error ? err.message : "Failed to process image.");
+          replaceSingleOutput(null);
+        })
+        .finally(() => {
+          if (alive) setBusy(false);
+        });
+    }, 200);
 
-  const pick = async (f: File) => {
-    const bitmap = await decodeImage(f);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [img, w, h, fit, format, kb, crop, dimError]);
+
+  const resetSingleImage = () => {
+    setImg(null);
+    setSingleError(null);
+    setDimError(null);
+    replaceSingleOutput(null);
+  };
+
+  const pickSingle = async (f: File) => {
+    setSingleError(null);
     try {
-      const orientedCanvas = correctImageOrientation(bitmap);
-      setImg(orientedCanvas);
-      setName(baseName(f.name));
-      setW(orientedCanvas.width);
-      setH(orientedCanvas.height);
-    } finally {
-      bitmap.close();
+      const bitmap = await decodeImage(f);
+      try {
+        const orientedCanvas = correctImageOrientation(bitmap);
+        setImg(orientedCanvas);
+        setName(baseName(f.name));
+        const initW = orientedCanvas.width;
+        const initH = orientedCanvas.height;
+        setW(initW);
+        setH(initH);
+        setWInput(String(initW));
+        setHInput(String(initH));
+        setCrop(createDefaultCropRect(initW, initH));
+        setDimError(null);
+      } finally {
+        bitmap.close();
+      }
+    } catch (err) {
+      setSingleError(err instanceof Error ? err.message : "Failed to decode image.");
     }
   };
+
+  // Dimensions Handlers
+  const handleWidthChange = (valStr: string) => {
+    setWInput(valStr);
+    const res = resolveDimensionChange(
+      valStr,
+      h,
+      img?.width || 1,
+      img?.height || 1,
+      lock,
+      "w"
+    );
+    if (!res.valid) {
+      setDimError(res.error || "Invalid dimensions.");
+      return;
+    }
+    setDimError(null);
+    setW(res.width);
+    setH(res.height);
+    if (lock) {
+      setHInput(String(res.height));
+    }
+  };
+
+  const handleHeightChange = (valStr: string) => {
+    setHInput(valStr);
+    const res = resolveDimensionChange(
+      valStr,
+      w,
+      img?.width || 1,
+      img?.height || 1,
+      lock,
+      "h"
+    );
+    if (!res.valid) {
+      setDimError(res.error || "Invalid dimensions.");
+      return;
+    }
+    setDimError(null);
+    setW(res.width);
+    setH(res.height);
+    if (lock) {
+      setWInput(String(res.width));
+    }
+  };
+
+  // Preset Selection Handlers
+  const applyPreset = (p: Preset) => {
+    const dimCheck = validateDimensions(p.w, p.h);
+    setW(dimCheck.width);
+    setH(dimCheck.height);
+    setWInput(String(dimCheck.width));
+    setHInput(String(dimCheck.height));
+    setKb(p.kb ?? "");
+    setLock(false);
+    setCropAspect(dimCheck.width / dimCheck.height);
+    if (img) {
+      setCrop(createDefaultCropRect(img.width, img.height, dimCheck.width / dimCheck.height));
+    }
+    setDimError(dimCheck.valid ? null : dimCheck.error || "Invalid preset dimensions.");
+  };
+
+  const applyIndiaPreset = (spec: IndiaDocumentSpec) => {
+    setSelectedIndiaPreset(spec);
+    setW(spec.width);
+    setH(spec.height);
+    setWInput(String(spec.width));
+    setHInput(String(spec.height));
+    setKb(spec.maxKb ?? "");
+    setLock(false);
+    setFormat(spec.format || "image/jpeg");
+    setCropAspect(spec.width / spec.height);
+    if (img) {
+      setCrop(createDefaultCropRect(img.width, img.height, spec.width / spec.height));
+    }
+    setDimError(null);
+  };
+
+  // Batch Helpers
+  const clearStaleBatchOutputs = () => {
+    setBatchResults((prev) => {
+      const hasStale = prev.some((it) => Boolean(it.resizedUrl || it.result || it.error));
+      if (!hasStale) return prev;
+      revokeBatchItemUrls(prev, false);
+      return prev.map((it) => ({
+        ...it,
+        resizedUrl: undefined,
+        result: undefined,
+        error: undefined,
+      }));
+    });
+    setBatchZipError(null);
+  };
+
+  const handleBatchWidthChange = (valStr: string) => {
+    setBatchWInput(valStr);
+    clearStaleBatchOutputs();
+    const res = resolveDimensionChange(
+      valStr,
+      batchH,
+      batchRatio.w,
+      batchRatio.h,
+      batchLock,
+      "w"
+    );
+    if (!res.valid) {
+      setBatchDimError(res.error || "Invalid dimensions.");
+      return;
+    }
+    setBatchDimError(null);
+    setBatchW(res.width);
+    setBatchH(res.height);
+    if (batchLock) {
+      setBatchHInput(String(res.height));
+    }
+  };
+
+  const handleBatchHeightChange = (valStr: string) => {
+    setBatchHInput(valStr);
+    clearStaleBatchOutputs();
+    const res = resolveDimensionChange(
+      valStr,
+      batchW,
+      batchRatio.w,
+      batchRatio.h,
+      batchLock,
+      "h"
+    );
+    if (!res.valid) {
+      setBatchDimError(res.error || "Invalid dimensions.");
+      return;
+    }
+    setBatchDimError(null);
+    setBatchW(res.width);
+    setBatchH(res.height);
+    if (batchLock) {
+      setBatchWInput(String(res.width));
+    }
+  };
+
+  const handleBatchLockToggle = (checked: boolean) => {
+    setBatchLock(checked);
+    if (checked && batchW > 0 && batchH > 0) {
+      setBatchRatio({ w: batchW, h: batchH });
+    }
+  };
+
+  // Batch Handlers
+  const handleBatchFiles = (newFiles: File[]) => {
+    if (newFiles.length === 0) return;
+    revokeBatchItemUrls(batchResultsRef.current, true);
+    setBatchResults(
+      newFiles.map((file, idx) => ({
+        id: `batch-${Date.now()}-${idx}`,
+        file,
+        originalUrl: URL.createObjectURL(file),
+      }))
+    );
+    setBatchZipError(null);
+  };
+
+  const runBatchResize = async () => {
+    if (batchResults.length === 0) return;
+    const dimCheck = validateDimensions(batchW, batchH);
+    if (!dimCheck.valid || batchDimError) {
+      setBatchDimError(dimCheck.error || batchDimError || "Invalid batch dimensions.");
+      return;
+    }
+
+    setBatchBusy(true);
+    setBatchZipError(null);
+
+    // Revoke and clear stale previous outputs before starting new run
+    const currentSnapshot = batchResultsRef.current;
+    revokeBatchItemUrls(currentSnapshot, false);
+    setBatchResults(
+      currentSnapshot.map((it) => ({
+        ...it,
+        resizedUrl: undefined,
+        result: undefined,
+        error: undefined,
+      }))
+    );
+
+    try {
+      const inputs = currentSnapshot.map((item) => ({
+        file: item.file,
+        id: item.id,
+        customDimensions: { w: dimCheck.width, h: dimCheck.height },
+        fit: batchFit,
+        kb: batchKb,
+        format: batchFormat,
+      }));
+
+      const results = await resizeBatch(inputs, {
+        width: dimCheck.width,
+        height: dimCheck.height,
+        fit: batchFit,
+        kb: batchKb,
+        format: batchFormat,
+      });
+
+      setBatchResults((prev) =>
+        prev.map((it, idx) => {
+          const res = results[idx];
+          if (!res || !isResizedItem(res)) {
+            return {
+              ...it,
+              resizedUrl: undefined,
+              result: undefined,
+              error: res?.error || "Failed to resize image.",
+            };
+          }
+          return {
+            ...it,
+            resizedUrl: URL.createObjectURL(res.blob),
+            result: res,
+            error: undefined,
+          };
+        })
+      );
+    } catch (err) {
+      setBatchZipError(err instanceof Error ? err.message : "Batch resizing failed.");
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleDownloadBatchZip = async () => {
+    const successfulItems = batchResults
+      .map((it) => it.result)
+      .filter((res): res is ResizedItem => Boolean(res));
+
+    if (successfulItems.length === 0) return;
+    setBatchZipping(true);
+    setBatchZipError(null);
+
+    try {
+      const zipBlob = await createResizedZipArchive(successfulItems);
+      downloadBlob(zipBlob, "resized-images.zip");
+    } catch (err) {
+      setBatchZipError(err instanceof Error ? err.message : "Failed to create ZIP archive.");
+    } finally {
+      setBatchZipping(false);
+    }
+  };
+
+  // India Document Validation (uses actual exported dimensions and byte size)
+  const indiaValidation = validateIndiaDocument(
+    selectedIndiaPreset,
+    out ? out.width : 0,
+    out ? out.height : 0,
+    out ? out.blob.size : 0,
+    format
+  );
+
   return (
     <Panel>
-      {!img ? (
-        <Dropzone accept="image/*" label="Drop an image to resize or crop" onFiles={async ([f]) => { if (f) await pick(f); }}
-          sample={{ label: "Try a sample passport photo", busy: sampling, onPick: async () => { setSampling(true); await pick(await loadSample("portrait")); setSampling(false); } }} />
-      ) : (
-        <>
-          <PresetPicker w={w} h={h} kb={kb} onPick={(p) => { setW(p.w); setH(p.h); setKb(p.kb ?? ""); setLock(false); }} />
-          <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+      {/* Mode Navigation Tabs */}
+      <div className="mb-4 flex flex-wrap gap-2 border-b border-[#D6CCB5]/60 pb-3">
+        <button
+          type="button"
+          onClick={() => setMode("single")}
+          className={`flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${mode === "single"
+            ? "bg-[#000000] text-[#FFFFFF] shadow-xs"
+            : "border border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740] hover:border-[#7895B2] hover:text-[#000000]"
+            }`}
+        >
+          <Crop className="h-4 w-4" aria-hidden="true" />
+          Single Image &amp; Crop
+        </button>
 
-            <div className="grid content-start gap-3">
-              <div className="grid-dots flex min-h-64 items-center justify-center rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
-                {out ? <img src={out.url} alt="Preview" className="max-h-96 max-w-full rounded-lg border border-[#D6CCB5] shadow-sm" /> : <div className="h-40 w-40 rounded-lg bg-[#E8DFCA]" />}
-              </div>
-              <div
-                aria-live="polite"
-                className={`rounded-2xl border p-4 text-sm ${out && !out.hits
-                  ? "border-[#D95338]/35 bg-[#D95338]/10 text-[#9F2D18]"
-                  : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
-                  }`}
-              >
-                {busy ? (
-                  <p className="flex items-center gap-2 font-semibold text-[#000000]"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Matching your target size…</p>
-                ) : out ? (
-                  <>
-                    <p className="flex flex-wrap items-center gap-2 font-semibold tabular-nums">
-                      {out.hits ? <Check className="h-4 w-4 text-[#000000]" aria-hidden="true" /> : <AlertTriangle className="h-4 w-4 text-[#9F2D18]" aria-hidden="true" />}
-                      {fmtBytes(out.blob.size)}
-                      {target ? (out.hits ? <span className="text-[#4A4740]">— under your {kb} KB target</span> : <span className="text-[#9F2D18]">— still above your {kb} KB target</span>) : <span className="text-[#4A4740]">— no target set</span>}
-                    </p>
-                    <p className={`mt-1 tabular-nums ${!out.hits ? "text-[#9F2D18]" : "text-[#4A4740]"}`}>
-                      Quality {Math.round(out.q * 100)}%
-                      {out.scale < 1 ? ` · output ${Math.round(w * out.scale)}×${Math.round(h * out.scale)} px to fit the target` : target ? " · full size kept" : ""}
-                      {out.q < 0.25 ? " · it will look soft — a looser target stays sharper" : ""}
-                      {target && !out.hits ? " · try a smaller width/height or a looser target" : ""}
-                    </p>
-                  </>
-                ) : null}
-              </div>
-            </div>
-            <div className="grid content-start gap-4">
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Width px"><input className={inputCls} type="number" value={w} onChange={(e) => { const v = +e.target.value; setW(v); if (lock) setH(Math.round(v / ratio)); }} /></Field>
-                <Field label="Height px"><input className={inputCls} type="number" value={h} onChange={(e) => { const v = +e.target.value; setH(v); if (lock) setW(Math.round(v * ratio)); }} /></Field>
-              </div>
-              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[#000000]"><input type="checkbox" checked={lock} onChange={(e) => setLock(e.target.checked)} className="accent-[#000000]" /> Lock aspect ratio</label>
-              <Field label="Fit">
-                <select className={inputCls} value={fit} onChange={(e) => setFit(e.target.value as typeof fit)}>
-                  <option value="cover">Crop to fill</option><option value="contain">Fit inside (white bars)</option><option value="stretch">Stretch</option>
-                </select>
-              </Field>
-              <Field label="Target file size (KB)" hint="Tell us the portal's limit — we tune quality, then pixels, to land under it.">
-                <div className="grid gap-2">
-                  <input className={inputCls} type="number" min={1} value={kb} onChange={(e) => setKb(e.target.value ? +e.target.value : "")} placeholder="e.g. 20" />
-                  <div className="flex flex-wrap gap-1.5">
-                    {[10, 20, 50, 100, 200].map((v) => (
+        <button
+          type="button"
+          onClick={() => {
+            setMode("india");
+            applyIndiaPreset(selectedIndiaPreset);
+          }}
+          className={`flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${mode === "india"
+            ? "bg-[#000000] text-[#FFFFFF] shadow-xs"
+            : "border border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740] hover:border-[#7895B2] hover:text-[#000000]"
+            }`}
+        >
+          <span aria-hidden="true">🇮🇳</span>
+          India Document Photo &amp; Signature
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMode("batch")}
+          className={`flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${mode === "batch"
+            ? "bg-[#000000] text-[#FFFFFF] shadow-xs"
+            : "border border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740] hover:border-[#7895B2] hover:text-[#000000]"
+            }`}
+        >
+          <Layers className="h-4 w-4" aria-hidden="true" />
+          Batch Resizer
+        </button>
+      </div>
+
+      {/* ==================================================================== */}
+      {/* MODE 1: SINGLE IMAGE & CROP                                         */}
+      {/* ==================================================================== */}
+      {mode === "single" && (
+        <>
+          <ErrorNote msg={singleError} />
+          {!img ? (
+            <Dropzone
+              accept="image/*"
+              label="Drop an image to resize or crop"
+              onFiles={async ([f]) => {
+                if (f) await pickSingle(f);
+              }}
+              sample={{
+                label: "Try a sample passport photo",
+                busy: sampling,
+                onPick: async () => {
+                  setSampling(true);
+                  try {
+                    await pickSingle(await loadSample("portrait"));
+                  } catch (err) {
+                    setSingleError(err instanceof Error ? err.message : "Failed to load sample image.");
+                  } finally {
+                    setSampling(false);
+                  }
+                },
+              }}
+            />
+          ) : (
+            <div className="grid gap-6">
+              <PresetPicker w={w} h={h} kb={kb} onPick={applyPreset} />
+
+              <div className="grid gap-6 lg:grid-cols-[1.2fr_340px]">
+                {/* Visual Workspace: Interactive Cropper & Preview */}
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
                       <button
-                        key={v}
                         type="button"
-                        aria-pressed={kb === v}
-                        onClick={() => setKb(v)}
-                        className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${kb === v
+                        onClick={() => setShowCropper(!showCropper)}
+                        className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${showCropper
                           ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-                          : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
+                          : "border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740] hover:border-[#7895B2] hover:text-[#000000]"
                           }`}
                       >
-                        ≤ {v} KB
+                        {showCropper ? "Hide Interactive Crop" : "Adjust Interactive Crop"}
                       </button>
-                    ))}
-                    {kb !== "" && (
-                      <button
-                        type="button"
-                        onClick={() => setKb("")}
-                        className="cursor-pointer rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1 text-xs font-semibold text-[#4A4740] transition-colors hover:border-[#000000]/40 hover:text-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
-                      >
-                        No target
-                      </button>
+                    </div>
+
+                    {showCropper && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-[11px] font-semibold text-[#4A4740] mr-1">Aspect:</span>
+                        {[
+                          { label: "Free", aspect: undefined },
+                          { label: "1:1", aspect: 1 },
+                          { label: "4:3", aspect: 4 / 3 },
+                          { label: "16:9", aspect: 16 / 9 },
+                          { label: "3:2", aspect: 3 / 2 },
+                          { label: "35:45", aspect: 35 / 45 },
+                        ].map((btn) => (
+                          <button
+                            key={btn.label}
+                            type="button"
+                            onClick={() => {
+                              setCropAspect(btn.aspect);
+                              if (img) setCrop(createDefaultCropRect(img.width, img.height, btn.aspect));
+                            }}
+                            className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors ${cropAspect === btn.aspect
+                              ? "border-[#000000] bg-[#E8DFCA]/60 text-[#000000]"
+                              : "border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740] hover:border-[#7895B2]"
+                              }`}
+                          >
+                            {btn.label}
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </div>
+
+                  {/* Interactive Crop UI */}
+                  {showCropper && (
+                    <InteractiveCropper
+                      canvas={img}
+                      crop={crop}
+                      onChange={setCrop}
+                      aspectRatio={cropAspect}
+                      onReset={() => setCrop(createDefaultCropRect(img.width, img.height, cropAspect))}
+                    />
+                  )}
+
+                  {/* Live Rendered Output Preview */}
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between text-xs font-semibold text-[#4A4740]">
+                      <span>Live Crop &amp; Resize Preview</span>
+                      <span className="tabular-nums">
+                        Output: {out ? `${out.width} × ${out.height}` : `${w} × ${h}`} px
+                      </span>
+                    </div>
+
+                    <div className="grid-dots flex min-h-64 items-center justify-center rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
+                      {out ? (
+                        <img
+                          src={out.url}
+                          alt="Cropped & Resized Preview"
+                          className="max-h-96 max-w-full rounded-lg border border-[#D6CCB5] shadow-sm"
+                        />
+                      ) : (
+                        <div className="h-40 w-40 rounded-lg bg-[#E8DFCA]" />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Status & Size Matcher Note */}
+                  <div
+                    aria-live="polite"
+                    className={`rounded-2xl border p-4 text-sm ${out && !out.hits
+                      ? "border-[#D95338]/35 bg-[#D95338]/10 text-[#9F2D18]"
+                      : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
+                      }`}
+                  >
+                    {busy ? (
+                      <p className="flex items-center gap-2 font-semibold text-[#000000]">
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        Matching your target size…
+                      </p>
+                    ) : out ? (
+                      <>
+                        <p className="flex flex-wrap items-center gap-2 font-semibold tabular-nums">
+                          {out.hits ? (
+                            <Check className="h-4 w-4 text-[#000000]" aria-hidden="true" />
+                          ) : (
+                            <AlertTriangle className="h-4 w-4 text-[#9F2D18]" aria-hidden="true" />
+                          )}
+                          {fmtBytes(out.blob.size)}
+                          {target ? (
+                            out.hits ? (
+                              <span className="text-[#4A4740]">— under your {kb} KB target</span>
+                            ) : (
+                              <span className="text-[#9F2D18]">— still above your {kb} KB target</span>
+                            )
+                          ) : (
+                            <span className="text-[#4A4740]">— no target set</span>
+                          )}
+                        </p>
+                        <p className={`mt-1 tabular-nums ${!out.hits ? "text-[#9F2D18]" : "text-[#4A4740]"}`}>
+                          Quality {Math.round(out.q * 100)}%
+                          {out.scale < 1
+                            ? ` · output ${Math.round(w * out.scale)}×${Math.round(h * out.scale)} px to fit the target`
+                            : target
+                              ? " · full size kept"
+                              : ""}
+                        </p>
+                      </>
+                    ) : null}
+                  </div>
                 </div>
-              </Field>
-              <div className="flex flex-wrap gap-2">
-                <DownloadBtn onClick={() => out && downloadBlob(out.blob, `${name}-${w}x${h}.jpg`)}>Download {out ? fmtBytes(out.blob.size) : ""}</DownloadBtn>
-                <Btn variant="ghost" onClick={() => setImg(null)}>New image</Btn>
+
+                {/* Right Control Sidebar */}
+                <div className="grid content-start gap-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Width px">
+                      <input
+                        className={inputCls}
+                        type="number"
+                        min={1}
+                        max={16384}
+                        value={wInput}
+                        onChange={(e) => handleWidthChange(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="Height px">
+                      <input
+                        className={inputCls}
+                        type="number"
+                        min={1}
+                        max={16384}
+                        value={hInput}
+                        onChange={(e) => handleHeightChange(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+
+                  {dimError && (
+                    <p role="alert" className="text-xs font-semibold text-[#9F2D18]">{dimError}</p>
+                  )}
+
+                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[#000000]">
+                    <input
+                      type="checkbox"
+                      checked={lock}
+                      onChange={(e) => setLock(e.target.checked)}
+                      className="accent-[#000000]"
+                    />
+                    Lock aspect ratio
+                  </label>
+
+                  <Field label="Fit Mode">
+                    <select
+                      className={inputCls}
+                      value={fit}
+                      onChange={(e) => setFit(e.target.value as typeof fit)}
+                    >
+                      <option value="cover">Crop to fill</option>
+                      <option value="contain">Fit inside (white bars)</option>
+                      <option value="stretch">Stretch</option>
+                    </select>
+                  </Field>
+
+                  <Field label="Output Format">
+                    <select
+                      className={inputCls}
+                      value={format}
+                      onChange={(e) => setFormat(e.target.value as SupportedCanvasOutputType)}
+                    >
+                      <option value="image/jpeg">JPG</option>
+                      <option value="image/png">PNG</option>
+                      <option value="image/webp">WebP</option>
+                    </select>
+                  </Field>
+
+                  <Field
+                    label="Target file size (KB)"
+                    hint="Tune quality and dimensions to guarantee the file stays under portal caps."
+                  >
+                    <div className="grid gap-2">
+                      <input
+                        className={inputCls}
+                        type="number"
+                        min={1}
+                        value={kb}
+                        onChange={(e) => setKb(e.target.value ? +e.target.value : "")}
+                        placeholder="e.g. 50"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {[10, 20, 50, 100, 200].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            aria-pressed={kb === v}
+                            onClick={() => setKb(v)}
+                            className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold tabular-nums transition-colors ${kb === v
+                              ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                              : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
+                              }`}
+                          >
+                            ≤ {v} KB
+                          </button>
+                        ))}
+                        {kb !== "" && (
+                          <button
+                            type="button"
+                            onClick={() => setKb("")}
+                            className="cursor-pointer rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1 text-xs font-semibold text-[#4A4740] hover:border-[#000000]/40"
+                          >
+                            No target
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </Field>
+
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    <Btn
+                      disabled={!out || Boolean(dimError)}
+                      onClick={() => {
+                        if (out && !dimError) {
+                          downloadBlob(out.blob, `${name}-${out.width}x${out.height}.${extFor(format)}`);
+                        }
+                      }}
+                    >
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                      Download {out ? fmtBytes(out.blob.size) : ""}
+                    </Btn>
+                    <Btn variant="ghost" onClick={resetSingleImage}>
+                      New image
+                    </Btn>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </>
       )}
 
+      {/* ==================================================================== */}
+      {/* MODE 2: INDIA DOCUMENT PHOTO & SIGNATURE                             */}
+      {/* ==================================================================== */}
+      {mode === "india" && (
+        <div className="grid gap-6">
+          <ErrorNote msg={singleError} />
+          <div className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
+            <div className="mb-3 flex items-center gap-2 border-b border-[#D6CCB5]/60 pb-2">
+              <span className="text-xl">🇮🇳</span>
+              <div>
+                <h3 className="text-sm font-bold text-[#000000]">
+                  Indian Document Photo &amp; Signature Standards
+                </h3>
+                <p className="text-xs text-[#4A4740]">
+                  Presets for Indian ID and exam portals, clearly labeled as portal-verified, live-capture, physical print reference, or unverified.
+                </p>
+              </div>
+            </div>
+
+            {/* Presets Grouping */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <p className="mb-1.5 text-xs font-bold uppercase tracking-wider text-[#4A4740]">
+                  Photos (Govt IDs &amp; Competitive Exams)
+                </p>
+                <div className="grid gap-1.5">
+                  {INDIA_DOCUMENT_PRESETS.filter((p) => p.type === "photo").map((spec) => {
+                    const active = selectedIndiaPreset.id === spec.id;
+                    return (
+                      <button
+                        key={spec.id}
+                        type="button"
+                        onClick={() => applyIndiaPreset(spec)}
+                        className={`flex cursor-pointer items-center justify-between rounded-xl border p-2.5 text-left text-xs transition-colors ${active
+                          ? "border-[#000000] bg-[#E8DFCA]/60 font-semibold text-[#000000] shadow-xs"
+                          : "border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740] hover:border-[#7895B2] hover:text-[#000000]"
+                          }`}
+                      >
+                        <span>{spec.title}</span>
+                        <span className="tabular-nums font-mono text-[11px] text-[#4A4740]">
+                          {spec.width}×{spec.height} px
+                          {spec.maxKb ? ` · ≤${spec.maxKb}KB` : ""}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-xs font-bold uppercase tracking-wider text-[#4A4740]">
+                  Signatures (Exams &amp; Driving Licence)
+                </p>
+                <div className="grid gap-1.5">
+                  {INDIA_DOCUMENT_PRESETS.filter((p) => p.type === "signature").map((spec) => {
+                    const active = selectedIndiaPreset.id === spec.id;
+                    return (
+                      <button
+                        key={spec.id}
+                        type="button"
+                        onClick={() => applyIndiaPreset(spec)}
+                        className={`flex cursor-pointer items-center justify-between rounded-xl border p-2.5 text-left text-xs transition-colors ${active
+                          ? "border-[#000000] bg-[#E8DFCA]/60 font-semibold text-[#000000] shadow-xs"
+                          : "border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740] hover:border-[#7895B2] hover:text-[#000000]"
+                          }`}
+                      >
+                        <span>{spec.title}</span>
+                        <span className="tabular-nums font-mono text-[11px] text-[#4A4740]">
+                          {spec.width}×{spec.height} px
+                          {spec.maxKb ? ` · ≤${spec.maxKb}KB` : ""}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {!img ? (
+            <Dropzone
+              accept="image/*"
+              label={`Drop your ${selectedIndiaPreset.type === "photo" ? "photograph" : "signature"} to format for ${selectedIndiaPreset.title}`}
+              onFiles={async ([f]) => {
+                if (f) await pickSingle(f);
+              }}
+              sample={{
+                label: "Try a sample portrait photo",
+                busy: sampling,
+                onPick: async () => {
+                  setSampling(true);
+                  try {
+                    await pickSingle(await loadSample("portrait"));
+                  } catch (err) {
+                    setSingleError(err instanceof Error ? err.message : "Failed to load sample image.");
+                  } finally {
+                    setSampling(false);
+                  }
+                },
+              }}
+            />
+          ) : (
+            <div className="grid gap-6 lg:grid-cols-[1.2fr_340px]">
+              <div className="flex flex-col gap-4">
+                <InteractiveCropper
+                  canvas={img}
+                  crop={crop}
+                  onChange={setCrop}
+                  aspectRatio={selectedIndiaPreset.width / selectedIndiaPreset.height}
+                  onReset={() =>
+                    setCrop(
+                      createDefaultCropRect(
+                        img.width,
+                        img.height,
+                        selectedIndiaPreset.width / selectedIndiaPreset.height
+                      )
+                    )
+                  }
+                />
+
+                <div className="flex flex-col gap-2">
+                  <span className="text-xs font-semibold text-[#4A4740]">
+                    Processed Result Preview ({out ? `${out.width} × ${out.height}` : `${w} × ${h}`} px)
+                  </span>
+                  <div className="grid-dots flex min-h-56 items-center justify-center rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
+                    {out ? (
+                      <img
+                        src={out.url}
+                        alt={selectedIndiaPreset.title}
+                        className="max-h-80 max-w-full rounded-lg border border-[#D6CCB5] shadow-sm"
+                      />
+                    ) : (
+                      <div className="h-32 w-32 rounded-lg bg-[#E8DFCA]" />
+                    )}
+                  </div>
+                </div>
+
+                {/* Compliance Verification Card */}
+                <div
+                  aria-live="polite"
+                  className={`rounded-2xl border p-4 text-xs transition-colors ${
+                    indiaValidation.officialComplianceVerified
+                      ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-950"
+                      : indiaValidation.valid
+                        ? "border-amber-600/35 bg-amber-500/10 text-amber-950"
+                        : "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-bold text-sm">
+                    {indiaValidation.officialComplianceVerified ? (
+                      <>
+                        <ShieldCheck className="h-5 w-5 text-emerald-700" aria-hidden="true" />
+                        <span>Official Portal Compliance: Verified</span>
+                      </>
+                    ) : indiaValidation.valid ? (
+                      <>
+                        <AlertTriangle className="h-5 w-5 text-amber-700" aria-hidden="true" />
+                        <span>
+                          {indiaValidation.verificationStatus === "live-capture"
+                            ? "Live Camera Capture Portal (Reference Match Only)"
+                            : indiaValidation.verificationStatus === "physical-print-ref"
+                              ? "Physical / Aspect Reference Matched (Verify Portal Upload Limits)"
+                              : "Unverified Specification (Reference Match Only)"}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="h-5 w-5 text-[#9F2D18]" aria-hidden="true" />
+                        <span>Compliance Action Required</span>
+                      </>
+                    )}
+                  </div>
+
+                  <p className="mt-1 font-medium">{indiaValidation.info}</p>
+
+                  {indiaValidation.errors.map((err, i) => (
+                    <p key={i} className="mt-1 font-semibold text-[#9F2D18]">
+                      • {err}
+                    </p>
+                  ))}
+                  {indiaValidation.warnings.map((warn, i) => (
+                    <p key={i} className="mt-1 text-amber-900">
+                      • {warn}
+                    </p>
+                  ))}
+                </div>
+              </div>
+
+              {/* India Preset Config Sidebar */}
+              <div className="grid content-start gap-4">
+                <div className="rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-3 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-bold text-[#000000]">{selectedIndiaPreset.title}</p>
+                    <span className="shrink-0 rounded-md border border-[#D6CCB5] bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#4A4740]">
+                      {selectedIndiaPreset.verificationStatus === "verified"
+                        ? "Verified"
+                        : selectedIndiaPreset.verificationStatus === "live-capture"
+                          ? "Live Capture"
+                          : selectedIndiaPreset.verificationStatus === "physical-print-ref"
+                            ? "Print Ref"
+                            : "Unverified"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[#4A4740]">
+                    Required: {selectedIndiaPreset.width} × {selectedIndiaPreset.height} px
+                    {selectedIndiaPreset.mm ? ` (${selectedIndiaPreset.mm})` : ""}
+                  </p>
+                  {selectedIndiaPreset.maxKb && (
+                    <p className="text-[#4A4740]">
+                      Limit: {selectedIndiaPreset.minKb ? `${selectedIndiaPreset.minKb}–` : "≤ "}
+                      {selectedIndiaPreset.maxKb} KB
+                    </p>
+                  )}
+                  {selectedIndiaPreset.note && (
+                    <p className="mt-1 text-[11px] text-[#537190] font-medium">
+                      Note: {selectedIndiaPreset.note}
+                    </p>
+                  )}
+                  {selectedIndiaPreset.sourceUrl && (
+                    <p className="mt-1 truncate text-[10px] text-[#4A4740]">
+                      Source: {selectedIndiaPreset.sourceUrl}
+                      {selectedIndiaPreset.verifiedDate ? ` · Checked ${selectedIndiaPreset.verifiedDate}` : ""}
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Width px">
+                    <input className={inputCls} type="number" readOnly value={w} />
+                  </Field>
+                  <Field label="Height px">
+                    <input className={inputCls} type="number" readOnly value={h} />
+                  </Field>
+                </div>
+
+                <Field label="File Format">
+                  <select
+                    className={inputCls}
+                    value={format}
+                    onChange={(e) => setFormat(e.target.value as SupportedCanvasOutputType)}
+                  >
+                    <option value="image/jpeg">JPG / JPEG (Standard for all Indian portals)</option>
+                    <option value="image/png">PNG</option>
+                  </select>
+                </Field>
+
+                <Field label="Target File Size Limit (KB)">
+                  <input
+                    className={inputCls}
+                    type="number"
+                    value={kb}
+                    onChange={(e) => setKb(e.target.value ? +e.target.value : "")}
+                  />
+                </Field>
+
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <Btn
+                    disabled={!out}
+                    onClick={() => {
+                      if (out) {
+                        downloadBlob(
+                          out.blob,
+                          `${selectedIndiaPreset.id}-${out.width}x${out.height}.${extFor(format)}`
+                        );
+                      }
+                    }}
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    Download {out ? fmtBytes(out.blob.size) : ""}
+                  </Btn>
+                  <Btn variant="ghost" onClick={resetSingleImage}>
+                    New image
+                  </Btn>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* MODE 3: BATCH RESIZER                                               */}
+      {/* ==================================================================== */}
+      {mode === "batch" && (
+        <div className="grid gap-6">
+          <Dropzone
+            accept="image/*"
+            multiple
+            label="Drop multiple images to batch resize"
+            onFiles={handleBatchFiles}
+            sample={{
+              label: "Try a sample portrait photo",
+              busy: sampling,
+              onPick: async () => {
+                setSampling(true);
+                try {
+                  const s = await loadSample("portrait");
+                  handleBatchFiles([s]);
+                } catch (err) {
+                  setBatchZipError(err instanceof Error ? err.message : "Failed to load sample image.");
+                } finally {
+                  setSampling(false);
+                }
+              },
+            }}
+          />
+
+          {batchResults.length > 0 && (
+            <div className="grid gap-4">
+              {/* Batch Configuration Bar */}
+              <div className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#D6CCB5]/60 pb-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#4A4740]">
+                    Batch Settings ({batchResults.length} images)
+                  </span>
+                  <Btn busy={batchBusy} disabled={Boolean(batchDimError)} onClick={runBatchResize}>
+                    Resize all ({batchResults.length})
+                  </Btn>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <Field label="Width px">
+                    <input
+                      className={inputCls}
+                      type="number"
+                      min={1}
+                      max={16384}
+                      value={batchWInput}
+                      onChange={(e) => handleBatchWidthChange(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Height px">
+                    <input
+                      className={inputCls}
+                      type="number"
+                      min={1}
+                      max={16384}
+                      value={batchHInput}
+                      onChange={(e) => handleBatchHeightChange(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Fit Mode">
+                    <select
+                      className={inputCls}
+                      value={batchFit}
+                      onChange={(e) => {
+                        setBatchFit(e.target.value as typeof batchFit);
+                        clearStaleBatchOutputs();
+                      }}
+                    >
+                      <option value="cover">Crop to fill</option>
+                      <option value="contain">Fit inside (white bars)</option>
+                      <option value="stretch">Stretch</option>
+                    </select>
+                  </Field>
+                  <Field label="Output Format">
+                    <select
+                      className={inputCls}
+                      value={batchFormat}
+                      onChange={(e) => {
+                        setBatchFormat(e.target.value as SupportedCanvasOutputType);
+                        clearStaleBatchOutputs();
+                      }}
+                    >
+                      <option value="image/jpeg">JPG</option>
+                      <option value="image/png">PNG</option>
+                      <option value="image/webp">WebP</option>
+                    </select>
+                  </Field>
+                </div>
+
+                {batchDimError && (
+                  <p role="alert" className="mt-2 text-xs font-semibold text-[#9F2D18]">
+                    {batchDimError}
+                  </p>
+                )}
+
+                <div className="mt-3 flex flex-wrap items-center gap-4">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#000000]">
+                    <input
+                      type="checkbox"
+                      checked={batchLock}
+                      onChange={(e) => handleBatchLockToggle(e.target.checked)}
+                      className="accent-[#000000]"
+                    />
+                    Lock aspect ratio
+                  </label>
+
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-semibold text-[#4A4740]">Target KB:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      placeholder="Optional"
+                      value={batchKb}
+                      onChange={(e) => {
+                        setBatchKb(e.target.value ? +e.target.value : "");
+                        clearStaleBatchOutputs();
+                      }}
+                      className="w-24 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] px-2 py-1 text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Batch Cards Grid */}
+              <div className="grid gap-3">
+                {batchResults.map((item) => (
+                  <div
+                    key={item.id}
+                    data-testid="resizer-card"
+                    className={`rounded-2xl border p-4 transition-colors ${item.error
+                      ? "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                      : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
+                      }`}
+                  >
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-center gap-3">
+                        {item.originalUrl ? (
+                          <img
+                            src={item.originalUrl}
+                            alt={item.file.name}
+                            className="h-16 w-16 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-16 w-16 items-center justify-center rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] text-xs text-[#4A4740]">
+                            N/A
+                          </div>
+                        )}
+
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-sm text-[#000000]">
+                            {item.file.name}
+                          </p>
+                          <p className="text-xs text-[#4A4740]">
+                            Original: {fmtBytes(item.file.size)}
+                          </p>
+                          {item.result && (
+                            <p
+                              data-testid="resized-name"
+                              className="mt-0.5 truncate text-xs font-semibold text-[#000000]"
+                            >
+                              {item.result.name} · {item.result.resizedWidth} × {item.result.resizedHeight} px ({fmtBytes(item.result.resizedSize)})
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {item.error ? (
+                        <div className="flex items-center gap-2 text-xs font-semibold text-[#9F2D18]">
+                          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{item.error}</span>
+                        </div>
+                      ) : item.result ? (
+                        <div className="flex items-center gap-2">
+                          <DownloadBtn
+                            onClick={() => downloadBlob(item.result!.blob, item.result!.name)}
+                          >
+                            Download
+                          </DownloadBtn>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* ZIP Download Section */}
+              {batchResults.filter((r) => Boolean(r.result)).length > 1 && (
+                <div>
+                  <Btn onClick={handleDownloadBatchZip} busy={batchZipping}>
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    Download all as ZIP ({batchResults.filter((r) => Boolean(r.result)).length} images)
+                  </Btn>
+                </div>
+              )}
+
+              <ErrorNote msg={batchZipError} />
+            </div>
+          )}
+        </div>
+      )}
     </Panel>
   );
 }
 
 /* ---------- Format Converter ---------- */
+type ConverterStatus = "pending" | "converting" | "converted" | "error";
+
+interface ConverterFileItem {
+  id: string;
+  file: File;
+  originalUrl: string;
+  status: ConverterStatus;
+  convertedUrl?: string;
+  output?: ConvertedItem;
+  error?: string;
+}
+
+function revokeConverterItemUrls(items: ConverterFileItem[], includeOriginal = true) {
+  for (const item of items) {
+    if (includeOriginal && item.originalUrl) {
+      URL.revokeObjectURL(item.originalUrl);
+    }
+    if (item.convertedUrl) {
+      URL.revokeObjectURL(item.convertedUrl);
+    }
+  }
+}
+
 export function FormatConverter() {
-  const [files, setFiles] = useState<File[]>([]);
-  const [to, setTo] = useState("image/png");
-  const [out, setOut] = useState<Out[]>([]);
+  const [items, setItems] = useState<ConverterFileItem[]>([]);
+  const [to, setTo] = useState<ConversionFormat>("image/png");
   const [busy, setBusy] = useState(false);
   const [sampling, setSampling] = useState(false);
+  const [zipping, setZipping] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [zipError, setZipError] = useState<string | null>(null);
+
+  const itemsRef = useRef<ConverterFileItem[]>([]);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  useEffect(() => {
+    return () => {
+      revokeConverterItemUrls(itemsRef.current, true);
+    };
+  }, []);
+
+  const handleFiles = (newFiles: File[]) => {
+    if (newFiles.length === 0) return;
+    revokeConverterItemUrls(itemsRef.current, true);
+
+    const created: ConverterFileItem[] = newFiles.map((file, idx) => ({
+      id: `conv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+      file,
+      originalUrl: URL.createObjectURL(file),
+      status: "pending",
+    }));
+
+    setItems(created);
+    setBatchError(null);
+    setZipError(null);
+  };
+
+  const handleClear = () => {
+    revokeConverterItemUrls(itemsRef.current, true);
+    setItems([]);
+    setBatchError(null);
+    setZipError(null);
+  };
+
+  const handleFormatChange = (nextFormat: ConversionFormat) => {
+    if (nextFormat === to) return;
+    setTo(nextFormat);
+    setBatchError(null);
+    setZipError(null);
+
+    // Clear stale outputs so users do not download previous-format conversions
+    setItems((prev) => {
+      if (prev.length === 0) return prev;
+      revokeConverterItemUrls(prev, false);
+      return prev.map((item) => ({
+        ...item,
+        status: "pending",
+        convertedUrl: undefined,
+        output: undefined,
+        error: undefined,
+      }));
+    });
+  };
+
   const run = async () => {
-    setBusy(true); const res: Out[] = [];
-    for (const f of files) {
-      const bitmap = await decodeImage(f);
-      try {
-        const orientedCanvas = correctImageOrientation(bitmap);
-        const blob = await canvasToBlob(orientedCanvas, {
-          type: to as SupportedCanvasOutputType,
-          quality: 0.92,
-          backgroundColor: to === "image/jpeg" ? "#ffffff" : null,
-        });
-        res.push({ name: `${baseName(f.name)}.${extFor(to)}`, before: f.size, blob, url: URL.createObjectURL(blob) });
-      } finally {
-        bitmap.close();
-      }
+    const current = itemsRef.current;
+    if (current.length === 0) return;
+
+    setBusy(true);
+    setBatchError(null);
+    setZipError(null);
+
+    revokeConverterItemUrls(current, false);
+    setItems((prev) =>
+      prev.map((item) => ({
+        ...item,
+        status: "converting",
+        convertedUrl: undefined,
+        output: undefined,
+        error: undefined,
+      }))
+    );
+
+    try {
+      const results = await convertBatch(
+        current.map((item) => ({
+          file: item.file,
+          id: item.id,
+          originalFilename: item.file.name,
+        })),
+        { format: to, quality: 0.92 }
+      );
+
+      setItems((prev) =>
+        prev.map((item, idx) => {
+          const res = results[idx];
+          if (!res || !isConvertedItem(res)) {
+            return {
+              ...item,
+              status: "error",
+              convertedUrl: undefined,
+              output: undefined,
+              error: res?.error || "Failed to convert image.",
+            };
+          }
+
+          return {
+            ...item,
+            status: "converted",
+            convertedUrl: URL.createObjectURL(res.blob),
+            output: res,
+            error: undefined,
+          };
+        })
+      );
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "Format conversion failed.");
+      setItems((prev) =>
+        prev.map((item) =>
+          item.status === "converting"
+            ? {
+                ...item,
+                status: "error",
+                error: err instanceof Error ? err.message : "Failed to convert image.",
+              }
+            : item
+        )
+      );
+    } finally {
+      setBusy(false);
     }
-    setOut(res); setBusy(false);
   };
+
+  const successfulOutputs = items
+    .map((it) => it.output)
+    .filter((out): out is ConvertedItem => Boolean(out));
+
+  const failureCount = items.filter((it) => it.status === "error").length;
+
   const zip = async () => {
-    const z = new JSZip();
-    out.forEach((o) => z.file(o.name, o.blob));
-    downloadBlob(await z.generateAsync({ type: "blob" }), "converted-images.zip");
+    if (successfulOutputs.length === 0) return;
+    setZipping(true);
+    setZipError(null);
+    try {
+      const zipBlob = await createConvertedZipArchive(successfulOutputs);
+      downloadBlob(zipBlob, "converted-images.zip");
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : "Could not create ZIP archive.");
+    } finally {
+      setZipping(false);
+    }
   };
+
   return (
     <Panel>
-      <Dropzone accept="image/*" multiple label="Drop images to convert" onFiles={(f) => { setFiles(f); setOut([]); }}
-        sample={{ label: "Try sample images", busy: sampling, onPick: async () => { setSampling(true); const [a, b] = await Promise.all([loadSample("photo"), loadSample("logo")]); setFiles([a, b]); setOut([]); setSampling(false); } }} />
-      {files.length > 0 && (
+      <Dropzone
+        accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
+        multiple
+        label="Drop JPG, PNG, WebP, AVIF or BMP images to convert"
+        onFiles={handleFiles}
+        sample={{
+          label: "Try sample images",
+          busy: sampling,
+          onPick: async () => {
+            setSampling(true);
+            setBatchError(null);
+            try {
+              const [a, b] = await Promise.all([loadSample("photo"), loadSample("logo")]);
+              handleFiles([a, b]);
+            } catch (err) {
+              setBatchError(err instanceof Error ? err.message : "Could not load sample images.");
+            } finally {
+              setSampling(false);
+            }
+          },
+        }}
+      />
+
+      {items.length > 0 && (
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Convert to">
             <div className="flex gap-2">
-              {["image/png", "image/jpeg", "image/webp"].map((m) => (
+              {SUPPORTED_CONVERTER_OUTPUT_FORMATS.map((m) => (
                 <button
                   key={m}
                   type="button"
                   aria-pressed={to === m}
-                  onClick={() => setTo(m)}
-                  className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${to === m
-                    ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-                    : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
-                    }`}
+                  onClick={() => handleFormatChange(m)}
+                  className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${
+                    to === m
+                      ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                      : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
+                  }`}
                 >
-                  {extFor(m).toUpperCase()}
+                  {getExtensionForFormat(m).toUpperCase()}
                 </button>
               ))}
             </div>
           </Field>
-          <Btn busy={busy} onClick={run}>Convert {files.length} file{files.length > 1 ? "s" : ""}</Btn>
-          {to === "image/jpeg" && <span className="text-xs text-[#4A4740]">JPG has no transparency — transparent areas become white.</span>}
+
+          <Btn busy={busy} onClick={run}>
+            Convert {items.length} file{items.length > 1 ? "s" : ""}
+          </Btn>
+          <Btn variant="ghost" disabled={busy} onClick={handleClear}>
+            Clear
+          </Btn>
+
+          <span className="text-xs text-[#4A4740]">
+            {to === "image/jpeg"
+              ? "JPG does not support transparency — transparent areas become white."
+              : "Preserves existing transparency (opaque inputs remain opaque)."}
+          </span>
         </div>
       )}
-      {out.length > 0 && (
+
+      <ErrorNote msg={batchError} />
+
+      {failureCount > 0 && (
+        <p role="status" className="rounded-2xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-2.5 text-xs font-medium text-[#9F2D18]">
+          {failureCount} file{failureCount > 1 ? "s" : ""} failed to convert. Other valid files were still processed.
+        </p>
+      )}
+
+      {items.length > 0 && (
         <div className="grid gap-3">
-          {out.map((o) => (
-            <div key={o.name} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-3 text-sm">
-              <img src={o.url} alt="" width={48} height={48} className="h-12 w-12 shrink-0 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] object-cover" />
-              <span className="min-w-0 flex-1 truncate font-semibold text-[#000000]">{o.name}</span>
-              <span className="tabular-nums text-[#4A4740]">{fmtBytes(o.blob.size)}</span>
-              <DownloadBtn onClick={() => downloadBlob(o.blob, o.name)}>Save</DownloadBtn>
+          {items.map((item) => (
+            <div
+              key={item.id}
+              data-testid="converter-card"
+              className={`flex flex-wrap items-center gap-3 rounded-2xl border p-3.5 text-sm ${
+                item.status === "error"
+                  ? "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                  : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
+              }`}
+            >
+              {item.convertedUrl ? (
+                <img
+                  src={item.convertedUrl}
+                  alt={`Converted ${item.output?.name ?? item.file.name}`}
+                  width={48}
+                  height={48}
+                  className="h-12 w-12 shrink-0 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] object-cover"
+                />
+              ) : item.originalUrl ? (
+                <img
+                  src={item.originalUrl}
+                  alt={`Source ${item.file.name}`}
+                  width={48}
+                  height={48}
+                  className="h-12 w-12 shrink-0 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] object-cover"
+                />
+              ) : (
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] text-xs text-[#4A4740]">
+                  N/A
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <p data-testid="converted-name" className="truncate font-semibold text-[#000000]">
+                  {item.output ? item.output.name : item.file.name}
+                </p>
+
+                {item.status === "error" ? (
+                  <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-[#9F2D18]">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{item.error}</span>
+                  </p>
+                ) : item.output ? (
+                  <p className="mt-0.5 text-xs tabular-nums text-[#4A4740]">
+                    {fmtBytes(item.output.originalSize)} → <b className="text-[#000000]">{fmtBytes(item.output.convertedSize)}</b> · {item.output.width} × {item.output.height} px · {getExtensionForFormat(item.output.format).toUpperCase()}
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-xs tabular-nums text-[#4A4740]">
+                    {fmtBytes(item.file.size)} · {item.status === "converting" ? "Converting…" : `Ready (${getExtensionForFormat(to).toUpperCase()})`}
+                  </p>
+                )}
+              </div>
+
+              {item.output && (
+                <DownloadBtn onClick={() => downloadBlob(item.output!.blob, item.output!.name)}>
+                  Save
+                </DownloadBtn>
+              )}
             </div>
           ))}
-          {out.length > 1 && <div><DownloadBtn onClick={zip}>Download all as ZIP</DownloadBtn></div>}
+
+          {(successfulOutputs.length > 1 || (items.length > 1 && successfulOutputs.length >= 1)) && (
+            <div>
+              <Btn onClick={zip} busy={zipping}>
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download all as ZIP ({successfulOutputs.length} file{successfulOutputs.length > 1 ? "s" : ""})
+              </Btn>
+            </div>
+          )}
+
+          <ErrorNote msg={zipError} />
         </div>
       )}
     </Panel>
@@ -974,10 +2404,12 @@ function FrameThumb({ id, fg }: { id: QrFrame; fg: string }) {
 export function QrGenerator() {
   const [mode, setMode] = useState<"design" | "print" | "collage">("design");
   const [type, setType] = useState<QrType>("url");
-  const [text, setText] = useState("https://marvedge.com/");
+  const [urlInput, setUrlInput] = useState("https://marvedge.com/");
+  const [textInput, setTextInput] = useState("");
   const [ssid, setSsid] = useState(""); const [pass, setPass] = useState(""); const [enc, setEnc] = useState("WPA");
   const [mailTo, setMailTo] = useState(""); const [mailSub, setMailSub] = useState(""); const [mailBody, setMailBody] = useState("");
   const [phone, setPhone] = useState("");
+  const [phoneCountry, setPhoneCountry] = useState<CountryCode>(DEFAULT_PHONE_COUNTRY);
   const [vName, setVName] = useState(""); const [vOrg, setVOrg] = useState(""); const [vTel, setVTel] = useState(""); const [vMail, setVMail] = useState(""); const [vUrl, setVUrl] = useState("");
   const [fg, setFg] = useState("#000000"); const [bg, setBg] = useState("#FFFFFF");
   const [size, setSize] = useState(512);
@@ -987,64 +2419,94 @@ export function QrGenerator() {
   const [shape, setShape] = useState<QrShape>("square");
   const [corner, setCorner] = useState<QrCorner>("square");
   const [logo, setLogo] = useState<HTMLImageElement | null>(null);
+  const [logoError, setLogoError] = useState("");
+  const [exportError, setExportError] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
-  const value =
-    type === "wifi" ? `WIFI:T:${enc};S:${ssid};P:${pass};;`
-      : type === "email" ? `mailto:${mailTo}?subject=${encodeURIComponent(mailSub)}&body=${encodeURIComponent(mailBody)}`
-        : type === "phone" ? `tel:${phone.replace(/[^+\d]/g, "")}`
-          : type === "vcard" ? ["BEGIN:VCARD", "VERSION:3.0", `FN:${vName}`, vOrg && `ORG:${vOrg}`, vTel && `TEL:${vTel}`, vMail && `EMAIL:${vMail}`, vUrl && `URL:${vUrl}`, "END:VCARD"].filter(Boolean).join("\n")
-            : text;
+  const effectiveLevel = logo ? "H" : level;
+  const payloadResult = buildQrPayload(
+    {
+      type,
+      url: urlInput,
+      text: textInput,
+      ssid,
+      pass,
+      enc,
+      mailTo,
+      mailSub,
+      mailBody,
+      phone,
+      phoneCountry,
+      vName,
+      vOrg,
+      vTel,
+      vMail,
+      vUrl,
+    },
+    effectiveLevel,
+  );
+  const value = payloadResult.value ?? "";
+  const qrError = payloadResult.error ?? "";
   const plainSvg = shape === "square" && corner === "square" && frame === "none" && !logo;
-
-  let qrError = "";
-  if (!value.trim()) {
-    qrError = "Enter content to generate a QR code.";
-  } else {
-    try {
-      QRCode.create(value, { errorCorrectionLevel: level });
-    } catch {
-      qrError = "This content is too long or invalid for a QR code. Please shorten or check it.";
-    }
-  }
 
   useEffect(() => {
     const c = canvasRef.current;
     if (!c) return;
 
-    if (qrError) {
+    if (qrError || !value) {
       c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
       return;
     }
 
     try {
-      drawQr(c, value, { fg, bg, size, level, shape, corner, frame, logo });
+      drawQr(c, value, { fg, bg, size, level: effectiveLevel, shape, corner, frame, logo });
     } catch {
       c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
     }
-  }, [value, fg, bg, size, level, shape, corner, frame, logo, qrError]);
+  }, [value, fg, bg, size, effectiveLevel, shape, corner, frame, logo, qrError]);
+
+  const cardDetails = getQrCardDetails({
+    type,
+    text: type === "url" ? urlInput : textInput,
+    ssid,
+    mailTo,
+    mailSub,
+    phone,
+    phoneCountry,
+    vName,
+    vOrg,
+    vTel,
+    vMail,
+    vUrl,
+  });
 
   const downloadPng = () => {
     const c = canvasRef.current;
-    if (!c || qrError) return;
-    download(c.toDataURL("image/png"), "qr-code.png");
+    if (!c || qrError || !value) return;
+    setExportError("");
+    try {
+      download(exportBrandedQrPng(c, cardDetails), "qr-code.png");
+    } catch {
+      setExportError("Could not export PNG. Please try again.");
+    }
   };
 
   const downloadSvg = async () => {
-    if (qrError || !plainSvg) return;
-
+    if (qrError || !value || !plainSvg) return;
+    setExportError("");
     try {
       const svg = await QRCode.toString(value, {
         width: size,
-        margin: 2,
+        margin: 4,
         color: { dark: fg, light: bg },
-        errorCorrectionLevel: level,
+        errorCorrectionLevel: effectiveLevel,
         type: "svg",
       });
-      download(new Blob([svg], { type: "image/svg+xml" }), "qr-code.svg");
+      const brandedSvg = wrapBrandedQrSvg(svg, cardDetails, size);
+      download(new Blob([brandedSvg], { type: "image/svg+xml" }), "qr-code.svg");
     } catch {
-      // Invalid content is handled by qrError.
+      setExportError("Could not export SVG for this content. Try PNG instead.");
     }
   };
   return (
@@ -1099,10 +2561,10 @@ export function QrGenerator() {
           level={level}
         />
       ) : mode === "collage" ? (
-        <QrCollage value={value} fg={fg} bg={bg} shape={shape} corner={corner} logo={logo} />
+        <QrCollage value={value} fg={fg} bg={bg} shape={shape} corner={corner} logo={logo} level={effectiveLevel} />
       ) : (
-        <div className="grid gap-8 lg:grid-cols-[1fr_300px]">
-          <div className="grid content-start gap-7">
+        <div className="grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <div className="grid min-w-0 content-start gap-7">
             {/* step 1: content */}
             <div className="grid gap-3">
               <StepHead n={1} title="Complete the content" />
@@ -1123,20 +2585,42 @@ export function QrGenerator() {
                 </div>
               )}
               {type === "phone" && (
-                <Field label="Phone number" hint="Include the country code, e.g. +91 98765 43210"><input className={inputCls} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" /></Field>
+                <Field label="Phone number" hint="Select a country code or enter an international number">
+                  <PhoneCountryInput
+                    country={phoneCountry}
+                    onCountryChange={setPhoneCountry}
+                    value={phone}
+                    onChange={setPhone}
+                    ariaLabel="Phone number"
+                  />
+                </Field>
               )}
               {type === "vcard" && (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Full name"><input className={inputCls} value={vName} onChange={(e) => setVName(e.target.value)} placeholder="Asha Verma" /></Field>
                   <Field label="Company"><input className={inputCls} value={vOrg} onChange={(e) => setVOrg(e.target.value)} /></Field>
-                  <Field label="Phone"><input className={inputCls} value={vTel} onChange={(e) => setVTel(e.target.value)} /></Field>
+                  <Field label="Phone">
+                    <PhoneCountryInput
+                      country={phoneCountry}
+                      onCountryChange={setPhoneCountry}
+                      value={vTel}
+                      onChange={setVTel}
+                      ariaLabel="vCard phone number"
+                    />
+                  </Field>
                   <Field label="Email"><input className={inputCls} value={vMail} onChange={(e) => setVMail(e.target.value)} /></Field>
-                  <Field label="Website"><input className={inputCls} value={vUrl} onChange={(e) => setVUrl(e.target.value)} /></Field>
+                  <Field label="Website"><input className={inputCls} value={vUrl} onChange={(e) => setVUrl(e.target.value)} placeholder="https://www.example.com" /></Field>
                 </div>
               )}
               {(type === "url" || type === "text") && (
                 <Field label={type === "url" ? "Enter your website" : "Enter your text"}>
-                  <textarea rows={type === "url" ? 1 : 3} className={inputCls} value={text} onChange={(e) => setText(e.target.value)} placeholder={type === "url" ? "E.g. https://www.myweb.com/" : "Anything you like…"} />
+                  <textarea
+                    rows={type === "url" ? 1 : 3}
+                    className={inputCls}
+                    value={type === "url" ? urlInput : textInput}
+                    onChange={(e) => (type === "url" ? setUrlInput(e.target.value) : setTextInput(e.target.value))}
+                    placeholder={type === "url" ? "E.g. https://www.myweb.com/" : "Anything you like…"}
+                  />
                 </Field>
               )}
             </div>
@@ -1280,10 +2764,35 @@ export function QrGenerator() {
                 <div className="grid gap-3">
                   <div className="flex flex-wrap items-center gap-3">
                     <Btn variant="ghost" onClick={() => logoInputRef.current?.click()}><Upload className="h-4 w-4" aria-hidden="true" />{logo ? "Change logo" : "Upload a logo"}</Btn>
-                    {logo && <Btn variant="ghost" onClick={() => setLogo(null)}><X className="h-4 w-4" aria-hidden="true" />Remove</Btn>}
+                    {logo && <Btn variant="ghost" onClick={() => { setLogo(null); setLogoError(""); }}><X className="h-4 w-4" aria-hidden="true" />Remove</Btn>}
                     <input ref={logoInputRef} type="file" hidden accept="image/*"
-                      onChange={async (e) => { const f = e.target.files?.[0]; if (f) setLogo(await loadImage(f)); e.target.value = ""; }} />
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        const fileErr = validateQrLogoFile(f);
+                        if (fileErr) {
+                          setLogoError(fileErr);
+                          return;
+                        }
+                        setLogoError("");
+                        const objectUrl = URL.createObjectURL(f);
+                        try {
+                          const img = await new Promise<HTMLImageElement>((res, rej) => {
+                            const el = new Image();
+                            el.onload = () => res(el);
+                            el.onerror = () => rej(new Error("Could not read logo image."));
+                            el.src = objectUrl;
+                          });
+                          setLogo(img);
+                        } catch {
+                          setLogoError("Could not read that logo image. Try a valid PNG, JPG, or SVG.");
+                        } finally {
+                          URL.revokeObjectURL(objectUrl);
+                        }
+                      }} />
                   </div>
+                  {logoError && <p role="alert" className="text-xs text-red-700">{logoError}</p>}
                   <p className="text-xs text-[#4A4740]">Your logo sits in the middle on a clean patch. We automatically switch to the strongest error correction (H) so the code keeps scanning.</p>
                 </div>
               )}
@@ -1313,10 +2822,22 @@ export function QrGenerator() {
           </div>
 
           {/* step 3: download */}
-          <div className="grid content-start justify-items-center gap-4 rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-6">
+          <div className="grid min-w-0 content-start justify-items-center gap-4 rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-6">
             <StepHead n={3} title="Download your QR" />
-            <div className="rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-4 shadow-sm">
-              <canvas ref={canvasRef} className="w-56 rounded-lg" aria-label="QR code preview" />
+            <div className="w-full min-w-0 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-sm">
+              <div className="mb-3 min-w-0 text-center">
+                <p className="break-words text-base font-bold text-[#000000]">{cardDetails.heading}</p>
+                <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-xs font-medium leading-snug text-[#4A4740] line-clamp-3">
+                  {cardDetails.label}: {cardDetails.detail}
+                </p>
+              </div>
+              <div className="flex justify-center rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] p-3">
+                <canvas ref={canvasRef} className="h-auto w-52 max-w-full rounded-lg" aria-label="QR code preview" />
+              </div>
+              <div className="mt-3 text-right leading-tight">
+                <span className="block text-[10px] text-[#4A4740]">Create your own QR code</span>
+                <span className="block text-[11px] font-semibold text-[#000000]">marvedge.com ↗</span>
+              </div>
             </div>
             <div className="flex flex-wrap justify-center gap-2">
               <DownloadBtn onClick={downloadPng} disabled={!!qrError}>PNG</DownloadBtn>
@@ -1324,6 +2845,7 @@ export function QrGenerator() {
             </div>
             {!plainSvg && <p className="text-center text-xs text-[#4A4740]">SVG export is available for the classic square style without a frame or logo.</p>}
             {qrError && <p role="alert" className="text-center text-sm text-red-700">{qrError}</p>}
+            {exportError && <p role="alert" className="text-center text-sm text-red-700">{exportError}</p>}
             <p className="text-center text-xs text-[#4A4740]">Updates live as you type — scan it with your phone to test.</p>
             <Btn variant="ghost" onClick={() => setMode("print")}><Printer className="h-4 w-4" aria-hidden="true" />Print this design</Btn>
           </div>
@@ -1377,7 +2899,16 @@ export function FaviconGenerator() {
         return setErr("Could not read image dimensions. Please try another image.");
       }
       setFileName(baseName(f.name) || "favicon");
-      setImg(loaded);
+      setImg((prev) => {
+        if (prev?.src?.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(prev.src);
+          } catch {
+            // Safe teardown
+          }
+        }
+        return loaded;
+      });
     } catch {
       setErr("Could not decode the selected image file. It may be corrupted or unsupported.");
     }
@@ -1443,8 +2974,13 @@ export function FaviconGenerator() {
     setBusy(true);
     setErr(null);
     setProgress(10);
-    setProgressStatus("Preparing PNG icon sizes...");
+    setProgressStatus("Preparing your brand mark...");
+    const paint = () =>
+      typeof requestAnimationFrame === "function"
+        ? new Promise<void>((r) => requestAnimationFrame(() => r()))
+        : Promise.resolve();
     try {
+      await paint();
       const z = new JSZip();
 
       // 1. Package individual PNG icons
@@ -1453,13 +2989,14 @@ export function FaviconGenerator() {
         z.file(name, i.blob);
       });
 
-      setProgress(35);
-      setProgressStatus("Compiling binary Windows ICO (16, 32, 48)...");
+      setProgress(25);
+      setProgressStatus("Sculpting crisp icon sizes...");
+      await paint();
       const icoSizes = [16, 32, 48];
       const icoSources = await Promise.all(
         icoSizes.map(async (size) => {
           const match = icons.find((i) => i.s === size);
-          if (!match) throw new Error(`Missing icon size ${size} for ICO packaging.`);
+          if (!match) throw new Error(`Missing ${size}×${size} icon needed for favicon.ico.`);
           const buffer = await match.blob.arrayBuffer();
           return {
             width: size,
@@ -1473,20 +3010,29 @@ export function FaviconGenerator() {
       z.file("favicon.ico", icoBinary);
 
       // 3. Package web manifest & HTML snippet
-      setProgress(55);
-      setProgressStatus("Generating web manifest & HTML snippet...");
+      setProgress(45);
+      setProgressStatus("Assembling multi-size ICO & manifest...");
+      await paint();
       z.file("site.webmanifest", generateWebManifest(fileName));
       z.file("snippet.html", generateFaviconHtmlSnippet());
 
       setProgress(65);
-      setProgressStatus("Compressing ZIP archive...");
+      setProgressStatus("Polishing your icon pack...");
+      await paint();
       const zipBlob = await z.generateAsync({ type: "blob" }, (metadata) => {
-        const mapped = Math.min(95, Math.max(65, Math.round(65 + (metadata.percent / 100) * 30)));
+        const mapped = Math.min(94, Math.max(65, Math.round(65 + (metadata.percent / 100) * 29)));
         setProgress(mapped);
       });
 
+      setProgress(96);
+      setProgressStatus("Verifying your ZIP bundle...");
+      await paint();
+      if (!zipBlob || zipBlob.size === 0) {
+        throw new Error("The generated icon pack ZIP was empty. Please try uploading your logo again.");
+      }
+
       setProgress(100);
-      setProgressStatus("Complete!");
+      setProgressStatus("Your icons are ready to download!");
       download(zipBlob, `${fileName}-favicons.zip`);
     } catch (e: unknown) {
       setProgress(0);
@@ -1581,7 +3127,7 @@ export function FaviconGenerator() {
                       busy ? "animate-pulse" : ""
                     }`}
                   />
-                  {progressStatus || (busy ? "Packaging icon pack..." : "Complete!")}
+                  {progressStatus || (busy ? "Assembling multi-size ICO & manifest..." : "Your icons are ready to download!")}
                 </span>
                 <span className="tabular-nums font-bold text-[#000000]">{progress}%</span>
               </div>

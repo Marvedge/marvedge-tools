@@ -32,6 +32,8 @@ describe("security headers, CSP nonces, and rate-limit cleanup (T-00040)", () =>
     expect(csp).toContain("script-src 'self' 'nonce-abc-nonce' 'strict-dynamic'");
     expect(csp).not.toContain("'unsafe-eval'");
     expect(csp).toContain("img-src 'self' data: blob:");
+    expect(csp).toContain("media-src 'self' blob:");
+    expect(csp).toContain("worker-src 'self' blob:");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("upgrade-insecure-requests");

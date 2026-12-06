@@ -87,8 +87,8 @@ All tables in `202611300001_abuse_protection_schema.sql` enable **Row-Level Secu
 
 | Source ID | Provider | Feed URL | License / Terms | Default | Refresh |
 |---|---|---|---|---|---|
-| `phishing_army_blocklist` | Phishing Army | `https://phishing.army/download/phishing_army_blocklist.txt` | MIT / Free open blocklist | Yes | `0 */6 * * *` (6h+) |
-| `urlhaus_hostfile` | abuse.ch URLhaus | `https://urlhaus.abuse.ch/downloads/hostfile/` | Fair Use (requires personal `URLHAUS_AUTH_KEY` header; commercial requires Spamhaus subscription) | Opt-in (runs only when `URLHAUS_AUTH_KEY` is set) | `0 */6 * * *` |
+| `phishing_army_blocklist` | Phishing Army | `https://phishing.army/download/phishing_army_blocklist.txt` | MIT / Free open blocklist | Yes | `0 2 * * *` (daily; Hobby limit) |
+| `urlhaus_hostfile` | abuse.ch URLhaus | `https://urlhaus.abuse.ch/downloads/hostfile/` | Fair Use (requires personal `URLHAUS_AUTH_KEY` header; commercial requires Spamhaus subscription) | Opt-in (runs only when `URLHAUS_AUTH_KEY` is set) | `0 2 * * *` (daily; Hobby limit) |
 | `openphish_community` | OpenPhish Community | `https://openphish.com/feed.txt` | Strictly Non-Commercial (prohibits commercial URL blocking without paid license) | **Excluded** | N/A |
 
 ## Configuration and Operations
@@ -101,7 +101,7 @@ All tables in `202611300001_abuse_protection_schema.sql` enable **Row-Level Secu
   2. `202611260002_harden_short_links.sql`
   3. `202611260003_fix_rate_limit_window.sql`
   4. `202611300001_abuse_protection_schema.sql`
-- **Cron schedules (`vercel.json`):** `/api/cron/blocklist-sync` (`0 */6 * * *`), `/api/cron/rate-limit-cleanup` (`0 * * * *`), `/api/cron/audit-cleanup` (`0 3 * * *`) — all require `Authorization: Bearer $CRON_SECRET` (`503` if unset).
+- **Cron schedules (`vercel.json`):** `/api/cron/blocklist-sync` (`0 2 * * *`), `/api/cron/audit-cleanup` (`0 3 * * *`), `/api/cron/rate-limit-cleanup` (`0 4 * * *`) — daily schedules for Vercel Hobby plan compatibility; all require `Authorization: Bearer $CRON_SECRET` (`503` if unset).
 - **Operations runbook:**
   - **Manual domain block:** `POST /api/admin/links/blocked-domains` with `x-admin-api-key: $ADMIN_API_KEY` and `{"domain":"evil.example","source":"manual"}`.
   - **Takedown & retroactive domain block:** `POST /api/admin/links/moderate` with `{"code":"abc123","action":"block_domain","reason":"...","reportId":"<UUID>"}`.
