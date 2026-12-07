@@ -24,8 +24,12 @@ const VoiceoverGenerator = lazy(() => import("./VoiceoverGenerator").then((m) =>
 const VideoSummarizer = lazy(() => import("./AiTools").then((m) => ({ default: m.VideoSummarizer })));
 const YoutubeTitleGenerator = lazy(() => import("./AiTools").then((m) => ({ default: m.YoutubeTitleGenerator })));
 const ContentRepurposer = lazy(() => import("./ContentRepurposer").then((m) => ({ default: m.ContentRepurposer })));
-const ProductDescriptionGenerator = lazy(() => import("./ProductDescriptionGenerator").then((m) => ({ default: m.ProductDescriptionGenerator })));
-const DemoScriptGenerator = lazy(() => import("./DemoScriptGenerator").then((m) => ({ default: m.DemoScriptGenerator })));
+const ProductDescriptionGenerator = lazy(() =>
+  import("./ProductDescriptionGenerator").then((m) => ({ default: m.ProductDescriptionGenerator })),
+);
+const DemoScriptGenerator = lazy(() =>
+  import("./DemoScriptGenerator").then((m) => ({ default: m.DemoScriptGenerator })),
+);
 
 // Loading spinner shown while a tool chunk loads
 function ToolFallback() {

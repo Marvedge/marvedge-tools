@@ -5,6 +5,7 @@ import {
   encodeVideoToGif,
   probeVideo,
   validateVideoFile,
+  validateInputFileSize,
   isMobileBrowser,
   MOBILE_SAFE_THRESHOLD_MB,
   DEFAULT_THRESHOLD_MB,
@@ -13,7 +14,15 @@ import {
   applyPalette,
   type VideoMetadata,
 } from "@/lib/video-core";
-import { parseGIF, decompressFrames } from "gifuct-js";
+import { parseGIF, decompressFrame } from "gifuct-js";
+import {
+  estimateGifProcessingMemory,
+  validateGifFile,
+} from "@/lib/gif-memory";
+import {
+  computeLoopAction,
+  playVideoSafely,
+} from "@/lib/video-preview-loop";
 import { loadSample } from "@/lib/samples";
 import {
   Btn,
@@ -100,6 +109,7 @@ function ResultBox({ res, kind }: { res: Res; kind: "gif" | "video" }) {
       {kind === "gif" ? (
         // eslint-disable-next-line @next/next/no-img-element -- Dynamic in-memory blob URL output
         <img
+          key={res.url}
           src={res.url}
           alt="Converted GIF preview"
           className="max-h-80 rounded-lg border border-[#D6CCB5]"
@@ -136,6 +146,19 @@ export function Mp4ToGif() {
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const abortCtrlRef = useRef<AbortController | null>(null);
+  const lastLoopSeekTsRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (res?.url) {
+        try {
+          URL.revokeObjectURL(res.url);
+        } catch {
+          // Safe teardown on unmount or replacement
+        }
+      }
+    };
+  }, [res?.url]);
 
   // Derived numeric values for start and end
   const start = startStr.trim() === "" ? NaN : Number(startStr);
@@ -151,8 +174,11 @@ export function Mp4ToGif() {
     }
     setStartStr(val);
     const num = parseFloat(val);
-    if (Number.isFinite(num) && num >= 0 && videoRef.current) {
-      videoRef.current.currentTime = num;
+    if (Number.isFinite(num) && num >= 0 && videoRef.current && !videoRef.current.seeking) {
+      const dur = Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0
+        ? videoRef.current.duration
+        : v.dur;
+      videoRef.current.currentTime = dur > 0 ? Math.min(num, Math.max(0, dur - 0.05)) : num;
     }
   };
 
@@ -169,6 +195,11 @@ export function Mp4ToGif() {
 
   const handleFilePick = (file?: File) => {
     if (!file) return;
+    if (abortCtrlRef.current) {
+      abortCtrlRef.current.abort();
+      abortCtrlRef.current = null;
+      setBusy(false);
+    }
     const validation = validateVideoFile(file);
     if (!validation.valid) {
       handleReset();
@@ -177,6 +208,21 @@ export function Mp4ToGif() {
     }
     setErr(null);
     setCodecWarning(null);
+    setFileSizeWarning(validateInputFileSize(file).warning ?? null);
+    if (videoRef.current) {
+      try {
+        videoRef.current.pause();
+      } catch {
+        // Safe teardown
+      }
+    }
+    if (res?.url) {
+      try {
+        URL.revokeObjectURL(res.url);
+      } catch {
+        // Safe teardown
+      }
+    }
     setRes(null);
     setProgress(0);
     setProgressStatus("");
@@ -209,23 +255,64 @@ export function Mp4ToGif() {
   }, [v.file]);
 
   const handleReset = () => {
+    if (abortCtrlRef.current) {
+      abortCtrlRef.current.abort();
+      abortCtrlRef.current = null;
+      setBusy(false);
+    }
     setCodecWarning(null);
+    setFileSizeWarning(null);
     setErr(null);
+    if (videoRef.current) {
+      try {
+        videoRef.current.pause();
+      } catch {
+        // Safe teardown
+      }
+    }
     setStartStr("0");
     setEndStr("3");
+    if (res?.url) {
+      try {
+        URL.revokeObjectURL(res.url);
+      } catch {
+        // Safe teardown
+      }
+    }
     setRes(null);
     setProgress(0);
     setProgressStatus("");
     v.reset();
   };
 
-  // Enforce live sub-clip loop playback
-  const handleTimeUpdate = (e: React.SyntheticEvent<HTMLVideoElement>) => {
-    if (!loopPreview) return;
-    const vid = e.currentTarget;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
-    if (vid.currentTime >= end || vid.currentTime < start) {
-      vid.currentTime = start;
+  // Enforce live sub-clip loop playback without fighting user seeks or pause
+  const applyLoopAction = (
+    event: "play" | "timeupdate" | "ended",
+    vid: HTMLVideoElement,
+    loopEnabled = loopPreview,
+  ) => {
+    const duration =
+      Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : v.dur;
+    const action = computeLoopAction({
+      event,
+      loopEnabled,
+      currentTime: vid.currentTime,
+      paused: vid.paused,
+      seeking: vid.seeking,
+      start,
+      end,
+      duration,
+    });
+    if (action.type !== "seek") return;
+
+    const now = Date.now();
+    if (event === "timeupdate" && now - lastLoopSeekTsRef.current < 120) {
+      return;
+    }
+    lastLoopSeekTsRef.current = now;
+    vid.currentTime = action.targetTime;
+    if (action.shouldPlay && vid.paused) {
+      void playVideoSafely(vid, (playErr) => setErr(playErr.message));
     }
   };
 
@@ -275,7 +362,7 @@ export function Mp4ToGif() {
     setErr(null);
     setRes(null);
     setProgress(0);
-    setProgressStatus("Preparing video...");
+    setProgressStatus("Queuing up your clip...");
     vid.pause();
 
     const abortCtrl = new AbortController();
@@ -327,8 +414,12 @@ export function Mp4ToGif() {
         },
       });
 
+      if (!result.blob || result.blob.size === 0) {
+        throw new Error("Generated GIF is empty. Please try adjusting trim or quality settings.");
+      }
+
       setProgress(100);
-      setProgressStatus("Complete!");
+      setProgressStatus("Your GIF is ready to download!");
       setRes({
         blob: result.blob,
         url: result.url,
@@ -366,13 +457,16 @@ export function Mp4ToGif() {
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="grid gap-3">
             <video
+              key={v.url}
               ref={videoRef}
               src={v.url}
               controls
               muted
               playsInline
               className="w-full rounded-2xl border border-[#D6CCB5] bg-[#000000]"
-              onTimeUpdate={handleTimeUpdate}
+              onPlay={(e) => applyLoopAction("play", e.currentTarget)}
+              onTimeUpdate={(e) => applyLoopAction("timeupdate", e.currentTarget)}
+              onEnded={(e) => applyLoopAction("ended", e.currentTarget)}
               onLoadedMetadata={(e) => {
                 const d = e.currentTarget.duration;
                 v.setDur(d);
@@ -397,7 +491,13 @@ export function Mp4ToGif() {
                 <input
                   type="checkbox"
                   checked={loopPreview}
-                  onChange={(e) => setLoopPreview(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setLoopPreview(checked);
+                    if (checked && videoRef.current && !videoRef.current.paused) {
+                      applyLoopAction("play", videoRef.current, true);
+                    }
+                  }}
                   className="rounded border-[#D6CCB5] text-[#000000] focus:ring-[#7895B2]"
                 />
                 Loop preview between {Number.isFinite(start) ? start.toFixed(1) : "0.0"}s - {Number.isFinite(end) ? end.toFixed(1) : "0.0"}s
@@ -500,7 +600,7 @@ export function Mp4ToGif() {
                         busy ? "animate-pulse" : ""
                       }`}
                     />
-                    {progressStatus || (busy ? "Processing video..." : "Complete!")}
+                    {progressStatus || (busy ? "Capturing the best frames..." : "Your GIF is ready to download!")}
                   </span>
                   <span className="tabular-nums font-bold text-[#000000]">
                     {progress}%
@@ -1385,9 +1485,15 @@ export function AspectRatio() {
 
 /* ---------- GIF Compressor ---------- */
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+const nextPaint = () =>
+  typeof requestAnimationFrame === "function"
+    ? new Promise<void>((r) => requestAnimationFrame(() => r()))
+    : Promise.resolve();
 
 export function GifCompressor() {
   const [file, setFile] = useState<File | null>(null);
+  const [origUrl, setOrigUrl] = useState<string>("");
+  const [origDims, setOrigDims] = useState<{ w: number; h: number } | null>(null);
   const [scale, setScale] = useState(75);
   const [skip, setSkip] = useState(1);
   const [colors, setColors] = useState(64);
@@ -1399,7 +1505,7 @@ export function GifCompressor() {
   const [sampling, setSampling] = useState(false);
   const cancelRef = useRef(false);
 
-  // Revoke blob URL on component unmount to prevent memory leaks
+  // Revoke blob URLs on component unmount or replacement to prevent memory leaks
   useEffect(() => {
     return () => {
       if (res?.url) {
@@ -1412,7 +1518,21 @@ export function GifCompressor() {
     };
   }, [res?.url]);
 
+  useEffect(() => {
+    return () => {
+      if (origUrl) {
+        try {
+          URL.revokeObjectURL(origUrl);
+        } catch {
+          // teardown
+        }
+      }
+    };
+  }, [origUrl]);
+
   const choose = (f?: File | null) => {
+    cancelRef.current = true;
+    setBusy(false);
     if (res?.url) {
       try {
         URL.revokeObjectURL(res.url);
@@ -1420,11 +1540,37 @@ export function GifCompressor() {
         // Safe teardown
       }
     }
-    setFile(f ?? null);
+    if (origUrl) {
+      try {
+        URL.revokeObjectURL(origUrl);
+      } catch {
+        // Safe teardown
+      }
+    }
     setRes(null);
-    setErr(null);
     setProgress(0);
     setProgressStatus("");
+    setOrigDims(null);
+
+    if (!f) {
+      setFile(null);
+      setOrigUrl("");
+      setErr(null);
+      return;
+    }
+
+    const fileCheck = validateGifFile(f);
+    if (!fileCheck.valid) {
+      setFile(null);
+      setOrigUrl("");
+      setErr(fileCheck.error);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(f);
+    setFile(f);
+    setOrigUrl(previewUrl);
+    setErr(null);
   };
 
   const cancelCompress = () => {
@@ -1438,22 +1584,9 @@ export function GifCompressor() {
   const run = async () => {
     if (!file) return;
 
-    if (file.size === 0) {
-      return setErr("The selected file is empty (0 bytes). Please upload a valid animated GIF.");
-    }
-
-    if (
-      file.type &&
-      file.type !== "image/gif" &&
-      !file.name.toLowerCase().endsWith(".gif")
-    ) {
-      return setErr("Unsupported format. Please select an animated .gif file.");
-    }
-
-    if (file.size > 50 * 1024 * 1024) {
-      return setErr(
-        "This GIF is larger than 50MB. Please select a smaller GIF to compress in browser.",
-      );
+    const fileCheck = validateGifFile(file);
+    if (!fileCheck.valid) {
+      return setErr(fileCheck.error);
     }
 
     setBusy(true);
@@ -1466,18 +1599,27 @@ export function GifCompressor() {
       }
     }
     setRes(null);
-    setProgress(0);
-    setProgressStatus("Reading GIF file...");
+    setProgress(5);
+    setProgressStatus("Unpacking your animation...");
     cancelRef.current = false;
+    let full: HTMLCanvasElement | null = null;
+    let patch: HTMLCanvasElement | null = null;
+    let out: HTMLCanvasElement | null = null;
 
     try {
+      await nextPaint();
+      if (cancelRef.current) throw new Error("GIF compression cancelled.");
+
       const buffer = await file.arrayBuffer();
       if (!buffer || buffer.byteLength === 0) {
         throw new Error("The selected file is empty (0 bytes). Please upload a valid animated GIF.");
       }
 
-      setProgress(5);
-      setProgressStatus("Parsing GIF headers...");
+      setProgress(20);
+      setProgressStatus("Inspecting every frame...");
+      await nextPaint();
+      if (cancelRef.current) throw new Error("GIF compression cancelled.");
+
       let gif;
       try {
         gif = parseGIF(buffer);
@@ -1485,16 +1627,8 @@ export function GifCompressor() {
         throw new Error("That file couldn't be read as a GIF. Try another one.");
       }
 
-      setProgress(10);
-      setProgressStatus("Decompressing animation frames...");
-      let frames;
-      try {
-        frames = decompressFrames(gif, true);
-      } catch {
-        throw new Error("Failed to decompress GIF animation frames.");
-      }
-
-      if (!frames || !frames.length) {
+      const rawFrames = gif.frames.filter((fr) => Boolean(fr.image));
+      if (!rawFrames.length) {
         throw new Error("This GIF contains no valid animation frames.");
       }
 
@@ -1504,15 +1638,46 @@ export function GifCompressor() {
         throw new Error("Invalid GIF header dimensions.");
       }
 
-      const full = document.createElement("canvas");
+      let maxFramePixels = 0;
+      let hasDisposal3 = false;
+      for (const fr of rawFrames) {
+        const desc = fr.image?.descriptor;
+        if (desc) {
+          const px = desc.width * desc.height;
+          if (px > maxFramePixels) maxFramePixels = px;
+        }
+        if (fr.gce?.extras?.disposal === 3) {
+          hasDisposal3 = true;
+        }
+      }
+
+      const mem = estimateGifProcessingMemory({
+        fileSizeBytes: file.size,
+        width: W,
+        height: H,
+        frameCount: rawFrames.length,
+        maxFramePixels: maxFramePixels || W * H,
+        hasDisposal3,
+        scale,
+        skip,
+        colors,
+      });
+      const w = mem.outputWidth;
+      const h = mem.outputHeight;
+
+      if (mem.exceedsBudget) {
+        throw new Error(
+          `This GIF needs more memory than this browser can safely use. Estimated peak memory: ${mem.estimatedPeakMb} MB | Safe limit: ${mem.safeLimitMb} MB. Try lowering Size %, keeping fewer frames, or reducing colors.`,
+        );
+      }
+
+      full = document.createElement("canvas");
       full.width = W;
       full.height = H;
       const fctx = full.getContext("2d", { willReadFrequently: true });
-      const patch = document.createElement("canvas");
+      patch = document.createElement("canvas");
       const pctx = patch.getContext("2d");
-      const w = Math.max(1, Math.round((W * scale) / 100));
-      const h = Math.max(1, Math.round((H * scale) / 100));
-      const out = document.createElement("canvas");
+      out = document.createElement("canvas");
       out.width = w;
       out.height = h;
       const octx = out.getContext("2d", { willReadFrequently: true });
@@ -1529,11 +1694,17 @@ export function GifCompressor() {
       let shown: Uint8Array | null = null;
       let shownValid = false;
       let delay = 0;
-      for (let i = 0; i < frames.length; i++) {
+      for (let i = 0; i < rawFrames.length; i++) {
         if (cancelRef.current) {
           throw new Error("GIF compression cancelled.");
         }
-        const f = frames[i]!;
+        let f;
+        try {
+          f = decompressFrame(rawFrames[i]!, gif.gct, true);
+        } catch {
+          throw new Error("Failed to decompress GIF animation frames.");
+        }
+        if (!f || !f.patch) continue;
         const { width, height, top, left } = f.dims;
         const before = f.disposalType === 3 ? fctx.getImageData(0, 0, W, H) : null;
         patch.width = width;
@@ -1541,7 +1712,7 @@ export function GifCompressor() {
         pctx.putImageData(new ImageData(new Uint8ClampedArray(f.patch), width, height), 0, 0);
         fctx.drawImage(patch, left, top);
         delay += f.delay || 100;
-        const keep = i % skip === 0 || i === frames.length - 1;
+        const keep = i % skip === 0 || i === rawFrames.length - 1;
         if (keep) {
           octx.clearRect(0, 0, w, h);
           octx.drawImage(full, 0, 0, w, h);
@@ -1603,21 +1774,31 @@ export function GifCompressor() {
         }
         if (f.disposalType === 2) fctx.clearRect(left, top, width, height);
         else if (before) fctx.putImageData(before, 0, 0);
+        // Release decoded patch/pixels immediately for GC
+        f = undefined;
 
-        // Map frame processing smoothly from 15% to 92%
-        const fraction = (i + 1) / frames.length;
-        const mappedPercent = Math.min(92, Math.max(15, Math.round(15 + fraction * 77)));
+        // Map frame processing smoothly from 35% to 90%
+        const fraction = (i + 1) / rawFrames.length;
+        const mappedPercent = Math.min(90, Math.max(35, Math.round(35 + fraction * 55)));
         setProgress(mappedPercent);
-        setProgressStatus(`Optimizing frame ${i + 1} of ${frames.length}...`);
+        setProgressStatus(
+          mappedPercent < 65 ? "Trimming extra weight..." : "Tightening the palette...",
+        );
         if (i % 2 === 0) await tick();
       }
 
       setProgress(95);
-      setProgressStatus("Finalizing compressed GIF...");
+      setProgressStatus("Wrapping up your compressed GIF...");
+      await nextPaint();
+      if (cancelRef.current) throw new Error("GIF compression cancelled.");
+
       enc.finish();
       const blob = new Blob([enc.bytes()], { type: "image/gif" });
+      if (blob.size === 0) {
+        throw new Error("Compressed GIF output is empty. Please try different settings.");
+      }
       setProgress(100);
-      setProgressStatus("Complete!");
+      setProgressStatus("Your GIF is ready to download!");
       setRes({
         blob,
         url: URL.createObjectURL(blob),
@@ -1633,6 +1814,18 @@ export function GifCompressor() {
         setErr("That file couldn't be read as a GIF. Try another one.");
       }
     } finally {
+      if (full) {
+        full.width = 0;
+        full.height = 0;
+      }
+      if (patch) {
+        patch.width = 0;
+        patch.height = 0;
+      }
+      if (out) {
+        out.width = 0;
+        out.height = 0;
+      }
       setBusy(false);
     }
   };
@@ -1658,86 +1851,121 @@ export function GifCompressor() {
           note: "A dummy animation so you can see the size drop before using your own.",
         }}
       />
-      {file && (
-        <div className="grid gap-4 md:grid-cols-4">
-          <Field label={`Size ${scale}%`}>
-            <input
-              type="range"
-              min={20}
-              max={100}
-              step={5}
-              value={scale}
-              onChange={(e) => setScale(+e.target.value)}
-              className={rangeCls}
-            />
-          </Field>
-          <Field label={skip === 1 ? "Keep all frames" : `Keep 1 in every ${skip} frames`}>
-            <input
-              type="range"
-              min={1}
-              max={4}
-              value={skip}
-              onChange={(e) => setSkip(+e.target.value)}
-              className={rangeCls}
-            />
-          </Field>
-          <Field label={`Colors ${colors}`}>
-            <input
-              type="range"
-              min={16}
-              max={256}
-              step={16}
-              value={colors}
-              onChange={(e) => setColors(+e.target.value)}
-              className={rangeCls}
-            />
-          </Field>
-
-          {/* Real-time conversion progress bar */}
-          {(busy || (res && progress === 100)) && (
-            <div
-              role="progressbar"
-              aria-valuenow={progress}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-label="GIF compression progress"
-              className="grid gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-xs md:col-span-4"
-            >
-              <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
-                <span className="flex items-center gap-2 text-[#4A4740]">
-                  <span
-                    className={`inline-block h-2 w-2 rounded-full bg-[#000000] ${
-                      busy ? "animate-pulse" : ""
-                    }`}
-                  />
-                  {progressStatus || (busy ? "Compressing GIF..." : "Complete!")}
-                </span>
-                <span className="tabular-nums font-bold text-[#000000]">{progress}%</span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
-                <div
-                  className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
-                  style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-                />
-              </div>
+      {file && origUrl && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          {/* Left column: Original animated GIF preview matching MP4-to-GIF layout */}
+          <div className="grid content-start gap-3">
+            <div className="flex min-h-[260px] items-center justify-center overflow-hidden rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-3">
+              {/* eslint-disable-next-line @next/next/no-img-element -- Dynamic in-memory blob URL preview */}
+              <img
+                key={origUrl}
+                src={origUrl}
+                alt="Original GIF preview"
+                onLoad={(e) => {
+                  const imgEl = e.currentTarget;
+                  if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+                    setOrigDims({ w: imgEl.naturalWidth, h: imgEl.naturalHeight });
+                  }
+                }}
+                onError={() => {
+                  setErr("That file couldn't be read as an animated GIF. Please choose a valid .gif file.");
+                }}
+                className="max-h-[460px] w-full rounded-xl object-contain"
+              />
             </div>
-          )}
-
-          <div className="flex items-end gap-2">
-            <Btn busy={busy} onClick={run}>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#4A4740]">
+              <span className="truncate text-[#000000]">Original: {file.name}</span>
               <span className="tabular-nums">
-                {busy ? `Compressing… ${progress}%` : "Compress GIF"}
+                {fmtBytes(file.size)}
+                {origDims ? ` · ${origDims.w}×${origDims.h} px` : ""}
               </span>
-            </Btn>
-            {busy && (
-              <button
-                type="button"
-                onClick={cancelCompress}
-                className="cursor-pointer rounded-full border border-red-300 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+            </div>
+          </div>
+
+          {/* Right column: Compression controls, progress, and actions */}
+          <div className="grid content-start gap-4">
+            <Field label={`Size ${scale}%`}>
+              <input
+                type="range"
+                min={20}
+                max={100}
+                step={5}
+                value={scale}
+                onChange={(e) => setScale(+e.target.value)}
+                className={rangeCls}
+              />
+            </Field>
+            <Field label={skip === 1 ? "Keep all frames" : `Keep 1 in every ${skip} frames`}>
+              <input
+                type="range"
+                min={1}
+                max={4}
+                value={skip}
+                onChange={(e) => setSkip(+e.target.value)}
+                className={rangeCls}
+              />
+            </Field>
+            <Field label={`Colors ${colors}`}>
+              <input
+                type="range"
+                min={16}
+                max={256}
+                step={16}
+                value={colors}
+                onChange={(e) => setColors(+e.target.value)}
+                className={rangeCls}
+              />
+            </Field>
+
+            {/* Real-time conversion progress bar */}
+            {(busy || (res && progress === 100)) && (
+              <div
+                role="progressbar"
+                aria-valuenow={progress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="GIF compression progress"
+                className="grid gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-xs"
               >
-                Cancel
-              </button>
+                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
+                  <span className="flex items-center gap-2 text-[#4A4740]">
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full bg-[#000000] ${
+                        busy ? "animate-pulse" : ""
+                      }`}
+                    />
+                    {progressStatus || (busy ? "Trimming extra weight..." : "Your GIF is ready to download!")}
+                  </span>
+                  <span className="tabular-nums font-bold text-[#000000]">{progress}%</span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
+                  <div
+                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
+                    style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+                  />
+                </div>
+              </div>
             )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Btn busy={busy} onClick={run}>
+                <span className="tabular-nums">
+                  {busy ? `Compressing… ${progress}%` : "Compress GIF"}
+                </span>
+              </Btn>
+              {busy && (
+                <button
+                  type="button"
+                  onClick={cancelCompress}
+                  className="cursor-pointer rounded-full border border-red-300 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+                >
+                  Cancel
+                </button>
+              )}
+              <Btn variant="ghost" onClick={() => choose(null)}>
+                Choose another GIF
+              </Btn>
+            </div>
           </div>
         </div>
       )}

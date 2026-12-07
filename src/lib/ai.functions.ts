@@ -7,6 +7,7 @@
  * 1. AI YouTube Title & Description Generator (`youtube-title-generator`)
  * 2. AI Content Repurposer (`content-repurposer`)
  * 3. AI Subtitle & Caption Generator (`subtitle-generator`)
+ * 4. AI Product Demo Script Generator (`demo-script-generator`)
  *
  * Implements input validation with Zod and preserves the standard { data: ... }
  * calling signature pattern established in marvedge-tools.
@@ -15,17 +16,21 @@
 import { z } from "zod";
 import { generateText, transcribeAudio, getAiConfig } from "./ai/service.server";
 import { AI_PROMPTS } from "./ai/prompts";
+import {
+  buildDemoScriptUserPrompt,
+  demoScriptInputSchema,
+  parseDemoScriptOutput,
+  type DemoScriptInput,
+  type ParsedDemoScript,
+} from "./ai/demo-script";
 
 // ---------------------------------------------------------------------------
 // Schemas
 // ---------------------------------------------------------------------------
 
 const aiToolInputSchema = z.object({
-  tool: z.enum(["youtube-title-generator", "content-repurposer"]),
-  input: z
-    .string()
-    .min(3, "Input must be at least 3 characters")
-    .max(40000, "Input exceeds 40,000 characters"),
+  tool: z.enum(["youtube-title-generator", "content-repurposer", "demo-script-generator"]),
+  input: z.string().min(3, "Input must be at least 3 characters").max(40000, "Input exceeds 40,000 characters"),
 });
 
 const transcribeInputSchema = z.object({
@@ -85,6 +90,34 @@ export async function runTranscribe({
   const text = await transcribeAudio(parsed.data.audio, parsed.data.mime, parsed.data.name);
   return { text };
 }
+
+export async function generateDemoScript({
+  data,
+}: {
+  data: DemoScriptInput;
+}): Promise<ParsedDemoScript & { raw: string }> {
+  const parsed = demoScriptInputSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message || "Invalid demo script input.");
+  }
+
+  const systemPrompt = AI_PROMPTS["demo-script-generator"];
+  if (!systemPrompt) {
+    throw new Error("Demo script prompt is not configured.");
+  }
+
+  const userPrompt = buildDemoScriptUserPrompt(parsed.data);
+  const raw = await generateText({
+    systemPrompt,
+    userPrompt,
+    temperature: 0.6,
+    maxTokens: 2500,
+  });
+
+  const sections = parseDemoScriptOutput(raw);
+  return { ...sections, raw };
+}
+
 export async function runVoiceover(_params: {
   data: { text: string; voice: string };
 }): Promise<{ audio: string; type: string }> {

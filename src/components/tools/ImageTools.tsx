@@ -3,8 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import JSZip from "jszip";
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Check, Crop, Download, Globe, IdCard, Layers, LayoutGrid, Loader2, Mail, Phone, Printer, ShieldCheck, Type, Upload, Wifi, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Crop, Download, Globe, IdCard, Layers, LayoutGrid, Loader2, Mail, Phone, Printer, ShieldCheck, Type, Upload, Wifi, X } from "lucide-react";
 import { loadSample } from "@/lib/samples";
 import { trackQrEvent } from "@/lib/analytics";
 import { PresetPicker } from "@/components/tools/PresetPicker";
@@ -24,6 +23,10 @@ import {
 } from "@/lib/qr-render";
 import { QrPrintLayout } from "./QrPrinter";
 import { QrCollage } from "./QrCollage";
+import { exportBrandedQrPng, getQrCardDetails, wrapBrandedQrSvg } from "@/lib/qr-card";
+import { buildQrPayload, validateQrLogoFile } from "@/lib/qr-payload";
+import { DEFAULT_PHONE_COUNTRY, type CountryCode } from "@/lib/qr-phone";
+import { PhoneCountryInput } from "./PhoneCountryInput";
 import {
   Btn,
   CopyBtn,
@@ -59,6 +62,12 @@ import {
   createZipArchive,
   calculateSavings,
   resolveUniqueFilenames,
+  convertBatch,
+  createConvertedZipArchive,
+  getExtensionForFormat,
+  isConvertedItem,
+  SUPPORTED_CONVERTER_OUTPUT_FORMATS,
+  SUPPORTED_IMAGE_MIME_TYPES,
   validateDimensions,
   resolveDimensionChange,
   createDefaultCropRect,
@@ -72,81 +81,577 @@ import {
   type CompressedItem,
   type BatchItemInput,
   type PngOptimizationLevel,
+  type ConversionFormat,
+  type ConvertedItem,
   type CropRect,
   type IndiaDocumentSpec,
   type ResizedItem,
   type SupportedCanvasOutputType,
 } from "@/lib/image";
 
-type Out = { name: string; before: number; blob: Blob; url: string };
+interface ProcessedItem extends CompressedItem {
+  originalUrl: string;
+  compressedUrl: string;
+  savedBytes: number;
+  percentReduction: number;
+  isSmaller: boolean;
+}
+
+interface FileItem {
+  id: string;
+  file: File;
+  format: CompressionFormat;
+  quality: number;
+  pngLevel: PngOptimizationLevel;
+  busy: boolean;
+  originalUrl: string;
+  compressedUrl?: string;
+  output?: ProcessedItem;
+  error?: string;
+}
+
+function disambiguateItems(items: FileItem[]): FileItem[] {
+  const successItems = items.filter((it): it is FileItem & { output: ProcessedItem } => Boolean(it.output));
+  if (successItems.length <= 1) return items;
+
+  const names = successItems.map((it) => `${baseName(it.file.name)}-compressed.${extFor(it.output.format)}`);
+  const uniqueNames = resolveUniqueFilenames(names);
+
+  const nameMap = new Map<string, string>();
+  successItems.forEach((it, idx) => {
+    nameMap.set(it.id, uniqueNames[idx]);
+  });
+
+  return items.map((it) => {
+    if (it.output && nameMap.has(it.id)) {
+      return {
+        ...it,
+        output: {
+          ...it.output,
+          name: nameMap.get(it.id)!,
+        },
+      };
+    }
+    return it;
+  });
+}
 
 /* ---------- Image Compressor ---------- */
 export function ImageCompressor() {
-  const [files, setFiles] = useState<File[]>([]);
-  const [quality, setQuality] = useState(70);
-  const [format, setFormat] = useState("image/webp");
-  const [out, setOut] = useState<Out[]>([]);
+  const [fileItems, setFileItems] = useState<FileItem[]>([]);
+  const [globalFormat, setGlobalFormat] = useState<CompressionFormat>("image/webp");
+  const [globalQuality, setGlobalQuality] = useState(70);
+  const [globalPngLevel, setGlobalPngLevel] = useState<PngOptimizationLevel>("default");
   const [busy, setBusy] = useState(false);
   const [sampling, setSampling] = useState(false);
-  const run = async () => {
-    setBusy(true);
-    const res: Out[] = [];
-    for (const f of files) {
-      const bitmap = await decodeImage(f);
-      try {
-        const orientedCanvas = correctImageOrientation(bitmap);
-        const blob = await canvasToBlob(orientedCanvas, {
-          type: format as SupportedCanvasOutputType,
-          quality: quality / 100,
-          backgroundColor: format === "image/jpeg" ? "#ffffff" : null,
-        });
-        res.push({
-          name: `${baseName(f.name)}-compressed.${extFor(format)}`,
-          before: f.size,
-          blob,
-          url: URL.createObjectURL(blob),
-        });
-      } finally {
-        bitmap.close();
-      }
-    }
-    setOut(res); setBusy(false);
+  const [zipping, setZipping] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
+  const fileItemsRef = useRef<FileItem[]>([]);
+
+  // Keep ref synchronized for reliable unmount cleanup
+  useEffect(() => {
+    fileItemsRef.current = fileItems;
+  }, [fileItems]);
+
+  const revokeAllUrls = () => {
+    fileItemsRef.current.forEach((it) => {
+      if (it.originalUrl) URL.revokeObjectURL(it.originalUrl);
+      if (it.compressedUrl) URL.revokeObjectURL(it.compressedUrl);
+    });
   };
-  const saved = out.reduce((s, o) => s + o.before - o.blob.size, 0);
+
+  useEffect(() => {
+    return () => {
+      revokeAllUrls();
+    };
+  }, []);
+
+  const handleFiles = (newFiles: File[]) => {
+    if (newFiles.length === 0) return;
+    revokeAllUrls();
+
+    const created: FileItem[] = newFiles.map((file, idx) => ({
+      id: `file-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+      file,
+      format: globalFormat,
+      quality: globalQuality,
+      pngLevel: globalPngLevel,
+      busy: false,
+      originalUrl: URL.createObjectURL(file),
+    }));
+
+    setFileItems(created);
+    setZipError(null);
+  };
+
+  const applyGlobalToAll = () => {
+    setFileItems((prev) =>
+      prev.map((item) => ({
+        ...item,
+        format: globalFormat,
+        quality: globalQuality,
+        pngLevel: globalPngLevel,
+      }))
+    );
+  };
+
+  const updateItemConfig = (
+    id: string,
+    patch: Partial<Pick<FileItem, "format" | "quality" | "pngLevel">>
+  ) => {
+    setFileItems((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
+    );
+  };
+
+  const compressSingle = async (id: string) => {
+    const target = fileItemsRef.current.find((it) => it.id === id);
+    if (!target) return;
+
+    setFileItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, busy: true, error: undefined } : it))
+    );
+
+    try {
+      const res = await compressSingleImage(
+        target.file,
+        {
+          format: target.format,
+          quality: target.quality / 100,
+          pngLevel: target.pngLevel,
+        },
+        target.file.name,
+        target.id
+      );
+
+      if (target.compressedUrl) {
+        URL.revokeObjectURL(target.compressedUrl);
+      }
+      const compressedUrl = URL.createObjectURL(res.blob);
+      const { savedBytes, percentReduction, isSmaller } = calculateSavings(
+        res.originalSize,
+        res.compressedSize
+      );
+
+      const processed: ProcessedItem = {
+        ...res,
+        originalUrl: target.originalUrl,
+        compressedUrl,
+        savedBytes,
+        percentReduction,
+        isSmaller,
+      };
+
+      setFileItems((prev) => {
+        const next = prev.map((it) =>
+          it.id === id
+            ? {
+              ...it,
+              busy: false,
+              compressedUrl,
+              output: processed,
+              error: undefined,
+            }
+            : it
+        );
+        return disambiguateItems(next);
+      });
+    } catch (err) {
+      setFileItems((prev) =>
+        prev.map((it) =>
+          it.id === id
+            ? {
+              ...it,
+              busy: false,
+              error: err instanceof Error ? err.message : "Failed to compress image.",
+            }
+            : it
+        )
+      );
+    }
+  };
+
+  const compressAll = async () => {
+    const current = fileItemsRef.current;
+    if (current.length === 0) return;
+    setBusy(true);
+    setZipError(null);
+
+    setFileItems((prev) =>
+      prev.map((it) => ({ ...it, busy: true, error: undefined }))
+    );
+
+    try {
+      const batchInputs: BatchItemInput[] = current.map((it) => ({
+        file: it.file,
+        options: {
+          format: it.format,
+          quality: it.quality / 100,
+          pngLevel: it.pngLevel,
+        },
+        originalFilename: it.file.name,
+        id: it.id,
+      }));
+
+      const results = await compressBatch(batchInputs);
+
+      setFileItems((prev) => {
+        const next = prev.map((it, idx) => {
+          const res = results[idx];
+          if (it.compressedUrl) {
+            URL.revokeObjectURL(it.compressedUrl);
+          }
+
+          if (!res || !isCompressedItem(res)) {
+            return {
+              ...it,
+              busy: false,
+              error: res?.error || "Failed to compress image.",
+            };
+          }
+
+          const compressedUrl = URL.createObjectURL(res.blob);
+          const { savedBytes, percentReduction, isSmaller } = calculateSavings(
+            res.originalSize,
+            res.compressedSize
+          );
+
+          const processed: ProcessedItem = {
+            ...res,
+            originalUrl: it.originalUrl,
+            compressedUrl,
+            savedBytes,
+            percentReduction,
+            isSmaller,
+          };
+
+          return {
+            ...it,
+            busy: false,
+            compressedUrl,
+            output: processed,
+            error: undefined,
+          };
+        });
+
+        return disambiguateItems(next);
+      });
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : "Batch compression failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const successfulOutputs = fileItems
+    .map((it) => it.output)
+    .filter((out): out is ProcessedItem => Boolean(out));
+
+  const handleDownloadZip = async () => {
+    if (successfulOutputs.length === 0) return;
+    setZipping(true);
+    setZipError(null);
+    try {
+      const zipBlob = await createZipArchive(successfulOutputs);
+      downloadBlob(zipBlob, "compressed-images.zip");
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : "Could not create ZIP archive.");
+    } finally {
+      setZipping(false);
+    }
+  };
+
+  const totalSaved = successfulOutputs.reduce((acc, it) => acc + it.savedBytes, 0);
+  const totalOriginal = successfulOutputs.reduce((acc, it) => acc + it.originalSize, 0);
+  const overallPercent = totalOriginal > 0 ? Math.round((totalSaved / totalOriginal) * 100) : 0;
+  const failureCount = fileItems.filter((it) => Boolean(it.error)).length;
+
   return (
     <Panel>
-      <Dropzone accept="image/jpeg,image/png,image/webp" multiple label="Drop JPG, PNG or WebP images" onFiles={(f) => { setFiles(f); setOut([]); }}
-        sample={{ label: "Try a sample photo", busy: sampling, onPick: async () => { setSampling(true); const f = await loadSample("photo"); setFiles([f]); setOut([]); setSampling(false); } }} />
-      {files.length > 0 && (
-        <div className="grid gap-4 md:grid-cols-3">
-          <Field label={`Quality: ${quality}%`}><input type="range" min={10} max={95} value={quality} onChange={(e) => setQuality(+e.target.value)} className={rangeCls} /></Field>
-          <Field label="Output format">
-            <select className={inputCls} value={format} onChange={(e) => setFormat(e.target.value)}>
-              <option value="image/webp">WebP (smallest)</option><option value="image/jpeg">JPG</option>
-            </select>
-          </Field>
-          <div className="flex items-end"><Btn busy={busy} onClick={run}>Compress {files.length} image{files.length > 1 ? "s" : ""}</Btn></div>
+      <Dropzone
+        accept="image/jpeg,image/png,image/webp"
+        multiple
+        label="Drop JPG, PNG or WebP images"
+        onFiles={handleFiles}
+        sample={{
+          label: "Try a sample photo",
+          busy: sampling,
+          onPick: async () => {
+            setSampling(true);
+            const f = await loadSample("photo");
+            handleFiles([f]);
+            setSampling(false);
+          },
+        }}
+      />
+
+      {fileItems.length > 0 && (
+        <div className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 text-[#000000]">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#D6CCB5]/60 pb-2">
+            <div>
+              <p className="text-xs font-bold tracking-wider text-[#4A4740] uppercase">
+                Batch Defaults ({fileItems.length} image{fileItems.length > 1 ? "s" : ""})
+              </p>
+              <p className="text-xs text-[#4A4740]">
+                Configure global defaults or customize each image individually below.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={applyGlobalToAll}
+                className="btn-ghost text-xs cursor-pointer rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1.5 font-medium hover:border-[#7895B2]"
+              >
+                Apply to all images
+              </button>
+              <Btn busy={busy} onClick={compressAll}>
+                Compress all ({fileItems.length})
+              </Btn>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label="Default format"
+              hint={
+                globalFormat === "image/jpeg"
+                  ? "JPG fills transparent areas with opaque white"
+                  : globalFormat === "image/png"
+                    ? "PNG uses lossless optimization"
+                    : "WebP provides optimal lossy compression"
+              }
+            >
+              <select
+                className={inputCls}
+                value={globalFormat}
+                onChange={(e) => setGlobalFormat(e.target.value as CompressionFormat)}
+              >
+                <option value="image/webp">WebP (recommended / smallest)</option>
+                <option value="image/jpeg">JPG</option>
+                <option value="image/png">PNG (lossless)</option>
+              </select>
+            </Field>
+
+            {globalFormat === "image/png" ? (
+              <Field
+                label="PNG Lossless Optimization"
+                hint="Preserves 100% pixel detail and transparency"
+              >
+                <select
+                  className={inputCls}
+                  value={globalPngLevel}
+                  onChange={(e) => setGlobalPngLevel(e.target.value as PngOptimizationLevel)}
+                >
+                  <option value="default">Default (balanced adaptive filtering)</option>
+                  <option value="maximum">Maximum (5-filter + alpha reduction)</option>
+                  <option value="fast">Fast (basic filtering)</option>
+                </select>
+              </Field>
+            ) : (
+              <Field
+                label={`Default Quality: ${globalQuality}%`}
+                hint="Lower quality yields smaller file size"
+              >
+                <input
+                  type="range"
+                  min={10}
+                  max={95}
+                  value={globalQuality}
+                  onChange={(e) => setGlobalQuality(+e.target.value)}
+                  className={rangeCls}
+                />
+              </Field>
+            )}
+          </div>
         </div>
       )}
-      {out.length > 0 && (
+
+      {fileItems.length > 0 && (
         <>
-          <p className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] px-4 py-3 text-sm font-semibold tabular-nums text-[#000000]">
-            Saved {fmtBytes(Math.max(0, saved))} across {out.length} image{out.length > 1 ? "s" : ""}.
-          </p>
+          {successfulOutputs.length > 0 && (
+            <p className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] px-4 py-3 text-sm font-semibold tabular-nums text-[#000000]">
+              Saved {fmtBytes(totalSaved)} ({overallPercent}% smaller) across {successfulOutputs.length} image{successfulOutputs.length > 1 ? "s" : ""}.
+            </p>
+          )}
+
+          {failureCount > 0 && (
+            <p className="rounded-2xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-2.5 text-xs font-medium text-[#9F2D18]">
+              {failureCount} file{failureCount > 1 ? "s" : ""} encountered an error. You can adjust settings and retry.
+            </p>
+          )}
+
           <div className="grid gap-3">
-            {out.map((o) => (
-              <div key={o.name} className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-3.5">
-                <img src={o.url} alt="" width={64} height={64} className="h-16 w-16 shrink-0 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] object-cover" />
-                <div className="min-w-0 flex-1 text-sm">
-                  <p className="truncate font-semibold text-[#000000]">{o.name}</p>
-                  <p className="mt-0.5 tabular-nums text-[#4A4740]">
-                    {fmtBytes(o.before)} → <b className="text-[#000000]">{fmtBytes(o.blob.size)}</b> ({Math.round((1 - o.blob.size / o.before) * 100)}% smaller)
-                  </p>
+            {fileItems.map((item) => (
+              <div
+                key={item.id}
+                data-testid="compressor-card"
+                className={`rounded-2xl border p-4 transition-colors ${item.error
+                  ? "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                  : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
+                  }`}
+              >
+                {/* Individual Settings Header */}
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-[#D6CCB5]/40 pb-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold text-sm text-[#000000]">{item.file.name}</p>
+                    <p className="text-xs text-[#4A4740]">
+                      Original: {fmtBytes(item.file.size)}
+                    </p>
+                  </div>
+
+                  {/* Individual Image Controls */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      className="rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-2.5 py-1 text-xs font-medium text-[#000000]"
+                      value={item.format}
+                      onChange={(e) =>
+                        updateItemConfig(item.id, {
+                          format: e.target.value as CompressionFormat,
+                        })
+                      }
+                    >
+                      <option value="image/webp">WebP</option>
+                      <option value="image/jpeg">JPG</option>
+                      <option value="image/png">PNG</option>
+                    </select>
+
+                    {item.format === "image/png" ? (
+                      <select
+                        className="rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-2.5 py-1 text-xs text-[#000000]"
+                        value={item.pngLevel}
+                        onChange={(e) =>
+                          updateItemConfig(item.id, {
+                            pngLevel: e.target.value as PngOptimizationLevel,
+                          })
+                        }
+                      >
+                        <option value="default">Default</option>
+                        <option value="maximum">Maximum</option>
+                        <option value="fast">Fast</option>
+                      </select>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="range"
+                          min={10}
+                          max={95}
+                          value={item.quality}
+                          onChange={(e) =>
+                            updateItemConfig(item.id, { quality: +e.target.value })
+                          }
+                          className="h-1.5 w-20 cursor-pointer accent-[#000000]"
+                        />
+                        <span className="w-8 text-right text-xs tabular-nums text-[#4A4740]">
+                          {item.quality}%
+                        </span>
+                      </div>
+                    )}
+
+                    <Btn
+                      variant="ghost"
+                      busy={item.busy}
+                      onClick={() => compressSingle(item.id)}
+                    >
+                      {item.output ? "Recompress" : "Compress"}
+                    </Btn>
+                  </div>
                 </div>
-                <DownloadBtn onClick={() => downloadBlob(o.blob, o.name)} />
+
+                {/* Error Card */}
+                {item.error ? (
+                  <div className="flex items-center gap-3 text-sm">
+                    <AlertTriangle className="h-5 w-5 shrink-0 text-[#9F2D18]" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs text-[#9F2D18]">{item.error}</p>
+                    </div>
+                  </div>
+                ) : item.output ? (
+                  /* Comparison & Result Card */
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                    <div className="flex items-center gap-3">
+                      <div className="flex flex-col items-center">
+                        <span className="text-[10px] font-bold tracking-wider text-[#4A4740] uppercase">
+                          Original
+                        </span>
+                        {item.originalUrl ? (
+                          <img
+                            src={item.originalUrl}
+                            alt={`Original ${item.file.name}`}
+                            width={64}
+                            height={64}
+                            className="h-16 w-16 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-16 w-16 items-center justify-center rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] text-xs text-[#4A4740]">
+                            N/A
+                          </div>
+                        )}
+                        <span className="mt-1 text-xs tabular-nums text-[#4A4740]">
+                          {fmtBytes(item.output.originalSize)}
+                        </span>
+                      </div>
+
+                      <ArrowRight className="h-4 w-4 shrink-0 text-[#4A4740]" aria-hidden="true" />
+
+                      <div className="flex flex-col items-center">
+                        <span className="text-[10px] font-bold tracking-wider text-[#4A4740] uppercase">
+                          Compressed
+                        </span>
+                        <img
+                          src={item.output.compressedUrl}
+                          alt={`Compressed ${item.output.name}`}
+                          width={64}
+                          height={64}
+                          className="h-16 w-16 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] object-cover"
+                        />
+                        <span className="mt-1 text-xs font-semibold tabular-nums text-[#000000]">
+                          {fmtBytes(item.output.compressedSize)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 flex-1 text-sm">
+                      <p data-testid="compressed-name" className="truncate font-semibold text-[#000000]">{item.output.name}</p>
+                      <p className="mt-0.5 text-xs text-[#4A4740]">
+                        {item.output.width} × {item.output.height} px · {extFor(item.output.format).toUpperCase()}
+                      </p>
+                      <p className="mt-1 text-xs tabular-nums">
+                        {item.output.isSmaller ? (
+                          <span className="font-semibold text-[#000000]">
+                            {item.output.percentReduction}% smaller (saved {fmtBytes(item.output.savedBytes)})
+                          </span>
+                        ) : (
+                          <span className="text-[#4A4740]">
+                            No reduction ({fmtBytes(item.output.compressedSize - item.output.originalSize)} larger)
+                            {item.output.format === "image/png" && (
+                              <span className="ml-1 text-[11px] text-[#4A4740]">
+                                (Lossless PNG preserves 100% pixel data)
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center self-end sm:self-center">
+                      <DownloadBtn onClick={() => downloadBlob(item.output!.blob, item.output!.name)} />
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
+
+          {successfulOutputs.length > 1 && (
+            <div>
+              <Btn onClick={handleDownloadZip} busy={zipping}>
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download all as ZIP ({successfulOutputs.length} images)
+              </Btn>
+            </div>
+          )}
+
+          <ErrorNote msg={zipError} />
         </>
       )}
     </Panel>
@@ -1482,74 +1987,325 @@ export function ImageResizer() {
 }
 
 /* ---------- Format Converter ---------- */
+type ConverterStatus = "pending" | "converting" | "converted" | "error";
+
+interface ConverterFileItem {
+  id: string;
+  file: File;
+  originalUrl: string;
+  status: ConverterStatus;
+  convertedUrl?: string;
+  output?: ConvertedItem;
+  error?: string;
+}
+
+function revokeConverterItemUrls(items: ConverterFileItem[], includeOriginal = true) {
+  for (const item of items) {
+    if (includeOriginal && item.originalUrl) {
+      URL.revokeObjectURL(item.originalUrl);
+    }
+    if (item.convertedUrl) {
+      URL.revokeObjectURL(item.convertedUrl);
+    }
+  }
+}
+
 export function FormatConverter() {
-  const [files, setFiles] = useState<File[]>([]);
-  const [to, setTo] = useState("image/png");
-  const [out, setOut] = useState<Out[]>([]);
+  const [items, setItems] = useState<ConverterFileItem[]>([]);
+  const [to, setTo] = useState<ConversionFormat>("image/png");
   const [busy, setBusy] = useState(false);
   const [sampling, setSampling] = useState(false);
+  const [zipping, setZipping] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [zipError, setZipError] = useState<string | null>(null);
+
+  const itemsRef = useRef<ConverterFileItem[]>([]);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  useEffect(() => {
+    return () => {
+      revokeConverterItemUrls(itemsRef.current, true);
+    };
+  }, []);
+
+  const handleFiles = (newFiles: File[]) => {
+    if (newFiles.length === 0) return;
+    revokeConverterItemUrls(itemsRef.current, true);
+
+    const created: ConverterFileItem[] = newFiles.map((file, idx) => ({
+      id: `conv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+      file,
+      originalUrl: URL.createObjectURL(file),
+      status: "pending",
+    }));
+
+    setItems(created);
+    setBatchError(null);
+    setZipError(null);
+  };
+
+  const handleClear = () => {
+    revokeConverterItemUrls(itemsRef.current, true);
+    setItems([]);
+    setBatchError(null);
+    setZipError(null);
+  };
+
+  const handleFormatChange = (nextFormat: ConversionFormat) => {
+    if (nextFormat === to) return;
+    setTo(nextFormat);
+    setBatchError(null);
+    setZipError(null);
+
+    // Clear stale outputs so users do not download previous-format conversions
+    setItems((prev) => {
+      if (prev.length === 0) return prev;
+      revokeConverterItemUrls(prev, false);
+      return prev.map((item) => ({
+        ...item,
+        status: "pending",
+        convertedUrl: undefined,
+        output: undefined,
+        error: undefined,
+      }));
+    });
+  };
+
   const run = async () => {
-    setBusy(true); const res: Out[] = [];
-    for (const f of files) {
-      const bitmap = await decodeImage(f);
-      try {
-        const orientedCanvas = correctImageOrientation(bitmap);
-        const blob = await canvasToBlob(orientedCanvas, {
-          type: to as SupportedCanvasOutputType,
-          quality: 0.92,
-          backgroundColor: to === "image/jpeg" ? "#ffffff" : null,
-        });
-        res.push({ name: `${baseName(f.name)}.${extFor(to)}`, before: f.size, blob, url: URL.createObjectURL(blob) });
-      } finally {
-        bitmap.close();
-      }
+    const current = itemsRef.current;
+    if (current.length === 0) return;
+
+    setBusy(true);
+    setBatchError(null);
+    setZipError(null);
+
+    revokeConverterItemUrls(current, false);
+    setItems((prev) =>
+      prev.map((item) => ({
+        ...item,
+        status: "converting",
+        convertedUrl: undefined,
+        output: undefined,
+        error: undefined,
+      }))
+    );
+
+    try {
+      const results = await convertBatch(
+        current.map((item) => ({
+          file: item.file,
+          id: item.id,
+          originalFilename: item.file.name,
+        })),
+        { format: to, quality: 0.92 }
+      );
+
+      setItems((prev) =>
+        prev.map((item, idx) => {
+          const res = results[idx];
+          if (!res || !isConvertedItem(res)) {
+            return {
+              ...item,
+              status: "error",
+              convertedUrl: undefined,
+              output: undefined,
+              error: res?.error || "Failed to convert image.",
+            };
+          }
+
+          return {
+            ...item,
+            status: "converted",
+            convertedUrl: URL.createObjectURL(res.blob),
+            output: res,
+            error: undefined,
+          };
+        })
+      );
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "Format conversion failed.");
+      setItems((prev) =>
+        prev.map((item) =>
+          item.status === "converting"
+            ? {
+                ...item,
+                status: "error",
+                error: err instanceof Error ? err.message : "Failed to convert image.",
+              }
+            : item
+        )
+      );
+    } finally {
+      setBusy(false);
     }
-    setOut(res); setBusy(false);
   };
+
+  const successfulOutputs = items
+    .map((it) => it.output)
+    .filter((out): out is ConvertedItem => Boolean(out));
+
+  const failureCount = items.filter((it) => it.status === "error").length;
+
   const zip = async () => {
-    const z = new JSZip();
-    out.forEach((o) => z.file(o.name, o.blob));
-    downloadBlob(await z.generateAsync({ type: "blob" }), "converted-images.zip");
+    if (successfulOutputs.length === 0) return;
+    setZipping(true);
+    setZipError(null);
+    try {
+      const zipBlob = await createConvertedZipArchive(successfulOutputs);
+      downloadBlob(zipBlob, "converted-images.zip");
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : "Could not create ZIP archive.");
+    } finally {
+      setZipping(false);
+    }
   };
+
   return (
     <Panel>
-      <Dropzone accept="image/*" multiple label="Drop images to convert" onFiles={(f) => { setFiles(f); setOut([]); }}
-        sample={{ label: "Try sample images", busy: sampling, onPick: async () => { setSampling(true); const [a, b] = await Promise.all([loadSample("photo"), loadSample("logo")]); setFiles([a, b]); setOut([]); setSampling(false); } }} />
-      {files.length > 0 && (
+      <Dropzone
+        accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
+        multiple
+        label="Drop JPG, PNG, WebP, AVIF or BMP images to convert"
+        onFiles={handleFiles}
+        sample={{
+          label: "Try sample images",
+          busy: sampling,
+          onPick: async () => {
+            setSampling(true);
+            setBatchError(null);
+            try {
+              const [a, b] = await Promise.all([loadSample("photo"), loadSample("logo")]);
+              handleFiles([a, b]);
+            } catch (err) {
+              setBatchError(err instanceof Error ? err.message : "Could not load sample images.");
+            } finally {
+              setSampling(false);
+            }
+          },
+        }}
+      />
+
+      {items.length > 0 && (
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Convert to">
             <div className="flex gap-2">
-              {["image/png", "image/jpeg", "image/webp"].map((m) => (
+              {SUPPORTED_CONVERTER_OUTPUT_FORMATS.map((m) => (
                 <button
                   key={m}
                   type="button"
                   aria-pressed={to === m}
-                  onClick={() => setTo(m)}
-                  className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${to === m
-                    ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-                    : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
-                    }`}
+                  onClick={() => handleFormatChange(m)}
+                  className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${
+                    to === m
+                      ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                      : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
+                  }`}
                 >
-                  {extFor(m).toUpperCase()}
+                  {getExtensionForFormat(m).toUpperCase()}
                 </button>
               ))}
             </div>
           </Field>
-          <Btn busy={busy} onClick={run}>Convert {files.length} file{files.length > 1 ? "s" : ""}</Btn>
-          {to === "image/jpeg" && <span className="text-xs text-[#4A4740]">JPG has no transparency — transparent areas become white.</span>}
+
+          <Btn busy={busy} onClick={run}>
+            Convert {items.length} file{items.length > 1 ? "s" : ""}
+          </Btn>
+          <Btn variant="ghost" disabled={busy} onClick={handleClear}>
+            Clear
+          </Btn>
+
+          <span className="text-xs text-[#4A4740]">
+            {to === "image/jpeg"
+              ? "JPG does not support transparency — transparent areas become white."
+              : "Preserves existing transparency (opaque inputs remain opaque)."}
+          </span>
         </div>
       )}
-      {out.length > 0 && (
+
+      <ErrorNote msg={batchError} />
+
+      {failureCount > 0 && (
+        <p role="status" className="rounded-2xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-2.5 text-xs font-medium text-[#9F2D18]">
+          {failureCount} file{failureCount > 1 ? "s" : ""} failed to convert. Other valid files were still processed.
+        </p>
+      )}
+
+      {items.length > 0 && (
         <div className="grid gap-3">
-          {out.map((o) => (
-            <div key={o.name} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-3 text-sm">
-              <img src={o.url} alt="" width={48} height={48} className="h-12 w-12 shrink-0 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] object-cover" />
-              <span className="min-w-0 flex-1 truncate font-semibold text-[#000000]">{o.name}</span>
-              <span className="tabular-nums text-[#4A4740]">{fmtBytes(o.blob.size)}</span>
-              <DownloadBtn onClick={() => downloadBlob(o.blob, o.name)}>Save</DownloadBtn>
+          {items.map((item) => (
+            <div
+              key={item.id}
+              data-testid="converter-card"
+              className={`flex flex-wrap items-center gap-3 rounded-2xl border p-3.5 text-sm ${
+                item.status === "error"
+                  ? "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                  : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
+              }`}
+            >
+              {item.convertedUrl ? (
+                <img
+                  src={item.convertedUrl}
+                  alt={`Converted ${item.output?.name ?? item.file.name}`}
+                  width={48}
+                  height={48}
+                  className="h-12 w-12 shrink-0 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] object-cover"
+                />
+              ) : item.originalUrl ? (
+                <img
+                  src={item.originalUrl}
+                  alt={`Source ${item.file.name}`}
+                  width={48}
+                  height={48}
+                  className="h-12 w-12 shrink-0 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] object-cover"
+                />
+              ) : (
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] text-xs text-[#4A4740]">
+                  N/A
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <p data-testid="converted-name" className="truncate font-semibold text-[#000000]">
+                  {item.output ? item.output.name : item.file.name}
+                </p>
+
+                {item.status === "error" ? (
+                  <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-[#9F2D18]">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{item.error}</span>
+                  </p>
+                ) : item.output ? (
+                  <p className="mt-0.5 text-xs tabular-nums text-[#4A4740]">
+                    {fmtBytes(item.output.originalSize)} → <b className="text-[#000000]">{fmtBytes(item.output.convertedSize)}</b> · {item.output.width} × {item.output.height} px · {getExtensionForFormat(item.output.format).toUpperCase()}
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-xs tabular-nums text-[#4A4740]">
+                    {fmtBytes(item.file.size)} · {item.status === "converting" ? "Converting…" : `Ready (${getExtensionForFormat(to).toUpperCase()})`}
+                  </p>
+                )}
+              </div>
+
+              {item.output && (
+                <DownloadBtn onClick={() => downloadBlob(item.output!.blob, item.output!.name)}>
+                  Save
+                </DownloadBtn>
+              )}
             </div>
           ))}
-          {out.length > 1 && <div><DownloadBtn onClick={zip}>Download all as ZIP</DownloadBtn></div>}
+
+          {(successfulOutputs.length > 1 || (items.length > 1 && successfulOutputs.length >= 1)) && (
+            <div>
+              <Btn onClick={zip} busy={zipping}>
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download all as ZIP ({successfulOutputs.length} file{successfulOutputs.length > 1 ? "s" : ""})
+              </Btn>
+            </div>
+          )}
+
+          <ErrorNote msg={zipError} />
         </div>
       )}
     </Panel>
@@ -1648,10 +2404,12 @@ function FrameThumb({ id, fg }: { id: QrFrame; fg: string }) {
 export function QrGenerator() {
   const [mode, setMode] = useState<"design" | "print" | "collage">("design");
   const [type, setType] = useState<QrType>("url");
-  const [text, setText] = useState("https://marvedge.com/");
+  const [urlInput, setUrlInput] = useState("https://marvedge.com/");
+  const [textInput, setTextInput] = useState("");
   const [ssid, setSsid] = useState(""); const [pass, setPass] = useState(""); const [enc, setEnc] = useState("WPA");
   const [mailTo, setMailTo] = useState(""); const [mailSub, setMailSub] = useState(""); const [mailBody, setMailBody] = useState("");
   const [phone, setPhone] = useState("");
+  const [phoneCountry, setPhoneCountry] = useState<CountryCode>(DEFAULT_PHONE_COUNTRY);
   const [vName, setVName] = useState(""); const [vOrg, setVOrg] = useState(""); const [vTel, setVTel] = useState(""); const [vMail, setVMail] = useState(""); const [vUrl, setVUrl] = useState("");
   const [fg, setFg] = useState("#000000"); const [bg, setBg] = useState("#FFFFFF");
   const [size, setSize] = useState(512);
@@ -1661,96 +2419,102 @@ export function QrGenerator() {
   const [shape, setShape] = useState<QrShape>("square");
   const [corner, setCorner] = useState<QrCorner>("square");
   const [logo, setLogo] = useState<HTMLImageElement | null>(null);
+  const [logoError, setLogoError] = useState("");
+  const [exportError, setExportError] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
-  const lastQrFailureRef = useRef<string | null>(null);
 
-  const value =
-    type === "wifi" ? `WIFI:T:${enc};S:${ssid};P:${pass};;`
-      : type === "email" ? `mailto:${mailTo}?subject=${encodeURIComponent(mailSub)}&body=${encodeURIComponent(mailBody)}`
-        : type === "phone" ? `tel:${phone.replace(/[^+\d]/g, "")}`
-          : type === "vcard" ? ["BEGIN:VCARD", "VERSION:3.0", `FN:${vName}`, vOrg && `ORG:${vOrg}`, vTel && `TEL:${vTel}`, vMail && `EMAIL:${vMail}`, vUrl && `URL:${vUrl}`, "END:VCARD"].filter(Boolean).join("\n")
-            : text;
+  const effectiveLevel = logo ? "H" : level;
+  const payloadResult = buildQrPayload(
+    {
+      type,
+      url: urlInput,
+      text: textInput,
+      ssid,
+      pass,
+      enc,
+      mailTo,
+      mailSub,
+      mailBody,
+      phone,
+      phoneCountry,
+      vName,
+      vOrg,
+      vTel,
+      vMail,
+      vUrl,
+    },
+    effectiveLevel,
+  );
+  const value = payloadResult.value ?? "";
+  const qrError = payloadResult.error ?? "";
   const plainSvg = shape === "square" && corner === "square" && frame === "none" && !logo;
-
-  let qrError = "";
-  if (!value.trim()) {
-    qrError = "Enter content to generate a QR code.";
-  } else {
-    try {
-      QRCode.create(value, { errorCorrectionLevel: level });
-    } catch {
-      qrError = "This content is too long or invalid for a QR code. Please shorten or check it.";
-    }
-  }
-
-  useEffect(() => {
-    if (!qrError) {
-      lastQrFailureRef.current = null;
-      return;
-    }
-
-    const failureKey = `invalid_input:${type}:${value}`;
-
-    if (lastQrFailureRef.current === failureKey) return;
-
-    lastQrFailureRef.current = failureKey;
-
-    trackQrEvent("qr_generation_failed", {
-      reason: "invalid_input",
-    });
-  }, [qrError, type, value]);
 
   useEffect(() => {
     const c = canvasRef.current;
     if (!c) return;
 
-    if (qrError) {
+    if (qrError || !value) {
       c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+      trackQrEvent("qr_generation_failed", {
+        reason: "invalid_input",
+      });
       return;
     }
 
     try {
-      drawQr(c, value, { fg, bg, size, level, shape, corner, frame, logo });
-      lastQrFailureRef.current = null;
+      drawQr(c, value, { fg, bg, size, level: effectiveLevel, shape, corner, frame, logo });
     } catch {
       c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
-
-      const failureKey = `generation_error:${type}:${value}`;
-
-      if (lastQrFailureRef.current !== failureKey) {
-        lastQrFailureRef.current = failureKey;
-
-        trackQrEvent("qr_generation_failed", {
-          reason: "generation_error",
-        });
-      }
+      trackQrEvent("qr_generation_failed", {
+        reason: "generation_error",
+      });
     }
-  }, [value, type, fg, bg, size, level, shape, corner, frame, logo, qrError]);
+  }, [value, fg, bg, size, effectiveLevel, shape, corner, frame, logo, qrError]);
+
+  const cardDetails = getQrCardDetails({
+    type,
+    text: type === "url" ? urlInput : textInput,
+    ssid,
+    mailTo,
+    mailSub,
+    phone,
+    phoneCountry,
+    vName,
+    vOrg,
+    vTel,
+    vMail,
+    vUrl,
+  });
 
   const downloadPng = () => {
     const c = canvasRef.current;
-    if (!c || qrError) return;
-
-    download(c.toDataURL("image/png"), "qr-code.png");
+    if (!c || qrError || !value) return;
+    setExportError("");
+    try {
+      download(exportBrandedQrPng(c, cardDetails), "qr-code.png");
     trackQrEvent("qr_downloaded", { format: "png" });
+    } catch {
+      setExportError("Could not export PNG. Please try again.");
+    }
   };
 
   const downloadSvg = async () => {
-    if (qrError || !plainSvg) return;
-
+    if (qrError || !value || !plainSvg) return;
+    setExportError("");
     try {
       const svg = await QRCode.toString(value, {
         width: size,
-        margin: 2,
+        margin: 4,
         color: { dark: fg, light: bg },
-        errorCorrectionLevel: level,
+        errorCorrectionLevel: effectiveLevel,
         type: "svg",
       });
-      download(new Blob([svg], { type: "image/svg+xml" }), "qr-code.svg");
+      const brandedSvg = wrapBrandedQrSvg(svg, cardDetails, size);
+      download(new Blob([brandedSvg], { type: "image/svg+xml" }), "qr-code.svg");
       trackQrEvent("qr_downloaded", { format: "svg" });
     } catch {
-      // Invalid content is handled by qrError.
+      setExportError("Could not export SVG for this content. Try PNG instead.");
     }
   };
   return (
@@ -1811,10 +2575,10 @@ export function QrGenerator() {
           level={level}
         />
       ) : mode === "collage" ? (
-        <QrCollage value={value} fg={fg} bg={bg} shape={shape} corner={corner} logo={logo} />
+        <QrCollage value={value} fg={fg} bg={bg} shape={shape} corner={corner} logo={logo} level={effectiveLevel} />
       ) : (
-        <div className="grid gap-8 lg:grid-cols-[1fr_300px]">
-          <div className="grid content-start gap-7">
+        <div className="grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <div className="grid min-w-0 content-start gap-7">
             {/* step 1: content */}
             <div className="grid gap-3">
               <StepHead n={1} title="Complete the content" />
@@ -1835,20 +2599,42 @@ export function QrGenerator() {
                 </div>
               )}
               {type === "phone" && (
-                <Field label="Phone number" hint="Include the country code, e.g. +91 98765 43210"><input className={inputCls} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" /></Field>
+                <Field label="Phone number" hint="Select a country code or enter an international number">
+                  <PhoneCountryInput
+                    country={phoneCountry}
+                    onCountryChange={setPhoneCountry}
+                    value={phone}
+                    onChange={setPhone}
+                    ariaLabel="Phone number"
+                  />
+                </Field>
               )}
               {type === "vcard" && (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Full name"><input className={inputCls} value={vName} onChange={(e) => setVName(e.target.value)} placeholder="Asha Verma" /></Field>
                   <Field label="Company"><input className={inputCls} value={vOrg} onChange={(e) => setVOrg(e.target.value)} /></Field>
-                  <Field label="Phone"><input className={inputCls} value={vTel} onChange={(e) => setVTel(e.target.value)} /></Field>
+                  <Field label="Phone">
+                    <PhoneCountryInput
+                      country={phoneCountry}
+                      onCountryChange={setPhoneCountry}
+                      value={vTel}
+                      onChange={setVTel}
+                      ariaLabel="vCard phone number"
+                    />
+                  </Field>
                   <Field label="Email"><input className={inputCls} value={vMail} onChange={(e) => setVMail(e.target.value)} /></Field>
-                  <Field label="Website"><input className={inputCls} value={vUrl} onChange={(e) => setVUrl(e.target.value)} /></Field>
+                  <Field label="Website"><input className={inputCls} value={vUrl} onChange={(e) => setVUrl(e.target.value)} placeholder="https://www.example.com" /></Field>
                 </div>
               )}
               {(type === "url" || type === "text") && (
                 <Field label={type === "url" ? "Enter your website" : "Enter your text"}>
-                  <textarea rows={type === "url" ? 1 : 3} className={inputCls} value={text} onChange={(e) => setText(e.target.value)} placeholder={type === "url" ? "E.g. https://www.myweb.com/" : "Anything you like…"} />
+                  <textarea
+                    rows={type === "url" ? 1 : 3}
+                    className={inputCls}
+                    value={type === "url" ? urlInput : textInput}
+                    onChange={(e) => (type === "url" ? setUrlInput(e.target.value) : setTextInput(e.target.value))}
+                    placeholder={type === "url" ? "E.g. https://www.myweb.com/" : "Anything you like…"}
+                  />
                 </Field>
               )}
             </div>
@@ -1992,10 +2778,35 @@ export function QrGenerator() {
                 <div className="grid gap-3">
                   <div className="flex flex-wrap items-center gap-3">
                     <Btn variant="ghost" onClick={() => logoInputRef.current?.click()}><Upload className="h-4 w-4" aria-hidden="true" />{logo ? "Change logo" : "Upload a logo"}</Btn>
-                    {logo && <Btn variant="ghost" onClick={() => setLogo(null)}><X className="h-4 w-4" aria-hidden="true" />Remove</Btn>}
+                    {logo && <Btn variant="ghost" onClick={() => { setLogo(null); setLogoError(""); }}><X className="h-4 w-4" aria-hidden="true" />Remove</Btn>}
                     <input ref={logoInputRef} type="file" hidden accept="image/*"
-                      onChange={async (e) => { const f = e.target.files?.[0]; if (f) setLogo(await loadImage(f)); e.target.value = ""; }} />
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        const fileErr = validateQrLogoFile(f);
+                        if (fileErr) {
+                          setLogoError(fileErr);
+                          return;
+                        }
+                        setLogoError("");
+                        const objectUrl = URL.createObjectURL(f);
+                        try {
+                          const img = await new Promise<HTMLImageElement>((res, rej) => {
+                            const el = new Image();
+                            el.onload = () => res(el);
+                            el.onerror = () => rej(new Error("Could not read logo image."));
+                            el.src = objectUrl;
+                          });
+                          setLogo(img);
+                        } catch {
+                          setLogoError("Could not read that logo image. Try a valid PNG, JPG, or SVG.");
+                        } finally {
+                          URL.revokeObjectURL(objectUrl);
+                        }
+                      }} />
                   </div>
+                  {logoError && <p role="alert" className="text-xs text-red-700">{logoError}</p>}
                   <p className="text-xs text-[#4A4740]">Your logo sits in the middle on a clean patch. We automatically switch to the strongest error correction (H) so the code keeps scanning.</p>
                 </div>
               )}
@@ -2025,10 +2836,22 @@ export function QrGenerator() {
           </div>
 
           {/* step 3: download */}
-          <div className="grid content-start justify-items-center gap-4 rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-6">
+          <div className="grid min-w-0 content-start justify-items-center gap-4 rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-6">
             <StepHead n={3} title="Download your QR" />
-            <div className="rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-4 shadow-sm">
-              <canvas ref={canvasRef} className="w-56 rounded-lg" aria-label="QR code preview" />
+            <div className="w-full min-w-0 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-sm">
+              <div className="mb-3 min-w-0 text-center">
+                <p className="break-words text-base font-bold text-[#000000]">{cardDetails.heading}</p>
+                <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-xs font-medium leading-snug text-[#4A4740] line-clamp-3">
+                  {cardDetails.label}: {cardDetails.detail}
+                </p>
+              </div>
+              <div className="flex justify-center rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] p-3">
+                <canvas ref={canvasRef} className="h-auto w-52 max-w-full rounded-lg" aria-label="QR code preview" />
+              </div>
+              <div className="mt-3 text-right leading-tight">
+                <span className="block text-[10px] text-[#4A4740]">Create your own QR code</span>
+                <span className="block text-[11px] font-semibold text-[#000000]">marvedge.com ↗</span>
+              </div>
             </div>
             <div className="flex flex-wrap justify-center gap-2">
               <DownloadBtn onClick={downloadPng} disabled={!!qrError}>PNG</DownloadBtn>
@@ -2036,6 +2859,7 @@ export function QrGenerator() {
             </div>
             {!plainSvg && <p className="text-center text-xs text-[#4A4740]">SVG export is available for the classic square style without a frame or logo.</p>}
             {qrError && <p role="alert" className="text-center text-sm text-red-700">{qrError}</p>}
+            {exportError && <p role="alert" className="text-center text-sm text-red-700">{exportError}</p>}
             <p className="text-center text-xs text-[#4A4740]">Updates live as you type — scan it with your phone to test.</p>
             <Btn
               variant="ghost"
@@ -2098,7 +2922,16 @@ export function FaviconGenerator() {
         return setErr("Could not read image dimensions. Please try another image.");
       }
       setFileName(baseName(f.name) || "favicon");
-      setImg(loaded);
+      setImg((prev) => {
+        if (prev?.src?.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(prev.src);
+          } catch {
+            // Safe teardown
+          }
+        }
+        return loaded;
+      });
     } catch {
       setErr("Could not decode the selected image file. It may be corrupted or unsupported.");
     }
@@ -2164,8 +2997,13 @@ export function FaviconGenerator() {
     setBusy(true);
     setErr(null);
     setProgress(10);
-    setProgressStatus("Preparing PNG icon sizes...");
+    setProgressStatus("Preparing your brand mark...");
+    const paint = () =>
+      typeof requestAnimationFrame === "function"
+        ? new Promise<void>((r) => requestAnimationFrame(() => r()))
+        : Promise.resolve();
     try {
+      await paint();
       const z = new JSZip();
 
       // 1. Package individual PNG icons
@@ -2174,13 +3012,14 @@ export function FaviconGenerator() {
         z.file(name, i.blob);
       });
 
-      setProgress(35);
-      setProgressStatus("Compiling binary Windows ICO (16, 32, 48)...");
+      setProgress(25);
+      setProgressStatus("Sculpting crisp icon sizes...");
+      await paint();
       const icoSizes = [16, 32, 48];
       const icoSources = await Promise.all(
         icoSizes.map(async (size) => {
           const match = icons.find((i) => i.s === size);
-          if (!match) throw new Error(`Missing icon size ${size} for ICO packaging.`);
+          if (!match) throw new Error(`Missing ${size}×${size} icon needed for favicon.ico.`);
           const buffer = await match.blob.arrayBuffer();
           return {
             width: size,
@@ -2194,20 +3033,29 @@ export function FaviconGenerator() {
       z.file("favicon.ico", icoBinary);
 
       // 3. Package web manifest & HTML snippet
-      setProgress(55);
-      setProgressStatus("Generating web manifest & HTML snippet...");
+      setProgress(45);
+      setProgressStatus("Assembling multi-size ICO & manifest...");
+      await paint();
       z.file("site.webmanifest", generateWebManifest(fileName));
       z.file("snippet.html", generateFaviconHtmlSnippet());
 
       setProgress(65);
-      setProgressStatus("Compressing ZIP archive...");
+      setProgressStatus("Polishing your icon pack...");
+      await paint();
       const zipBlob = await z.generateAsync({ type: "blob" }, (metadata) => {
-        const mapped = Math.min(95, Math.max(65, Math.round(65 + (metadata.percent / 100) * 30)));
+        const mapped = Math.min(94, Math.max(65, Math.round(65 + (metadata.percent / 100) * 29)));
         setProgress(mapped);
       });
 
+      setProgress(96);
+      setProgressStatus("Verifying your ZIP bundle...");
+      await paint();
+      if (!zipBlob || zipBlob.size === 0) {
+        throw new Error("The generated icon pack ZIP was empty. Please try uploading your logo again.");
+      }
+
       setProgress(100);
-      setProgressStatus("Complete!");
+      setProgressStatus("Your icons are ready to download!");
       download(zipBlob, `${fileName}-favicons.zip`);
     } catch (e: unknown) {
       setProgress(0);
@@ -2302,7 +3150,7 @@ export function FaviconGenerator() {
                       busy ? "animate-pulse" : ""
                     }`}
                   />
-                  {progressStatus || (busy ? "Packaging icon pack..." : "Complete!")}
+                  {progressStatus || (busy ? "Assembling multi-size ICO & manifest..." : "Your icons are ready to download!")}
                 </span>
                 <span className="tabular-nums font-bold text-[#000000]">{progress}%</span>
               </div>
@@ -2338,126 +3186,4 @@ export function FaviconGenerator() {
 }
 
 /* ---------- PDF Merger & Splitter ---------- */
-const parseRanges = (s: string, max: number) => {
-  const pages: number[] = [];
-  s.split(",").forEach((part) => {
-    const [a, b] = part.trim().split("-").map((x) => parseInt(x, 10));
-    if (!a) return;
-    for (let p = a; p <= (b || a); p++) if (p >= 1 && p <= max) pages.push(p - 1);
-  });
-  return pages;
-};
-/** Dummy PDFs built in-browser so the PDF tool can be tried without a real file. */
-async function dummyPdf(title: string, pages: number, name: string) {
-  const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  for (let i = 1; i <= pages; i++) {
-    const p = doc.addPage([595, 842]);
-    p.drawText(title, { x: 56, y: 762, size: 22, font: bold, color: rgb(0, 0, 0) });
-    p.drawText(`Page ${i} of ${pages}`, { x: 56, y: 726, size: 12, font, color: rgb(0.35, 0.35, 0.35) });
-    p.drawText("A dummy document created in your browser so you can try this tool.", { x: 56, y: 690, size: 12, font });
-    p.drawText("Marvedge Tools · marvedge.com", { x: 56, y: 60, size: 10, font, color: rgb(0.5, 0.5, 0.5) });
-  }
-  const bytes = await doc.save();
-  return new File([bytes as Uint8Array<ArrayBuffer>], name, { type: "application/pdf" });
-}
-export function PdfTool() {
-  const [mode, setMode] = useState<"merge" | "split">("merge");
-  const [files, setFiles] = useState<{ file: File; pages: number }[]>([]);
-  const [range, setRange] = useState("1-2");
-  const [busy, setBusy] = useState(false);
-  const [sampling, setSampling] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const add = async (fs: File[]) => {
-    setErr(null);
-    try {
-      const loaded = await Promise.all(fs.map(async (file) => ({ file, pages: (await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true })).getPageCount() })));
-      setFiles((prev) => (mode === "split" ? loaded.slice(0, 1) : [...prev, ...loaded]));
-    } catch { setErr("One of those files couldn't be read as a PDF."); }
-  };
-  const move = (i: number, d: number) => setFiles((f) => { const n = [...f]; const [x] = n.splice(i, 1); if (x) n.splice(i + d, 0, x); return n; });
-  const run = async () => {
-    setBusy(true); setErr(null);
-    try {
-      const out = await PDFDocument.create();
-      if (mode === "merge") {
-        for (const { file } of files) {
-          const src = await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true });
-          (await out.copyPages(src, src.getPageIndices())).forEach((p) => out.addPage(p));
-        }
-      } else {
-        const src = await PDFDocument.load(await files[0]!.file.arrayBuffer(), { ignoreEncryption: true });
-        const idx = parseRanges(range, src.getPageCount());
-        if (!idx.length) throw new Error("Enter page numbers like 1-3, 5");
-        (await out.copyPages(src, idx)).forEach((p) => out.addPage(p));
-      }
-      download(new Blob([(await out.save()) as Uint8Array<ArrayBuffer>], { type: "application/pdf" }), mode === "merge" ? "merged.pdf" : "extracted-pages.pdf");
-    } catch (e) { setErr(e instanceof Error ? e.message : "Something went wrong."); }
-    setBusy(false);
-  };
-  return (
-    <Panel>
-      <div className="flex flex-wrap gap-2">
-        {(["merge", "split"] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            aria-pressed={mode === m}
-            onClick={() => { setMode(m); setFiles([]); }}
-            className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${mode === m
-              ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-              : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
-              }`}
-          >
-            {m === "merge" ? "Merge PDFs" : "Split / extract pages"}
-          </button>
-        ))}
-      </div>
-      <Dropzone accept="application/pdf" multiple={mode === "merge"} label={mode === "merge" ? "Drop PDFs to merge" : "Drop a PDF to split"} onFiles={add}
-        sample={{ label: mode === "merge" ? "Try two sample PDFs" : "Try a sample PDF", busy: sampling, onPick: async () => { setSampling(true); await add(mode === "merge" ? [await dummyPdf("Quarterly Report", 3, "quarterly-report.pdf"), await dummyPdf("Invoice #1042", 2, "invoice-1042.pdf")] : [await dummyPdf("Project Handbook", 4, "handbook.pdf")]); setSampling(false); } }} />
-      {files.length > 0 && (
-        <div className="grid gap-2">
-          {files.map((f, i) => (
-            <div key={`${f.file.name}-${i}`} className="flex items-center gap-3 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-3 text-sm">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#000000] text-xs font-bold tabular-nums text-[#FFFFFF]">{i + 1}</span>
-              <span className="min-w-0 flex-1 truncate font-semibold text-[#000000]">{f.file.name}</span>
-              <span className="shrink-0 tabular-nums text-[#4A4740]">{f.pages} pages</span>
-              {mode === "merge" && <>
-                <button
-                  type="button"
-                  aria-label={`Move ${f.file.name} up`}
-                  disabled={i === 0}
-                  onClick={() => move(i, -1)}
-                  className="cursor-pointer rounded-lg p-1.5 text-[#000000] transition-colors hover:bg-[#FFFFFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:pointer-events-none disabled:opacity-30"
-                >
-                  <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Move ${f.file.name} down`}
-                  disabled={i === files.length - 1}
-                  onClick={() => move(i, 1)}
-                  className="cursor-pointer rounded-lg p-1.5 text-[#000000] transition-colors hover:bg-[#FFFFFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:pointer-events-none disabled:opacity-30"
-                >
-                  <ArrowDown className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </>}
-              <button
-                type="button"
-                aria-label={`Remove ${f.file.name}`}
-                onClick={() => setFiles((x) => x.filter((_, j) => j !== i))}
-                className="cursor-pointer rounded-lg p-1.5 text-[#000000] transition-colors hover:bg-[#FFFFFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          ))}
-          {mode === "split" && <Field label="Pages to extract" hint="e.g. 1-3, 5, 8-10"><input className={inputCls} value={range} onChange={(e) => setRange(e.target.value)} /></Field>}
-          <div><Btn busy={busy} disabled={mode === "merge" && files.length < 2} onClick={run}>{mode === "merge" ? `Merge ${files.length} PDFs` : "Extract pages"}</Btn></div>
-        </div>
-      )}
-      <ErrorNote msg={err} />
-    </Panel>
-  );
-}
+export { PdfTool } from "./PdfTool";

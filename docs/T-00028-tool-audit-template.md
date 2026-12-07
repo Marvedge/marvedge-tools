@@ -106,64 +106,72 @@
 
 - **Route**: `/image-format-converter`
 - **Component**: `FormatConverter` in [src/components/tools/ImageTools.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/ImageTools.tsx)
-- **Primary Goal**: Convert batches of images between standard raster formats.
+- **Conversion Engine**: [src/lib/image/convertImage.ts](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/lib/image/convertImage.ts) (hardened in T-00032)
+- **Primary Goal**: Convert batches of client-side images between PNG, JPEG, and WebP with per-file fault isolation, verified transparency behavior, and collision-safe ZIP downloads.
 
 ### Existing Functionality Verified
-- Accepts multiple files or bundled sample pair (photo JPEG + transparent logo PNG).
-- Target format pill selector: `PNG`, `JPG`, `WEBP`.
-- Contextual warning notice for JPEG: `"JPG has no transparency — transparent areas become white."`
-- Batch conversion processes each image and renders individual download cards with thumbnails, filename extensions matching selected format, and byte sizes.
-- Provides individual "Save" download buttons and a batch "Download all as ZIP" button using `jszip`.
-- Real browser test: Converted sample photo and logo to PNG (1.00 MB / 67.7 KB), JPG (1.00 MB / 67.7 KB with white background), and WebP (99.9 KB / 15.6 KB). Both individual save and ZIP download functioned without console errors.
+- Accepts multiple files filtered to decoder-supported raster MIME types (`SUPPORTED_IMAGE_MIME_TYPES`: JPEG, PNG, WebP, AVIF, BMP) or bundled sample pair (`photo` JPEG + transparent `logo` PNG).
+- Target format pill selector: `PNG`, `JPG`, `WEBP` (`SUPPORTED_CONVERTER_OUTPUT_FORMATS`), with a `Clear` control and automatic clearing of stale previous-format outputs when switching target formats.
+- Contextual transparency messaging:
+  - JPEG target: `"JPG does not support transparency — transparent areas become white."`
+  - PNG / WebP target: `"Preserves existing transparency (opaque inputs remain opaque)."` (never claims to recover lost transparency from opaque JPG sources).
+- Per-file fault isolation: invalid, corrupted, zero-byte, or unsupported files (such as `.svg`) display per-card `AlertTriangle` error status without aborting valid files in the same batch.
+- Deduplicated filenames via hardened `resolveUniqueFilenames` across exact duplicates, generated `(2)` suffixes, and case differences (`Logo.png` vs `logo.png`), ensuring individual `"Save"` downloads and `"Download all as ZIP"` entries match cleanly without overwriting each other.
+- Object URL lifecycle management revokes source and converted `blob:` URLs on replacement, format change, `"Clear"`, and unmount; ZIP generation handles loading state (`zipping`) and recoverable error state (`zipError`).
+- Real browser CDP verification (`feature/t-00032-image-format-converter`):
+  - Sample JPG/PNG converted to PNG (`1,051,664 B` / `69,274 B`, `marvedge-logo.png` corner RGBA `[0,0,0,0]`), WebP (`105,898 B` / `20,922 B`, `marvedge-logo.webp` corner RGBA `[0,0,0,0]`), and JPG (`15,943 B` `marvedge-logo.jpg`, corner RGBA `[255,255,255,255]` white matte).
+  - Transparent WebP (`120x90`) -> PNG preserved corner RGBA `[0,0,0,0]`.
+  - Mixed 8-file batch (`photo.jpg`, `folderA/logo.png`, `folderB/logo.png`, `logo (2).png`, `Logo.png`, `alpha.webp`, `corrupt.jpg`, `vector.svg`) converted 6 valid outputs (`photo.png`, `logo.png`, `logo (2).png`, `logo (2) (2).png`, `Logo (3).png`, `alpha.png`), isolated 2 invalid inputs, and produced a verified `converted-images.zip` containing all 6 valid PNG files with zero console or page errors.
 
 ### Shared Helpers Integrated
-- `decodeImage(f)`: Validates each input file in the batch.
-- `correctImageOrientation(bitmap)`: Normalizes orientation across heterogeneous inputs.
-- `canvasToBlob(orientedCanvas, { type, quality: 0.92, backgroundColor: to === "image/jpeg" ? "#ffffff" : null })`: Preserves transparency for PNG and WebP; guarantees validated white background for JPEG.
-- `downloadBlob(blob, name)`: Used for both single file downloads and the compiled ZIP archive.
-- `bitmap.close()`: Frees resources per image in the conversion loop.
+- `convertBatch` / `convertSingleImage` / `createConvertedZipArchive` / `getExtensionForFormat` in `src/lib/image/convertImage.ts`.
+- `decodeImage(file)`: Validates magic bytes, rejects SVG/HTML/malformed headers, and decodes using `createImageBitmap` with EXIF orientation support.
+- `correctImageOrientation(bitmap)`: Normalizes pixel orientation on an alpha-enabled canvas (`{ alpha: true }`).
+- `canvasToBlob(orientedCanvas, { type, quality: 0.92, backgroundColor })`: Preserves alpha for PNG/WebP (`null`), flattens onto `#ffffff` for JPEG, and rejects silent browser MIME fallbacks.
+- `resolveUniqueFilenames(names)`: Generates collision-free output filenames case-insensitively across duplicate inputs and pre-existing numbered suffixes.
+- `downloadBlob(blob, name)`: Sanitizes output filenames and triggers safe downloads with URL cleanup.
+- `bitmap.close()`: Frees decoded bitmap memory in `finally` per image.
 
 ### Limitations & Missing Functionality
-- Limited to PNG, JPEG, and WebP; does not support AVIF, SVG, BMP, or ICO.
-- Quality is fixed at 0.92 for lossy conversions; no user-facing quality slider is exposed.
-- Transparent flattening color is fixed to `#ffffff`; custom matte colors are not configurable.
-- *[Pending Reference Site / Coda PDF Verification]*: Verify if AVIF input/output, ICO generation, or adjustable lossy quality are required by the reference specification.
+- Output conversion is intentionally limited to `PNG`, `JPEG`, and `WebP` (AVIF, BMP, SVG, and ICO outputs are out of scope for this tool; ICO lives in `FaviconGenerator`).
+- Lossy encoding quality defaults to `0.92` and JPEG transparency matte is fixed to `#ffffff` (no per-image quality slider or custom background color picker).
+- Multi-frame animated inputs (e.g., animated WebP) flatten to their first decoded frame.
 
 ---
 
 ## 5. Tool 4: PDF Merger and Splitter Audit
 
 - **Route**: `/pdf-merger`
-- **Component**: `PdfTool` in [src/components/tools/ImageTools.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/ImageTools.tsx)
-- **Primary Goal**: Combine multiple PDF documents into a single file or extract page ranges from an existing PDF.
+- **Component**: `PdfTool` in [src/components/tools/PdfTool.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/PdfTool.tsx) (re-exported via [src/components/tools/ImageTools.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/ImageTools.tsx))
+- **Engine Modules**: [src/lib/pdf/](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/lib/pdf/index.ts) (`pdfEngine.ts`, `thumbnails.ts`, `parseRanges.ts`, `memoryGuard.ts`)
+- **Primary Goal**: Merge multiple PDFs with visual thumbnail page-level reordering, extract or split page ranges into individual PDFs or ZIP archives, and protect browser memory on corrupted, encrypted, or large documents.
 
-### Existing Functionality Verified
-- Mode toggle: `Merge PDFs` vs `Split / extract pages`.
-- Built-in sample generators via `pdf-lib` (`dummyPdf` creates in-browser sample PDFs: 3-page quarterly report, 2-page invoice, 4-page handbook).
-- Merge Mode:
-  - Accepts multiple PDF files.
-  - Lists loaded documents with name and page counts.
-  - Reordering controls: `ArrowUp` and `ArrowDown` buttons allow changing document concatenation order.
-  - Remove button (`X`) to exclude individual documents.
-  - Merges all pages in sequential order via `PDFDocument.create()` and `copyPages()`.
-  - Downloads result as `merged.pdf`.
-- Split Mode:
-  - Accepts single PDF.
-  - Page range syntax input (`e.g. 1-3, 5, 8-10`), parsed by `parseRanges()`.
-  - Extracts selected page indices and downloads as `extracted-pages.pdf`.
-- Real browser test: Tested 2-document merge (reordered from invoice/report to report/invoice), verified 5 total pages merged, and tested single-document 2-page extraction without console errors.
+### Existing Functionality Verified (Updated for T-00033)
+- Mode toggle: `Merge PDFs` vs `Split / extract pages` (`Extract into one PDF` and `Split into separate PDFs`), plus `Clear all`.
+- Built-in multi-orientation sample PDF generator (`createSamplePdf`) creating portrait and landscape pages cleanly in-browser.
+- **Merge Mode**:
+  - Multi-file upload with `%PDF-` signature checking, structural page-tree verification, file removal, document-order arrows, and total merged page count.
+  - Real page canvas thumbnails via `pdfjs-dist` using same-origin worker (`/pdf.worker.min.mjs`) and bounded concurrency (`2`).
+  - Individual page-level drag-and-drop reordering, accessible `Move earlier`/`Move later` buttons, individual page deletion, and multi-select bulk page deletion (`Select all` / `Remove selected`), preserving source page dimensions and portrait/landscape orientations in `merged.pdf`.
+  - Merged output preview strip with page count and orientation breakdown before downloading.
+- **Split & Extract Mode**:
+  - Strict range parser (`parsePageRangeExpression` / `parseSplitRangeGroups`) rejecting empty, non-numeric, reversed, and out-of-range inputs with explicit `role="alert"` errors while consistently deduplicating repeated selections.
+  - Live output preview breakdown displaying exact included page numbers and resulting page counts.
+  - Single extracted PDF download (`*-extracted.pdf`) or multi-output split PDFs with individual downloads and collision-safe `split-pdfs.zip` archive via `JSZip` + shared `resolveUniqueFilenames`.
+- **Protected & Corrupted PDF Handling**:
+  - Rejects empty files, non-PDF files spoofed with `.pdf`, corrupted/truncated structures, and 0-page PDFs with per-file error cards without interrupting valid files in a batch.
+  - Detects encrypted/password-protected PDFs, supports authenticated password entry via `pdfjs-dist` (`needs_password` / `incorrect_password` / `encrypted_preview_only`), and honestly reports why `pdf-lib` cannot losslessly decrypt encrypted streams for merging/splitting.
+- **Memory Guard**: Enforces desktop/mobile per-file (`100 MB` / `40 MB`), batch (`200 MB` / `80 MB`), and page-count (`400` / `150`) limits, caps automatic thumbnail rasterization at `80` pages, frees canvas/PDF objects immediately, revokes `blob:` URLs cleanly, and serializes jobs with cancellation (`PdfJobController`).
 
 ### Libraries & Helpers Used
-- `pdf-lib` (v1.17.1): Client-side document loading, page copying, font embedding, and serialization.
-- `ui.tsx`: `download()` helper for PDF blob downloads, `Dropzone`, `Field`, `Btn`, `Panel`.
-- Not affected by image helpers (`decodeImage`, `canvasToBlob`) because it operates on PDF binary structures rather than image pixel buffers.
+- `pdf-lib` (`^1.17.1`): Structural parsing, lossless page copying, dimensions/orientation preservation, and output serialization.
+- `pdfjs-dist` (`6.5.438`): Same-origin worker rasterization (`public/pdf.worker.min.mjs`) for thumbnails and authenticated encrypted PDF inspection.
+- `jszip`: Multi-range split archive generation (`createSplitZipArchive`).
+- `@/lib/image/compressImage` (`resolveUniqueFilenames`) & `@/lib/image/downloadBlob` (`downloadBlob`): Shared filename disambiguation and sanitized browser downloads.
 
-### Limitations & Missing Functionality
-- Does not render visual page thumbnails (requires a rasterizer like `pdfjs-dist`).
-- Reordering operates at the whole-document level in merge mode; individual page-level reordering or page deletion across multiple documents is not supported.
-- Does not support encrypted or password-protected PDFs (`ignoreEncryption: true` is passed, but encrypted content cannot be decrypted without a password prompt).
-- Output is a single extracted PDF; does not support bursting all pages into a ZIP of individual 1-page PDFs.
-- *[Pending Reference Site / Coda PDF Verification]*: Verify whether page thumbnail grids, visual drag-and-drop page reordering, or password handling are specified in the reference site or Coda documentation.
+### Limitations & Unsupported Functionality
+- **Encrypted PDF reassembly**: Password-protected PDFs can be authenticated for preview/inspection when password-supported by `pdfjs-dist`, but cannot be losslessly merged or split by `pdf-lib` without first stripping encryption externally.
+- **Thumbnail auto-cap on huge batches**: Eager automatic thumbnail generation stops above `80` pages (`MAX_THUMBNAIL_PAGES_AUTO`) to keep browser memory responsive; merging and splitting remain available for all valid pages up to the batch limit.
 
 ---
 

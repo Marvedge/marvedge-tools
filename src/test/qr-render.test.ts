@@ -97,3 +97,109 @@ describe("QR rendering and scannability", () => {
     ).toBe(true);
   });
 });
+
+import { getQrCardDetails, wrapBrandedQrSvg } from "@/lib/qr-card";
+import { computePrintFitMetrics } from "@/components/tools/QrPrinter";
+
+describe("QR branded card & print fit calculations", () => {
+  it("never exposes Wi-Fi password in card details and includes Scan to connect", () => {
+    const wifi = getQrCardDetails({
+      type: "wifi",
+      text: "",
+      ssid: "OfficeGuest",
+      mailTo: "",
+      mailSub: "",
+      phone: "",
+      vName: "",
+      vOrg: "",
+      vTel: "",
+      vMail: "",
+    });
+    expect(wifi.heading).toBe("Scan to connect");
+    expect(wifi.label).toBe("Wi-Fi");
+    expect(wifi.detail).toBe("Network: OfficeGuest");
+  });
+
+  it("wraps raw SVG in a branded card with subtle bottom-right footer", () => {
+    const svg = wrapBrandedQrSvg(
+      '<svg viewBox="0 0 21 21"><path d="M0 0h1v1H0z"/></svg>',
+      { heading: "Scan to connect", label: "Website", detail: "https://marvedge.com" },
+      400,
+    );
+    expect(svg).toContain("Scan to connect");
+    expect(svg).toContain("Create your own QR code");
+    expect(svg).toContain("marvedge.com ↗");
+  });
+
+  it("detects A6 portrait 3x4 overflow and refuses unsafe shrinking below minSafeQrMm, while A6 2x3 shrinks safely", () => {
+    const a6_3x4 = computePrintFitMetrics({
+      paperW: 105,
+      paperH: 148,
+      margin: 10,
+      qrMm: 35,
+      borderOn: true,
+      borderMm: 1,
+      caption: "Scan me",
+      cols: 3,
+      rows: 4,
+      gap: 6,
+      moduleCount: 25,
+    });
+    expect(a6_3x4.fits).toBe(false);
+    expect(a6_3x4.minSafeQrMm).toBe(15);
+    expect(a6_3x4.canShrinkToFit).toBe(false);
+
+    const a6_2x3 = computePrintFitMetrics({
+      paperW: 105,
+      paperH: 148,
+      margin: 10,
+      qrMm: 35,
+      borderOn: true,
+      borderMm: 1,
+      caption: "Scan me",
+      cols: 2,
+      rows: 3,
+      gap: 6,
+      moduleCount: 25,
+    });
+    expect(a6_2x3.fits).toBe(false);
+    expect(a6_2x3.maxFittingQrMm).toBeGreaterThanOrEqual(15);
+    expect(a6_2x3.canShrinkToFit).toBe(true);
+  });
+
+  it("detects Letter landscape 3x4 overflow and computes shrink-to-fit size", () => {
+    const letter = computePrintFitMetrics({
+      paperW: 279.4,
+      paperH: 215.9,
+      margin: 10,
+      qrMm: 35,
+      borderOn: true,
+      borderMm: 1,
+      caption: "Scan me",
+      cols: 3,
+      rows: 4,
+      gap: 6,
+      moduleCount: 25,
+    });
+    expect(letter.fits).toBe(false);
+    expect(letter.canShrinkToFit).toBe(true);
+    expect(letter.maxFittingQrMm).toBeGreaterThanOrEqual(25);
+  });
+
+  it("increases minimum safe QR size for denser QR payloads", () => {
+    const dense = computePrintFitMetrics({
+      paperW: 210,
+      paperH: 297,
+      margin: 10,
+      qrMm: 35,
+      borderOn: true,
+      borderMm: 1,
+      caption: "Scan me",
+      cols: 3,
+      rows: 4,
+      gap: 6,
+      moduleCount: 45,
+    });
+    expect(dense.minSafeQrMm).toBe(21);
+  });
+});
