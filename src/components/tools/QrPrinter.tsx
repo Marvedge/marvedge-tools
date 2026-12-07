@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import QRCode from "qrcode";
 import { AlertTriangle, Maximize2, Printer } from "lucide-react";
+import { trackQrEvent } from "@/lib/analytics";
 import { drawQr, type QrCorner, type QrShape } from "@/lib/qr-render";
 import { Btn, Field, inputCls, rangeCls } from "./ui";
 
@@ -371,7 +372,16 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
             {fitNote}
           </p>
         )}
-        <Btn onClick={() => window.print()} disabled={!png || !fits}><Printer className="h-4 w-4" aria-hidden="true" />Print this sheet</Btn>
+        <Btn
+          onClick={() => {
+            trackQrEvent("qr_print_requested", { mode: "print" });
+            window.print();
+          }}
+          disabled={!png || !fits}
+        >
+          <Printer className="h-4 w-4" aria-hidden="true" />
+          Print this sheet
+        </Btn>
         <p className="text-center text-xs text-[#4A4740]">In the print dialog choose “Actual size / 100%” so the millimetre sizes stay exact.</p>
       </div>
 

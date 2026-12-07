@@ -5,6 +5,7 @@ import QRCode from "qrcode";
 import JSZip from "jszip";
 import { AlertTriangle, ArrowRight, Check, Crop, Download, Globe, IdCard, Layers, LayoutGrid, Loader2, Mail, Phone, Printer, ShieldCheck, Type, Upload, Wifi, X } from "lucide-react";
 import { loadSample } from "@/lib/samples";
+import { trackQrEvent } from "@/lib/analytics";
 import { PresetPicker } from "@/components/tools/PresetPicker";
 import { type Preset } from "@/lib/presets";
 import { InteractiveCropper } from "./InteractiveCropper";
@@ -2455,6 +2456,9 @@ export function QrGenerator() {
 
     if (qrError || !value) {
       c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+      trackQrEvent("qr_generation_failed", {
+        reason: "invalid_input",
+      });
       return;
     }
 
@@ -2462,6 +2466,9 @@ export function QrGenerator() {
       drawQr(c, value, { fg, bg, size, level: effectiveLevel, shape, corner, frame, logo });
     } catch {
       c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+      trackQrEvent("qr_generation_failed", {
+        reason: "generation_error",
+      });
     }
   }, [value, fg, bg, size, effectiveLevel, shape, corner, frame, logo, qrError]);
 
@@ -2486,6 +2493,7 @@ export function QrGenerator() {
     setExportError("");
     try {
       download(exportBrandedQrPng(c, cardDetails), "qr-code.png");
+    trackQrEvent("qr_downloaded", { format: "png" });
     } catch {
       setExportError("Could not export PNG. Please try again.");
     }
@@ -2504,6 +2512,7 @@ export function QrGenerator() {
       });
       const brandedSvg = wrapBrandedQrSvg(svg, cardDetails, size);
       download(new Blob([brandedSvg], { type: "image/svg+xml" }), "qr-code.svg");
+      trackQrEvent("qr_downloaded", { format: "svg" });
     } catch {
       setExportError("Could not export SVG for this content. Try PNG instead.");
     }
@@ -2517,7 +2526,10 @@ export function QrGenerator() {
             key={id}
             type="button"
             aria-pressed={type === id}
-            onClick={() => setType(id)}
+            onClick={() => {
+              setType(id);
+              trackQrEvent("qr_type_selected", { type: id });
+            }}
             className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${type === id
               ? "border-[#000000] bg-[#E8DFCA]/60 text-[#000000]"
               : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
@@ -2538,7 +2550,10 @@ export function QrGenerator() {
             key={m}
             type="button"
             aria-pressed={mode === m}
-            onClick={() => setMode(m)}
+            onClick={() => {
+              setMode(m);
+              trackQrEvent("qr_mode_selected", { mode: m });
+            }}
             className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${mode === m
               ? "bg-[#000000] text-[#FFFFFF] shadow-xs"
               : "text-[#4A4740] hover:text-[#000000]"
@@ -2846,7 +2861,16 @@ export function QrGenerator() {
             {qrError && <p role="alert" className="text-center text-sm text-red-700">{qrError}</p>}
             {exportError && <p role="alert" className="text-center text-sm text-red-700">{exportError}</p>}
             <p className="text-center text-xs text-[#4A4740]">Updates live as you type — scan it with your phone to test.</p>
-            <Btn variant="ghost" onClick={() => setMode("print")}><Printer className="h-4 w-4" aria-hidden="true" />Print this design</Btn>
+            <Btn
+              variant="ghost"
+              onClick={() => {
+                setMode("print");
+                trackQrEvent("qr_mode_selected", { mode: "print" });
+              }}
+            >
+              <Printer className="h-4 w-4" aria-hidden="true" />
+              Print this design
+            </Btn>
           </div>
         </div>
       )}
