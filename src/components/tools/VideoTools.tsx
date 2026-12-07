@@ -822,11 +822,49 @@ const COMPRESS_PRESETS = [
 ] as const;
 const COMPRESS_RESOLUTIONS = [1080, 720, 480, 360] as const;
 
+export function getCompressionMilestoneMessage(pct: number): string {
+  if (pct >= 100) return "Your compressed video is ready!";
+  if (pct >= 80) return "Almost there! Finalizing your compressed video...";
+  if (pct >= 60) return "Compressing video frames and processing audio...";
+  if (pct >= 40) return "Optimizing video quality and compression settings...";
+  if (pct >= 20) return "Analyzing video properties and estimating output size...";
+  return "Preparing your video for the best compression...";
+}
+
+export function getAspectRatioMilestoneMessage(pct: number): string {
+  if (pct >= 100) return "Your resized video is ready!";
+  if (pct >= 80) return "Almost there! Finalizing your converted video...";
+  if (pct >= 60) return "Processing video frames for the selected aspect ratio...";
+  if (pct >= 40) return "Adjusting frame composition and fill style...";
+  if (pct >= 20) return "Analyzing video dimensions and target layout...";
+  return "Preparing your video for the new aspect ratio...";
+}
+
+export function computeCompressionBitrates(
+  fileSizeBytes: number,
+  durationSec: number,
+  targetSizeMb: number,
+  maxAudioBitrate = COMPRESS_AUDIO_BITRATE,
+) {
+  if (durationSec <= 0 || fileSizeBytes <= 0 || targetSizeMb <= 0) {
+    return { totalBitrate: 0, videoBitrate: 0, audioBitrate: 0, estimatedOutputBytes: 0 };
+  }
+  const targetTotalBitrate = (targetSizeMb * 1024 * 1024 * 8) / durationSec;
+  const sourceBitrate = (fileSizeBytes * 8) / durationSec;
+  // Treat targetSizeMb as a maximum cap, never inflating small videos above 75% of source bitrate.
+  const totalBitrate = Math.min(targetTotalBitrate, Math.max(100_000, sourceBitrate * 0.75));
+  const audioBitrate = Math.min(maxAudioBitrate, Math.floor(totalBitrate * 0.25));
+  const videoBitrate = Math.max(60_000, Math.floor(totalBitrate - audioBitrate));
+  const estimatedOutputBytes = ((videoBitrate + audioBitrate) * durationSec) / 8;
+  return { totalBitrate, videoBitrate, audioBitrate, estimatedOutputBytes };
+}
+
 export function VideoCompressor() {
   const v = useVideo();
   const [resolution, setResolution] = useState<number>(720);
   const [targetSize, setTargetSize] = useState<number>(25);
   const [p, setP] = useState(0);
+  const [progressStatus, setProgressStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Res | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -834,6 +872,7 @@ export function VideoCompressor() {
   const streamRef = useRef<MediaStream | null>(null);
   const animationRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
+  const jobIdRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -865,22 +904,20 @@ export function VideoCompressor() {
     };
   }, []);
 
-  const estimatedBitrate =
-    v.dur > 0
-      ? Math.max(
-          150_000,
-          Math.floor((targetSize * 1024 * 1024 * 8) / v.dur - COMPRESS_AUDIO_BITRATE),
-        )
-      : 0;
-
-  const estimatedOutputSize =
-    v.dur > 0 ? ((estimatedBitrate + COMPRESS_AUDIO_BITRATE) * v.dur) / 8 : 0;
+  const compressionPlan = computeCompressionBitrates(
+    v.file?.size ?? 0,
+    v.dur,
+    targetSize,
+  );
+  const estimatedBitrate = compressionPlan.videoBitrate;
+  const estimatedOutputSize = compressionPlan.estimatedOutputBytes;
 
   const handleFile = (f?: File) => {
     if (!f) return;
     setErr(null);
     setRes(null);
     setP(0);
+    setProgressStatus("");
 
     if (!f.type.startsWith("video/")) {
       setErr("Please select a valid video file.");
@@ -900,6 +937,7 @@ export function VideoCompressor() {
   };
 
   const stopRecording = () => {
+    jobIdRef.current += 1;
     cancelledRef.current = true;
     if (animationRef.current !== null) {
       cancelAnimationFrame(animationRef.current);
@@ -910,12 +948,16 @@ export function VideoCompressor() {
     if (recorder && recorder.state !== "inactive") {
       recorder.stop();
     }
+    setP(0);
+    setProgressStatus("");
   };
 
   const handleReset = () => {
     if (busy) stopRecording();
+    jobIdRef.current += 1;
     setBusy(false);
     setP(0);
+    setProgressStatus("");
     setErr(null);
     setRes(null);
     v.setDur(0);
@@ -945,9 +987,11 @@ export function VideoCompressor() {
       return;
     }
 
+    const jobId = ++jobIdRef.current;
     cancelledRef.current = false;
     setBusy(true);
-    setP(0);
+    setP(5);
+    setProgressStatus("Preparing your video for compression...");
     setErr(null);
     setRes(null);
 
@@ -956,6 +1000,8 @@ export function VideoCompressor() {
 
     try {
       vid.pause();
+      setP(10);
+      setProgressStatus("Analyzing video quality and bitrate...");
       const outputHeight = Math.min(resolution, vid.videoHeight);
       const outputWidth = Math.max(
         2,
@@ -970,11 +1016,14 @@ export function VideoCompressor() {
         throw new Error("Could not create the video processing canvas.");
       }
 
-      const totalTargetBitrate = (targetSize * 1024 * 1024 * 8) / v.dur;
-      const videoBitrate = Math.max(
-        150_000,
-        Math.floor(totalTargetBitrate - COMPRESS_AUDIO_BITRATE),
+      const { videoBitrate, audioBitrate } = computeCompressionBitrates(
+        v.file.size,
+        v.dur,
+        targetSize,
       );
+
+      setP(15);
+      setProgressStatus("Compressing your video...");
 
       canvasStream = canvas.captureStream(30);
       streamRef.current = canvasStream;
@@ -991,7 +1040,7 @@ export function VideoCompressor() {
       const recorder = new MediaRecorder(canvasStream, {
         mimeType,
         videoBitsPerSecond: videoBitrate,
-        audioBitsPerSecond: COMPRESS_AUDIO_BITRATE,
+        audioBitsPerSecond: audioBitrate,
       });
       recorderRef.current = recorder;
 
@@ -1016,46 +1065,63 @@ export function VideoCompressor() {
           canvas.width = 0;
           canvas.height = 0;
 
-          if (cancelledRef.current) {
+          if (cancelledRef.current || jobIdRef.current !== jobId) {
             reject(new DOMException("Compression cancelled", "AbortError"));
             return;
           }
+          setP(95);
+          setProgressStatus("Optimizing file size and output quality...");
           const blob = new Blob(chunks, { type: mimeType.split(";")[0] ?? "video/webm" });
           if (!blob.size) {
             reject(new Error("The compressed video is empty. Please try again."));
             return;
           }
+          setP(98);
+          setProgressStatus("Finalizing your compressed video...");
           resolve(blob);
         };
 
         const loop = () => {
-          if (cancelledRef.current || recorder.state !== "recording") return;
+          if (cancelledRef.current || jobIdRef.current !== jobId || recorder.state !== "recording") return;
           context.drawImage(vid, 0, 0, outputWidth, outputHeight);
           if (v.dur > 0) {
-            setP(Math.min(99, Math.round((vid.currentTime / v.dur) * 100)));
+            const ratio = Math.min(1, Math.max(0, vid.currentTime / v.dur));
+            setP(Math.min(92, Math.max(15, Math.round(15 + ratio * 77))));
           }
+          setProgressStatus("Compressing your video...");
           animationRef.current = requestAnimationFrame(loop);
         };
 
         vid.onended = () => {
+          if (jobIdRef.current === jobId) {
+            setP(95);
+            setProgressStatus("Optimizing file size and output quality...");
+          }
           if (recorder.state !== "inactive") recorder.stop();
         };
 
         context.drawImage(vid, 0, 0, outputWidth, outputHeight);
         recorder.start(500);
+        setProgressStatus("Compressing your video...");
         vid.play().then(loop, reject);
       });
 
+      if (cancelledRef.current || jobIdRef.current !== jobId) return;
       setP(100);
+      setProgressStatus("Your video is ready to download!");
       setRes({
         blob: outputBlob,
         url: URL.createObjectURL(outputBlob),
         name: `${baseName(v.file.name)}-compressed.${extOf(outputBlob)}`,
       });
     } catch (e) {
+      if (jobIdRef.current !== jobId) return;
       if (e instanceof DOMException && e.name === "AbortError") {
         setP(0);
+        setProgressStatus("");
       } else {
+        setP(0);
+        setProgressStatus("");
         setErr(e instanceof Error ? e.message : "Failed to compress video.");
       }
     } finally {
@@ -1094,7 +1160,15 @@ export function VideoCompressor() {
             controls
             playsInline
             className="w-full rounded-2xl border border-[#D6CCB5] bg-[#000000]"
-            onLoadedMetadata={(e) => v.setDur(e.currentTarget.duration)}
+            onLoadedMetadata={(e) => {
+              const dur = e.currentTarget.duration;
+              v.setDur(Number.isFinite(dur) ? dur : 0);
+            }}
+            onError={() =>
+              setErr(
+                "Could not decode this video. The file may use an unsupported codec (such as HEVC/H.265) or be corrupted.",
+              )
+            }
           />
           <div className="grid content-start gap-4">
             <p className="text-sm tabular-nums text-[#000000]">
@@ -1135,6 +1209,50 @@ export function VideoCompressor() {
                 ))}
               </select>
             </Field>
+            {(busy || (res && p === 100)) && (
+              <div
+                role="progressbar"
+                aria-valuenow={p}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Video compression progress"
+                className="grid gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-xs"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
+                  <span className="flex items-center gap-2 text-[#4A4740]">
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full bg-[#000000] ${
+                        busy ? "animate-pulse" : ""
+                      }`}
+                    />
+                    {getCompressionMilestoneMessage(p)}
+                  </span>
+                  <span className="tabular-nums font-bold text-[#000000]">
+                    {p}%
+                  </span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
+                  <div
+                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
+                    style={{ width: `${Math.min(100, Math.max(0, p))}%` }}
+                  />
+                </div>
+                {res && p === 100 && v.file && (
+                  <div className="flex items-center justify-between text-[11px] text-[#4A4740]">
+                    <span>Output: {fmtBytes(res.blob.size)}</span>
+                    <span>
+                      {v.file.size > 0
+                        ? (() => {
+                            const diffPct = Math.round(((v.file.size - res.blob.size) / v.file.size) * 100);
+                            return diffPct >= 0 ? `${diffPct}% smaller` : `${Math.abs(diffPct)}% larger`;
+                          })()
+                        : ""}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex gap-2">
               <Btn busy={busy} onClick={run}>
                 <span className="tabular-nums">{busy ? `Compressing… ${p}%` : "Compress video"}</span>
@@ -1159,7 +1277,35 @@ export function VideoCompressor() {
         </div>
       )}
       <ErrorNote msg={err} />
-      {res && <ResultBox res={res} kind="video" />}
+      {res && v.file && (() => {
+        const origSize = v.file.size;
+        const outSize = res.blob.size;
+        const diffBytes = origSize - outSize;
+        const pct = origSize > 0 ? Math.round((Math.abs(diffBytes) / origSize) * 100) : 0;
+        const isSmaller = diffBytes > 0;
+        return (
+          <div className="grid gap-2">
+            <div className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] px-4 py-3 text-sm tabular-nums text-[#000000]">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                <span>
+                  Original size: {fmtBytes(origSize)} → {isSmaller ? "Compressed" : "Output"} size: {fmtBytes(outSize)}
+                </span>
+                <span>
+                  {isSmaller
+                    ? `File size reduced: ${pct}%`
+                    : `Output is ${pct}% larger than the original`}
+                </span>
+              </div>
+              <div className="mt-1 text-xs text-[#4A4740]">
+                {isSmaller
+                  ? `Space saved: ${fmtBytes(diffBytes)}`
+                  : `Additional size generated: ${fmtBytes(Math.abs(diffBytes))} — Your browser's MediaRecorder could not reduce this file further. Try a lower resolution or shorter clip.`}
+              </div>
+            </div>
+            <ResultBox res={res} kind="video" />
+          </div>
+        );
+      })()}
     </Panel>
   );
 }
@@ -1210,6 +1356,7 @@ export function AspectRatio() {
   const [mode, setMode] = useState<AspectFillMode>("blur");
   const [color, setColor] = useState("#000000");
   const [p, setP] = useState(0);
+  const [progressStatus, setProgressStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Res | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -1245,6 +1392,7 @@ export function AspectRatio() {
     abortRef.current = null;
     setBusy(false);
     setP(0);
+    setProgressStatus("");
     setErr(null);
     setRes(null);
     setMeta(null);
@@ -1286,6 +1434,7 @@ export function AspectRatio() {
     abortRef.current = null;
     setBusy(false);
     setP(0);
+    setProgressStatus("");
     setErr(null);
     setRes(null);
     setMeta(null);
@@ -1295,6 +1444,8 @@ export function AspectRatio() {
   const cancelExport = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    setP(0);
+    setProgressStatus("");
   };
 
   useEffect(() => {
@@ -1339,22 +1490,36 @@ export function AspectRatio() {
 
     const [W, H] = ASPECT_RATIOS[ratio];
     setBusy(true);
-    setP(0);
+    setP(5);
+    setProgressStatus("Preparing your video for reframing...");
     setErr(null);
     setRes(null);
 
     try {
+      setP(10);
+      setProgressStatus("Analyzing video dimensions and aspect ratio...");
+      setP(15);
+      setProgressStatus("Calculating your new frame layout...");
       const blob = await recordVideo(
         vid,
         W,
         H,
         4e6,
         (ctx) => paintAspectFrame(ctx, vid, W, H, mode, color),
-        setP,
+        (rawPct) => {
+          if (controller.signal.aborted) return;
+          const clamped = Math.min(100, Math.max(0, rawPct));
+          const mapped = Math.min(95, Math.max(15, Math.round(15 + (clamped / 100) * 80)));
+          setP(mapped);
+          setProgressStatus("Reframing and rendering your video...");
+        },
         controller.signal,
       );
       if (controller.signal.aborted) return;
+      setP(98);
+      setProgressStatus("Finalizing your video export...");
       setP(100);
+      setProgressStatus("Your video is ready to download!");
       setRes({
         blob,
         url: URL.createObjectURL(blob),
@@ -1363,7 +1528,10 @@ export function AspectRatio() {
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") {
         setP(0);
+        setProgressStatus("");
       } else {
+        setP(0);
+        setProgressStatus("");
         setErr(e instanceof Error ? e.message : "Failed to export video.");
       }
     } finally {
@@ -1457,6 +1625,37 @@ export function AspectRatio() {
                 />
               </Field>
             )}
+            {(busy || (res && p === 100)) && (
+              <div
+                role="progressbar"
+                aria-valuenow={p}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Video aspect ratio export progress"
+                className="grid gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-xs"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
+                  <span className="flex items-center gap-2 text-[#4A4740]">
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full bg-[#000000] ${
+                        busy ? "animate-pulse" : ""
+                      }`}
+                    />
+                    {getAspectRatioMilestoneMessage(p)}
+                  </span>
+                  <span className="tabular-nums font-bold text-[#000000]">
+                    {p}%
+                  </span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
+                  <div
+                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
+                    style={{ width: `${Math.min(100, Math.max(0, p))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="flex gap-2">
               <Btn busy={busy} onClick={run}>
                 <span className="tabular-nums">{busy ? `Exporting… ${p}%` : "Export video"}</span>

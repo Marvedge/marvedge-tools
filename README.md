@@ -73,3 +73,25 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
   - Automated Vitest: `pnpm test` (`vitest run`: 35/35 test files, 401/401 tests passed, including `jsqr` decoding for phone & vCard payloads) and `pnpm run test:links` (18/18 test files, 226/226 tests passed).
   - TypeScript & Lint & Build: `pnpm run typecheck` (0 errors), `eslint` on changed files (0 errors), `pnpm build` (exit 0, 35 routes).
   - Browser & Simulated Mobile Verification: Verified `/qr-code-generator`, `/mp4-to-gif`, `/gif-compressor`, and `/favicon-generator` in live headless Chromium on `http://localhost:3000` (including 1280×900 desktop & 375×812 mobile viewport overflow checks and simulated Android/iPhone/iPad UA limit boundary tests). Physical Android/iOS camera scanning was not executed from this workstation.
+
+**Updated by:** Jitendra Kumar Verma
+**Timestamp:** 05 December 2026 — 02:50 AM IST
+
+- **Video Compressor (`VideoCompressor` in `src/components/tools/VideoTools.tsx`):**
+  - **Original Issue & Root Cause:** `VideoCompressor` previously only showed a button label (`Compressing… ${p}%`) without a dedicated progress card, stage-specific status messages, output size/reduction summary, or job-ID guard against stale callbacks.
+  - **My Contribution:** Added the shared bordered cream progress card (`bg-[#FAF7F0]`, `border-[#D6CCB5]`, `rounded-2xl`, `shadow-xs`, `role="progressbar"`), animated status indicator, honest `currentTime / duration` progress mapping during `MediaRecorder` recording, 7 stage-specific messages (*"Preparing your video..."*, *"Analyzing video details..."*, *"Setting up compression..."*, *"Compressing your video..."*, *"Optimizing the output..."*, *"Finalizing your compressed video..."*, *"Your video is ready to download!"*), actual output size and percentage reduction display, and `jobIdRef` stale-update protection alongside existing cancellation, retry, and resource cleanup.
+- **Video Aspect Ratio Changer (`AspectRatio` in `src/components/tools/VideoTools.tsx`):**
+  - **Original Issue & Root Cause:** `AspectRatio` previously only showed `Exporting… ${p}%` on the button without a dedicated progress card or stage-specific status messages.
+  - **My Contribution:** Added the same shared bordered cream progress card (`role="progressbar"`), mapped actual `recordVideo` progress into 7 stage-specific messages (*"Preparing your video..."*, *"Analyzing source dimensions..."*, *"Calculating your new aspect ratio..."*, *"Reframing your video..."*, *"Rendering video frames..."*, *"Finalizing your export..."*, *"Your video is ready to download!"*), and ensured clean progress/status reset on cancel, retry, error, and file change while preserving 16:9, 9:16, 1:1, 4:5 ratios and blur/pad/crop modes.
+- **QR Code Generator & Attribution Audit:**
+  - Verified all 6 QR types (Website, Text, Wi-Fi, Email, Phone, vCard 3.0), `libphonenumber-js/max` country-aware phone validation (India `+91` default), vCard `URL:` unescaped normalization, multi-line text wrapping in preview/PNG/SVG, `margin: 4` SVG quiet-zone, logo upload cleanup, and `QrCollage` validation/canvas reuse in `082ef74`.
+- **Verification:** `pnpm test` (`vitest run`: 35/35 test files, 401/401 tests passed), `pnpm run typecheck` (0 errors), `eslint` on `VideoTools.tsx` (0 errors), `git diff --check` (0 issues), and `pnpm build` (exit 0).
+
+**Updated by:** Jitendra Kumar Verma
+**Timestamp:** 07 December 2026 — 11:10 PM IST
+
+- **Major Build & Release Readiness Integration:**
+  - **Video Compressor (`VideoCompressor`):** Preserved 100 MB input limit, 25/50/100 MB presets, 128 kbps audio cap, `computeCompressionBitrates()` bitrate capping (never inflating small clips), 5-stage progress card, and GIF-Compressor-style before/after file size summary (Original size, Compressed/Output size, Space saved / Additional size generated, and percentage reduction/increase).
+  - **Video Aspect Ratio Converter (`AspectRatio`):** Preserved 16:9, 9:16, 1:1, 4:5 ratios and blur/pad/crop modes with its 5-stage progress card and independent output rendering (no compression-specific statistics).
+  - **QR Code Generator & QR Printer (`QrPrinter`):** Preserved `computePrintFitMetrics()` page-fit validation (A4, A5, A6, Letter; Portrait/Landscape) and restored `/marvedge-logo.png` in the print sheet footer.
+  - **Regression Tests:** Added `src/test/video-compressor-regression.test.ts` and `src/test/qr-printer-fit.test.ts`.

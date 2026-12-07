@@ -160,9 +160,17 @@ function Sheet(p: SheetProps) {
           </div>
         ))}
       </div>
-      <div className="flex flex-col items-end justify-end" style={{ height: `${PRINT_FOOTER_MM}mm`, lineHeight: 1.15 }}>
-        <span style={{ fontSize: "2.2mm", color: "#4A4740" }}>Create your own QR code</span>
-        <span style={{ fontSize: "2.3mm", fontWeight: 600, color: "#000000" }}>marvedge.com ↗</span>
+      <div className="flex items-end justify-between" style={{ height: `${PRINT_FOOTER_MM}mm`, lineHeight: 1.15 }}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- Static brand logo for print sheet */}
+        <img
+          src="/marvedge-logo.png"
+          alt="Marvedge"
+          style={{ height: "3.8mm", width: "auto", objectFit: "contain" }}
+        />
+        <div className="flex flex-col items-end justify-end">
+          <span style={{ fontSize: "2.2mm", color: "#4A4740" }}>Create your own QR code</span>
+          <span style={{ fontSize: "2.3mm", fontWeight: 600, color: "#000000" }}>marvedge.com ↗</span>
+        </div>
       </div>
     </div>
   );
