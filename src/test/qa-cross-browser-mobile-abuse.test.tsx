@@ -134,6 +134,7 @@ describe("T-00043: Cross-Browser, Mobile Responsive & Abuse QA Checklist", () =>
 
       expect(goCsp).toContain("script-src 'none'");
       expect(goCsp).toContain("frame-ancestors 'none'");
+      expect(goCsp).toContain("form-action 'self' https: http:");
       expect(commonHeaders["X-Frame-Options"]).toBe("DENY");
       expect(commonHeaders["Referrer-Policy"]).toBe("no-referrer");
       expect(commonHeaders["X-Content-Type-Options"]).toBe("nosniff");
