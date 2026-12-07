@@ -142,36 +142,36 @@
 ## 5. Tool 4: PDF Merger and Splitter Audit
 
 - **Route**: `/pdf-merger`
-- **Component**: `PdfTool` in [src/components/tools/ImageTools.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/ImageTools.tsx)
-- **Primary Goal**: Combine multiple PDF documents into a single file or extract page ranges from an existing PDF.
+- **Component**: `PdfTool` in [src/components/tools/PdfTool.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/PdfTool.tsx) (re-exported via [src/components/tools/ImageTools.tsx](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/components/tools/ImageTools.tsx))
+- **Engine Modules**: [src/lib/pdf/](file:///c:/Users/Lenovo/OneDrive/Documents/3rd%20year/marvedge-tools/src/lib/pdf/index.ts) (`pdfEngine.ts`, `thumbnails.ts`, `parseRanges.ts`, `memoryGuard.ts`)
+- **Primary Goal**: Merge multiple PDFs with visual thumbnail page-level reordering, extract or split page ranges into individual PDFs or ZIP archives, and protect browser memory on corrupted, encrypted, or large documents.
 
-### Existing Functionality Verified
-- Mode toggle: `Merge PDFs` vs `Split / extract pages`.
-- Built-in sample generators via `pdf-lib` (`dummyPdf` creates in-browser sample PDFs: 3-page quarterly report, 2-page invoice, 4-page handbook).
-- Merge Mode:
-  - Accepts multiple PDF files.
-  - Lists loaded documents with name and page counts.
-  - Reordering controls: `ArrowUp` and `ArrowDown` buttons allow changing document concatenation order.
-  - Remove button (`X`) to exclude individual documents.
-  - Merges all pages in sequential order via `PDFDocument.create()` and `copyPages()`.
-  - Downloads result as `merged.pdf`.
-- Split Mode:
-  - Accepts single PDF.
-  - Page range syntax input (`e.g. 1-3, 5, 8-10`), parsed by `parseRanges()`.
-  - Extracts selected page indices and downloads as `extracted-pages.pdf`.
-- Real browser test: Tested 2-document merge (reordered from invoice/report to report/invoice), verified 5 total pages merged, and tested single-document 2-page extraction without console errors.
+### Existing Functionality Verified (Updated for T-00033)
+- Mode toggle: `Merge PDFs` vs `Split / extract pages` (`Extract into one PDF` and `Split into separate PDFs`), plus `Clear all`.
+- Built-in multi-orientation sample PDF generator (`createSamplePdf`) creating portrait and landscape pages cleanly in-browser.
+- **Merge Mode**:
+  - Multi-file upload with `%PDF-` signature checking, structural page-tree verification, file removal, document-order arrows, and total merged page count.
+  - Real page canvas thumbnails via `pdfjs-dist` using same-origin worker (`/pdf.worker.min.mjs`) and bounded concurrency (`2`).
+  - Individual page-level drag-and-drop reordering, accessible `Move earlier`/`Move later` buttons, individual page deletion, and multi-select bulk page deletion (`Select all` / `Remove selected`), preserving source page dimensions and portrait/landscape orientations in `merged.pdf`.
+  - Merged output preview strip with page count and orientation breakdown before downloading.
+- **Split & Extract Mode**:
+  - Strict range parser (`parsePageRangeExpression` / `parseSplitRangeGroups`) rejecting empty, non-numeric, reversed, and out-of-range inputs with explicit `role="alert"` errors while consistently deduplicating repeated selections.
+  - Live output preview breakdown displaying exact included page numbers and resulting page counts.
+  - Single extracted PDF download (`*-extracted.pdf`) or multi-output split PDFs with individual downloads and collision-safe `split-pdfs.zip` archive via `JSZip` + shared `resolveUniqueFilenames`.
+- **Protected & Corrupted PDF Handling**:
+  - Rejects empty files, non-PDF files spoofed with `.pdf`, corrupted/truncated structures, and 0-page PDFs with per-file error cards without interrupting valid files in a batch.
+  - Detects encrypted/password-protected PDFs, supports authenticated password entry via `pdfjs-dist` (`needs_password` / `incorrect_password` / `encrypted_preview_only`), and honestly reports why `pdf-lib` cannot losslessly decrypt encrypted streams for merging/splitting.
+- **Memory Guard**: Enforces desktop/mobile per-file (`100 MB` / `40 MB`), batch (`200 MB` / `80 MB`), and page-count (`400` / `150`) limits, caps automatic thumbnail rasterization at `80` pages, frees canvas/PDF objects immediately, revokes `blob:` URLs cleanly, and serializes jobs with cancellation (`PdfJobController`).
 
 ### Libraries & Helpers Used
-- `pdf-lib` (v1.17.1): Client-side document loading, page copying, font embedding, and serialization.
-- `ui.tsx`: `download()` helper for PDF blob downloads, `Dropzone`, `Field`, `Btn`, `Panel`.
-- Not affected by image helpers (`decodeImage`, `canvasToBlob`) because it operates on PDF binary structures rather than image pixel buffers.
+- `pdf-lib` (`^1.17.1`): Structural parsing, lossless page copying, dimensions/orientation preservation, and output serialization.
+- `pdfjs-dist` (`6.5.438`): Same-origin worker rasterization (`public/pdf.worker.min.mjs`) for thumbnails and authenticated encrypted PDF inspection.
+- `jszip`: Multi-range split archive generation (`createSplitZipArchive`).
+- `@/lib/image/compressImage` (`resolveUniqueFilenames`) & `@/lib/image/downloadBlob` (`downloadBlob`): Shared filename disambiguation and sanitized browser downloads.
 
-### Limitations & Missing Functionality
-- Does not render visual page thumbnails (requires a rasterizer like `pdfjs-dist`).
-- Reordering operates at the whole-document level in merge mode; individual page-level reordering or page deletion across multiple documents is not supported.
-- Does not support encrypted or password-protected PDFs (`ignoreEncryption: true` is passed, but encrypted content cannot be decrypted without a password prompt).
-- Output is a single extracted PDF; does not support bursting all pages into a ZIP of individual 1-page PDFs.
-- *[Pending Reference Site / Coda PDF Verification]*: Verify whether page thumbnail grids, visual drag-and-drop page reordering, or password handling are specified in the reference site or Coda documentation.
+### Limitations & Unsupported Functionality
+- **Encrypted PDF reassembly**: Password-protected PDFs can be authenticated for preview/inspection when password-supported by `pdfjs-dist`, but cannot be losslessly merged or split by `pdf-lib` without first stripping encryption externally.
+- **Thumbnail auto-cap on huge batches**: Eager automatic thumbnail generation stops above `80` pages (`MAX_THUMBNAIL_PAGES_AUTO`) to keep browser memory responsive; merging and splitting remain available for all valid pages up to the batch limit.
 
 ---
 
