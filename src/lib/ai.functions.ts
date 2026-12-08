@@ -18,7 +18,7 @@ import {
   getAiGatewayStatus,
   type GatewayStatus,
 } from "./ai/gateway.server";
-import type { AiGatewayResult } from "./ai/types";
+import type { AiGatewayResult, AiTranscriptionResult } from "./ai/types";
 import { generateText } from "./ai/service.server";
 import { AI_PROMPTS } from "./ai/prompts";
 import {
@@ -65,7 +65,7 @@ export async function runTranscribe({
     botToken?: string;
     honeypot?: string;
   };
-}): Promise<AiGatewayResult<{ text: string }>> {
+}): Promise<AiGatewayResult<AiTranscriptionResult>> {
   const { response } = await executeAiTranscription(data);
   return response;
 }

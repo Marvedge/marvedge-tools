@@ -260,6 +260,7 @@ export function createGeminiAdapter(cfg: GeminiConfig): AiProviderAdapter {
       return {
         text,
         model: cfg.transcriptionModel,
+        timingSource: "estimated",
         usage: hasUsage
           ? {
               inputTokens: json.usageMetadata!.promptTokenCount,

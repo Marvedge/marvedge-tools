@@ -13,6 +13,7 @@ import {
   Film,
   Smartphone,
   Tag,
+  Trash2,
   Loader2,
   Clock,
   Layers,
@@ -36,6 +37,28 @@ import {
   Zap,
 } from "lucide-react";
 import { runAiTool, runTranscribe, checkAiStatus } from "@/lib/ai.functions";
+import type { GatewayStatus } from "@/lib/ai/gateway.server";
+import type { TranscriptionTimingSource } from "@/lib/ai/types";
+import {
+  extractAudioInBrowser,
+  MAX_BROWSER_EXTRACT_SOURCE_BYTES,
+  TARGET_EXTRACTION_SAMPLE_RATE,
+} from "@/lib/ai/audio-extract";
+import {
+  MAX_AUDIO_FILE_BYTES,
+  SUBTITLE_FILE_ACCEPT,
+  validateClientMediaFile,
+} from "@/lib/ai/media";
+import {
+  buildCues,
+  formatPlainTranscript,
+  formatSrt,
+  formatTimestamp,
+  formatVtt,
+  validateSubtitleCues,
+  type SubtitleCue,
+} from "@/lib/ai/subtitles";
+import { AiStatusBanner, TurnstileWidget, formatGatewayError } from "./AiGatewayUi";
 import { loadSample, loadScreens } from "@/lib/samples";
 import {
   Btn,
@@ -213,7 +236,10 @@ Video Topic & Rough Notes:
 ${trimmed.slice(0, 1500)}`;
 
       const res = await runAiTool({ data: { tool: "youtube-title-generator", input } });
-      const parsed = parseYoutubeOutput(res.text);
+      if (!res.ok) {
+        throw new Error(res.error.message);
+      }
+      const parsed = parseYoutubeOutput(res.data.text);
 
       if (parsed.titles.length !== 5 || !parsed.description.trim()) {
         throw new Error(
@@ -480,88 +506,22 @@ ${trimmed.slice(0, 1500)}`;
 // 2. AI Subtitle & Caption Generator
 // ---------------------------------------------------------------------------
 
-export interface SubtitleCue {
-  start: number;
-  end: number;
-  text: string;
-}
-
-export function formatTimestamp(sec: number, separator: "," | "."): string {
-  const totalMs = Math.round(sec * 1000);
-  const hours = Math.floor(totalMs / 3600000);
-  const mins = Math.floor((totalMs % 3600000) / 60000);
-  const secs = Math.floor((totalMs % 60000) / 1000);
-  const ms = totalMs % 1000;
-
-  const hh = hours.toString().padStart(2, "0");
-  const mm = mins.toString().padStart(2, "0");
-  const ss = secs.toString().padStart(2, "0");
-  const mmm = ms.toString().padStart(3, "0");
-
-  return `${hh}:${mm}:${ss}${separator}${mmm}`;
-}
-
-export function buildCues(text: string, duration: number): SubtitleCue[] {
-  const sentences =
-    text
-      .replace(/\s+/g, " ")
-      .match(/[^.!?*,;]+[.!?*,;]*/g)
-      ?.flatMap((p) => {
-        const words = p.trim().split(" ");
-        const chunks = [];
-        for (let i = 0; i < words.length; i += 9) {
-          chunks.push(words.slice(i, i + 9).join(" "));
-        }
-        return chunks;
-      })
-      .filter(Boolean) ?? [];
-
-  if (sentences.length === 0) {
-    return [{ start: 0, end: Math.max(duration, 3), text }];
-  }
-
-  const totalChars = sentences.reduce((acc, curr) => acc + curr.length, 0) || 1;
-  let currentTime = 0;
-
-  return sentences.map((part) => {
-    const cueDuration = (part.length / totalChars) * duration;
-    const cue = {
-      start: currentTime,
-      end: currentTime + cueDuration,
-      text: part,
-    };
-    currentTime += cueDuration;
-    return cue;
-  });
-}
-
-export function formatSrt(cues: SubtitleCue[]): string {
-  return cues
-    .map(
-      (c, i) =>
-        `${i + 1}\n${formatTimestamp(c.start, ",")} --> ${formatTimestamp(c.end, ",")}\n${c.text}\n`,
-    )
-    .join("\n");
-}
-
-export function formatVtt(cues: SubtitleCue[]): string {
-  return (
-    "WEBVTT\n\n" +
-    cues
-      .map(
-        (c) =>
-          `${formatTimestamp(c.start, ".")} --> ${formatTimestamp(c.end, ".")}\n${c.text}\n`,
-      )
-      .join("\n")
-  );
-}
+export {
+  buildCues,
+  formatTimestamp,
+  formatSrt,
+  formatVtt,
+  type SubtitleCue,
+} from "@/lib/ai/subtitles";
 
 export const SAMPLE_SUBTITLES: SubtitleCue[] = [
   { start: 0.0, end: 3.4, text: "Welcome to Marvedge. Today we are demonstrating how fast" },
   { start: 3.4, end: 7.1, text: "raw screen recordings transform into clear, captioned walkthroughs." },
-  { start: 7.1, end: 11.0, text: "All files process privately on your machine before final export." },
-  { start: 11.0, end: 15.0, text: "Edit timings below and download ready-to-publish SRT captions." },
+  { start: 7.1, end: 11.0, text: "Uploaded media is transcribed by our AI gateway into editable cues." },
+  { start: 11.0, end: 15.0, text: "Edit timings below and download ready-to-publish SRT or VTT captions." },
 ];
+
+const formatMb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 
 const fileToBase64 = (f: File) =>
   new Promise<string>((resolve, reject) => {
@@ -579,82 +539,306 @@ export function SubtitleGenerator() {
   const [cues, setCues] = useState<SubtitleCue[]>([]);
   const [url, setUrl] = useState("");
   const [isVideo, setIsVideo] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [extractionStatus, setExtractionStatus] = useState<string | null>(null);
+  const [extractAudioFirst, setExtractAudioFirst] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [sampling, setSampling] = useState(false);
   const [lastFile, setLastFile] = useState<File | null>(null);
-  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
+  const [botToken, setBotToken] = useState("");
+  const [timingSource, setTimingSource] = useState<TranscriptionTimingSource | null>(null);
+  const [isMockResult, setIsMockResult] = useState(false);
+  const [isSamplePreview, setIsSamplePreview] = useState(false);
+  const [copiedKind, setCopiedKind] = useState<"srt" | "transcript" | null>(null);
+  const reqSeqRef = useRef(0);
+  const inFlightRef = useRef(false);
+  const extractAbortRef = useRef<AbortController | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    let active = true;
     checkAiStatus()
-      .then((res) => setAiConfigured(res.configured))
-      .catch(() => setAiConfigured(false));
+      .then((res) => {
+        if (active) setGatewayStatus(res);
+      })
+      .catch(() => {
+        if (active) setGatewayStatus(null);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const handlePick = async (f?: File) => {
-    if (!f) return;
-    setErr(null);
-    setCues([]);
-    setLastFile(f);
+  useEffect(() => {
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [url]);
 
-    if (f.size > 24 * 1024 * 1024) {
-      setErr("Please use a media file under 24 MB (trim long recordings first).");
-      return;
-    }
+  useEffect(() => {
+    return () => {
+      extractAbortRef.current?.abort();
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
-    const objectUrl = URL.createObjectURL(f);
-    setUrl(objectUrl);
-    setIsVideo(f.type.startsWith("video"));
+  const cancelExtraction = () => {
+    reqSeqRef.current += 1;
+    inFlightRef.current = false;
+    extractAbortRef.current?.abort();
+    extractAbortRef.current = null;
+    setExtracting(false);
+    setInspecting(false);
+    setExtractionStatus("Audio extraction cancelled.");
+  };
 
-    const duration = await new Promise<number>((resolve) => {
-      const mediaEl = document.createElement(f.type.startsWith("video") ? "video" : "audio");
-      mediaEl.onloadedmetadata = () => resolve(mediaEl.duration || 60);
-      mediaEl.onerror = () => resolve(60);
+  const probeMediaDuration = async (objectUrl: string, video: boolean): Promise<number> => {
+    return new Promise<number>((resolve) => {
+      let settled = false;
+      const mediaEl = document.createElement(video ? "video" : "audio");
+      const timer = setTimeout(() => {
+        finish(60);
+      }, 1500);
+
+      const cleanup = () => {
+        clearTimeout(timer);
+        mediaEl.onloadedmetadata = null;
+        mediaEl.onerror = null;
+        mediaEl.removeAttribute("src");
+        if (typeof mediaEl.load === "function") {
+          mediaEl.load();
+        }
+      };
+
+      const finish = (seconds: number) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(seconds);
+      };
+
+      mediaEl.onloadedmetadata = () => {
+        const d = mediaEl.duration;
+        finish(Number.isFinite(d) && d > 0 ? d : 60);
+      };
+      mediaEl.onerror = () => {
+        finish(60);
+      };
       mediaEl.src = objectUrl;
     });
+  };
 
-    setBusy(true);
+  const handlePick = async (f?: File, options?: { skipExtraction?: boolean }) => {
+    if (!f) return;
+    if (inFlightRef.current || inspecting || extracting || busy) return;
+
+    inFlightRef.current = true;
+    const seq = ++reqSeqRef.current;
+    setErr(null);
+    setCues([]);
+    setTimingSource(null);
+    setIsMockResult(false);
+    setIsSamplePreview(false);
+    setExtractionStatus(null);
+    setInspecting(true);
+
     try {
-      const b64 = await fileToBase64(f);
-      const { text } = await runTranscribe({
+      const headerBuffer = await f.slice(0, 16).arrayBuffer();
+      if (seq !== reqSeqRef.current) return;
+      const headerBytes = new Uint8Array(headerBuffer);
+      const validation = validateClientMediaFile(f, headerBytes, {
+        allowOverMaxBeforeExtraction: extractAudioFirst && !options?.skipExtraction,
+      });
+
+      if (!validation.ok) {
+        setInspecting(false);
+        setErr(validation.error);
+        return;
+      }
+
+      setInspecting(false);
+
+      let fileForUpload: File = f;
+      let uploadMime = validation.mimeType;
+      let knownDuration: number | undefined;
+      const sourceIsVideo = uploadMime.startsWith("video/") || f.type.startsWith("video/");
+
+      if (extractAudioFirst && !options?.skipExtraction) {
+        if (f.size > MAX_BROWSER_EXTRACT_SOURCE_BYTES) {
+          setErr(
+            `Source file is ${formatMb(f.size)}, which exceeds the ${formatMb(MAX_BROWSER_EXTRACT_SOURCE_BYTES)} limit for in-browser audio extraction.`,
+          );
+          return;
+        }
+
+        const abortController = new AbortController();
+        extractAbortRef.current = abortController;
+        setExtracting(true);
+        setExtractionStatus(
+          `Extracting mono ${TARGET_EXTRACTION_SAMPLE_RATE / 1000} kHz WAV audio in your browser...`,
+        );
+
+        try {
+          const extracted = await extractAudioInBrowser(f, { signal: abortController.signal });
+          if (seq !== reqSeqRef.current) return;
+
+          const postHeader = new Uint8Array(await extracted.file.slice(0, 16).arrayBuffer());
+          const extractedCheck = validateClientMediaFile(extracted.file, postHeader);
+          if (!extractedCheck.ok) {
+            setExtracting(false);
+            extractAbortRef.current = null;
+            setExtractionStatus(null);
+            setErr(extractedCheck.error);
+            return;
+          }
+
+          fileForUpload = extracted.file;
+          uploadMime = extractedCheck.mimeType;
+          knownDuration = extracted.durationSeconds;
+          setExtractionStatus(
+            extracted.reducedSize
+              ? `Extracted mono WAV (${formatMb(extracted.originalBytes)} -> ${formatMb(extracted.extractedBytes)}).`
+              : `Extracted mono WAV (${formatMb(extracted.extractedBytes)}; original was ${formatMb(extracted.originalBytes)}).`,
+          );
+        } catch (extractErr) {
+          if (seq !== reqSeqRef.current) return;
+          setExtracting(false);
+          extractAbortRef.current = null;
+          setExtractionStatus(null);
+          if (extractErr instanceof DOMException && extractErr.name === "AbortError") {
+            setExtractionStatus("Audio extraction cancelled.");
+            return;
+          }
+          setErr(errMsg(extractErr));
+          return;
+        } finally {
+          if (extractAbortRef.current === abortController) {
+            extractAbortRef.current = null;
+          }
+          setExtracting(false);
+        }
+      }
+
+      if (!uploadMime || fileForUpload.size > MAX_AUDIO_FILE_BYTES) {
+        setErr(`Media must be under 24 MiB (${formatMb(MAX_AUDIO_FILE_BYTES)}).`);
+        return;
+      }
+
+      const didExtractAudio = Boolean(extractAudioFirst && !options?.skipExtraction);
+      setLastFile(f);
+      const objectUrl = URL.createObjectURL(fileForUpload);
+      setUrl(objectUrl);
+      setIsVideo(!didExtractAudio && sourceIsVideo);
+
+      const duration = knownDuration ?? (await probeMediaDuration(objectUrl, !didExtractAudio && sourceIsVideo));
+      if (seq !== reqSeqRef.current) return;
+
+      setBusy(true);
+      const b64 = await fileToBase64(fileForUpload);
+      if (seq !== reqSeqRef.current) return;
+
+      const res = await runTranscribe({
         data: {
           audio: b64,
-          mime: f.type || "audio/mpeg",
-          name: f.name,
+          mime: uploadMime,
+          name: fileForUpload.name,
+          ...(botToken ? { botToken } : {}),
         },
       });
 
+      if (seq !== reqSeqRef.current) return;
+      if (!res.ok) {
+        setErr(formatGatewayError(res.error));
+        setBusy(false);
+        return;
+      }
+
+      const text = res.data.text;
       if (!text.trim()) {
         throw new Error("No speech was detected in that file.");
       }
 
-      setCues(buildCues(text, duration));
+      const nextCues = buildCues(text, duration, res.data.segments);
+      setCues(nextCues);
+      setTimingSource(res.data.timingSource ?? "estimated");
+      setIsMockResult(res.meta.isMock);
     } catch (e) {
-      setErr(errMsg(e));
+      if (seq === reqSeqRef.current) {
+        setErr(errMsg(e));
+      }
+    } finally {
+      if (seq === reqSeqRef.current) {
+        inFlightRef.current = false;
+        setInspecting(false);
+        setExtracting(false);
+        setBusy(false);
+      }
     }
-    setBusy(false);
   };
 
   const loadSampleNarration = async () => {
+    if (sampling || busy || inspecting || extracting) return;
     setSampling(true);
     setErr(null);
+    setExtractionStatus(null);
     try {
       const sampleFile = await loadSample("narration");
-      setLastFile(sampleFile);
-      const objectUrl = URL.createObjectURL(sampleFile);
-      setUrl(objectUrl);
-      setIsVideo(false);
-
-      if (aiConfigured) {
-        await handlePick(sampleFile);
+      if (gatewayStatus?.configured) {
+        await handlePick(sampleFile, { skipExtraction: true });
       } else {
-        // Safe sample preview when no API key is configured
+        setLastFile(sampleFile);
+        setUrl(URL.createObjectURL(sampleFile));
+        setIsVideo(false);
         setCues(SAMPLE_SUBTITLES);
+        setTimingSource("estimated");
+        setIsMockResult(false);
+        setIsSamplePreview(true);
       }
     } catch (e) {
       setErr(errMsg(e));
     }
     setSampling(false);
+  };
+
+  const handleCopy = async (kind: "srt" | "transcript", content: string) => {
+    if (!canExport) return;
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API is unavailable in this browser.");
+      }
+      await navigator.clipboard.writeText(content);
+      setCopiedKind(kind);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedKind(null), 1500);
+    } catch {
+      setErr("Could not copy to clipboard. Use the download buttons to save your subtitles.");
+    }
+  };
+
+  const cueValidation = cues.length > 0 ? validateSubtitleCues(cues) : null;
+  const canExport = cues.length > 0 && Boolean(cueValidation?.valid);
+
+  const updateCueTiming = (index: number, field: "start" | "end", rawValue: string) => {
+    const parsed = rawValue.trim() === "" ? Number.NaN : Number(rawValue);
+    setCues((prev) => prev.map((c, idx) => (idx === index ? { ...c, [field]: parsed } : c)));
+  };
+
+  const addCue = () => {
+    setCues((prev) => {
+      const lastValidEnd = prev.reduce((max, c) => (Number.isFinite(c.end) && c.end > max ? c.end : max), 0);
+      const start = Number(lastValidEnd.toFixed(3));
+      const end = Number((start + 3).toFixed(3));
+      return [...prev, { start, end, text: "New subtitle line" }];
+    });
+  };
+
+  const deleteCue = (index: number) => {
+    setCues((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   return (
@@ -663,13 +847,13 @@ export function SubtitleGenerator() {
         <div>
           <h2 className="text-base font-bold text-[#000000]">AI Subtitle & Caption Generator</h2>
           <p className="text-xs text-[#4A4740]">
-            Transcribe speech from audio or video and export aligned SRT or WebVTT captions.
+            Transcribe speech from audio or video via our AI gateway and export editable SRT or WebVTT subtitle files.
           </p>
         </div>
 
         <button
           type="button"
-          disabled={sampling || busy}
+          disabled={sampling || busy || inspecting || extracting}
           onClick={loadSampleNarration}
           className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-3.5 py-1.5 text-xs font-semibold text-[#000000] hover:border-[#7895B2] hover:bg-white transition-colors disabled:opacity-50"
         >
@@ -678,19 +862,57 @@ export function SubtitleGenerator() {
         </button>
       </div>
 
-      {aiConfigured === false && (
-        <div className="flex items-start gap-3 rounded-2xl border border-[#7895B2]/30 bg-[#7895B2]/10 p-4 text-xs text-[#1F2937]">
-          <AlertCircle className="h-4 w-4 text-[#7895B2] shrink-0 mt-0.5" />
-          <div>
-            <span className="font-bold">Speech-to-Text Setup: </span>
-            Transcribing custom audio files requires an active speech recognition provider. Set <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">OPENAI_API_KEY</code> (or <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">LOVABLE_API_KEY</code>) in your <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">.env.local</code>. Click &ldquo;Try Sample Narration&rdquo; above to test cue timing adjustments and SRT/VTT exports immediately.
-          </div>
-        </div>
+      <AiStatusBanner status={gatewayStatus} />
+
+      {gatewayStatus?.botProtectionRequired && gatewayStatus.turnstileSiteKey && (
+        <TurnstileWidget
+          siteKey={gatewayStatus.turnstileSiteKey}
+          onToken={setBotToken}
+        />
       )}
 
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D6CCB5]/80 bg-[#FAF7F0] px-3.5 py-2.5 text-xs">
+        <label className="flex cursor-pointer items-start gap-2.5 text-[#000000]">
+          <input
+            type="checkbox"
+            checked={extractAudioFirst}
+            disabled={busy || inspecting || extracting || sampling}
+            onChange={(e) => setExtractAudioFirst(e.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded border-[#D6CCB5] accent-[#000000]"
+          />
+          <span>
+            <span className="font-semibold">Extract audio in browser before upload (16 kHz mono WAV)</span>
+            <span className="block text-[11px] text-[#4A4740]">
+              Optional client-side conversion for video or large files; converted WAV must still fit under 24 MiB.
+            </span>
+          </span>
+        </label>
+
+        {extracting && (
+          <button
+            type="button"
+            onClick={cancelExtraction}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#D6CCB5] bg-white px-3 py-1 text-xs font-semibold text-[#000000] hover:border-red-400 hover:text-red-700"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Cancel Extraction</span>
+          </button>
+        )}
+      </div>
+
       <Dropzone
-        accept="audio/*,video/mp4,video/webm,video/quicktime"
-        label={busy ? "Transcribing speech... this can take a moment" : "Drop an audio or video file (under 24 MB)"}
+        accept={SUBTITLE_FILE_ACCEPT}
+        disabled={busy || inspecting || extracting || sampling}
+        hint="Drag & drop or click to choose · max 24 MiB · uploaded to our configured AI gateway for transcription"
+        label={
+          inspecting
+            ? "Checking media format and size..."
+            : extracting
+              ? "Extracting mono audio in your browser..."
+              : busy
+                ? "Transcribing speech... this can take a moment"
+                : "Drop an audio or video file (up to 24 MiB)"
+        }
         onFiles={([f]) => handlePick(f)}
         sample={{
           label: "Try a sample narration",
@@ -699,6 +921,12 @@ export function SubtitleGenerator() {
           note: "A 15-second narration sample ready for timing adjustment.",
         }}
       />
+
+      {extractionStatus && (
+        <p className="rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3.5 py-2 text-xs text-[#4A4740]">
+          {extractionStatus}
+        </p>
+      )}
 
       <ErrorNote msg={err} />
 
@@ -714,50 +942,115 @@ export function SubtitleGenerator() {
 
       {cues.length > 0 && (
         <div className="grid gap-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#000000]">
-              Subtitle Cues ({cues.length}) — edit timing or text in real time:
-            </span>
-            <span className="text-xs text-[#4A4740]">Start (s) · End (s) · Text</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-[#000000]">
+                Subtitle Cues ({cues.length}) — edit timing, speaker, or text in real time:
+              </span>
+              {timingSource === "provider" ? (
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                  Provider Timestamps
+                </span>
+              ) : (
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                  Estimated Timestamps
+                </span>
+              )}
+              {isMockResult ? (
+                <span className="rounded-full bg-[#7895B2]/20 px-2 py-0.5 text-[10px] font-bold text-[#1F2937]">
+                  Simulated Mock
+                </span>
+              ) : isSamplePreview ? (
+                <span className="rounded-full bg-[#E8DFCA] px-2 py-0.5 text-[10px] font-bold text-[#000000]/70">
+                  Sample Preview
+                </span>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-[#4A4740]">Start (s) · End (s) · Speaker · Text</span>
+              <button
+                type="button"
+                onClick={addCue}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-2.5 py-1 text-xs font-semibold text-[#000000] hover:border-[#7895B2] hover:bg-white"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Add Cue</span>
+              </button>
+            </div>
           </div>
 
+          {timingSource !== "provider" && (
+            <p className="text-xs text-[#4A4740]">
+              Timings were estimated evenly across the audio duration because the active model returned plain text without timestamps. Review cue boundaries before publishing.
+            </p>
+          )}
+
+          {cueValidation && !cueValidation.valid && cueValidation.summary && (
+            <ErrorNote msg={`Fix timing or empty cue text before exporting: ${cueValidation.summary}`} />
+          )}
+
           <div className="grid max-h-[440px] gap-2 overflow-y-auto pr-1">
-            {cues.map((c, i) => (
-              <div key={i} className="grid grid-cols-[80px_80px_1fr] gap-2 items-center">
-                <input
-                  aria-label={`Cue ${i + 1} start time`}
-                  className={`${inputCls} font-mono text-xs tabular-nums text-center`}
-                  type="number"
-                  step={0.1}
-                  value={Number(c.start.toFixed(1))}
-                  onChange={(e) =>
-                    setCues(
-                      cues.map((x, j) => (j === i ? { ...x, start: parseFloat(e.target.value) || 0 } : x)),
-                    )
-                  }
-                />
-                <input
-                  aria-label={`Cue ${i + 1} end time`}
-                  className={`${inputCls} font-mono text-xs tabular-nums text-center`}
-                  type="number"
-                  step={0.1}
-                  value={Number(c.end.toFixed(1))}
-                  onChange={(e) =>
-                    setCues(
-                      cues.map((x, j) => (j === i ? { ...x, end: parseFloat(e.target.value) || 0 } : x)),
-                    )
-                  }
-                />
-                <input
-                  aria-label={`Cue ${i + 1} text`}
-                  className={`${inputCls} text-xs`}
-                  value={c.text}
-                  onChange={(e) =>
-                    setCues(cues.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))
-                  }
-                />
-              </div>
-            ))}
+            {cues.map((c, i) => {
+              const rowError = cueValidation?.errors[i];
+              return (
+                <div key={i} className="grid gap-1">
+                  <div className="grid grid-cols-[84px_84px_110px_1fr_auto] gap-2 items-center">
+                    <input
+                      aria-label={`Cue ${i + 1} start time`}
+                      className={`${inputCls} font-mono text-xs tabular-nums text-center ${rowError ? "border-red-500" : ""}`}
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      value={Number.isFinite(c.start) ? Number(c.start.toFixed(3)) : ""}
+                      onChange={(e) => updateCueTiming(i, "start", e.target.value)}
+                    />
+                    <input
+                      aria-label={`Cue ${i + 1} end time`}
+                      className={`${inputCls} font-mono text-xs tabular-nums text-center ${rowError ? "border-red-500" : ""}`}
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      value={Number.isFinite(c.end) ? Number(c.end.toFixed(3)) : ""}
+                      onChange={(e) => updateCueTiming(i, "end", e.target.value)}
+                    />
+                    <input
+                      aria-label={`Cue ${i + 1} speaker`}
+                      placeholder="Speaker"
+                      className={`${inputCls} text-xs`}
+                      value={c.speaker ?? ""}
+                      onChange={(e) =>
+                        setCues((prev) =>
+                          prev.map((x, j) =>
+                            j === i
+                              ? { ...x, speaker: e.target.value.length > 0 ? e.target.value : undefined }
+                              : x,
+                          ),
+                        )
+                      }
+                    />
+                    <input
+                      aria-label={`Cue ${i + 1} text`}
+                      className={`${inputCls} text-xs ${rowError ? "border-red-500" : ""}`}
+                      value={c.text}
+                      onChange={(e) =>
+                        setCues((prev) =>
+                          prev.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Delete cue ${i + 1}`}
+                      onClick={() => deleteCue(i)}
+                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-red-400 hover:text-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                  {rowError && <span className="text-[11px] font-medium text-red-700">{rowError}</span>}
+                </div>
+              );
+            })}
           </div>
 
           {/* Action Row */}
@@ -765,7 +1058,7 @@ export function SubtitleGenerator() {
             {lastFile && (
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || inspecting || extracting}
                 onClick={() => handlePick(lastFile)}
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-white px-3.5 py-2 text-xs font-semibold text-[#000000] hover:border-[#7895B2] hover:bg-[#FAF7F0] transition disabled:opacity-50"
               >
@@ -774,21 +1067,40 @@ export function SubtitleGenerator() {
               </button>
             )}
 
-            <DownloadBtn onClick={() => download(new Blob([formatSrt(cues)], { type: "text/plain" }), "subtitles.srt")}>
+            <DownloadBtn
+              disabled={!canExport}
+              onClick={() => download(new Blob([formatSrt(cues)], { type: "text/plain" }), "subtitles.srt")}
+            >
               Download SRT
             </DownloadBtn>
 
-            <DownloadBtn onClick={() => download(new Blob([formatVtt(cues)], { type: "text/vtt" }), "subtitles.vtt")}>
+            <DownloadBtn
+              disabled={!canExport}
+              onClick={() => download(new Blob([formatVtt(cues)], { type: "text/vtt" }), "subtitles.vtt")}
+            >
               Download VTT
             </DownloadBtn>
 
-            <CopyBtn text={formatSrt(cues)} />
+            <Btn variant="ghost" disabled={!canExport} onClick={() => handleCopy("srt", formatSrt(cues))}>
+              {copiedKind === "srt" ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+              {copiedKind === "srt" ? "Copied SRT" : "Copy SRT"}
+            </Btn>
+
+            <Btn variant="ghost" disabled={!canExport} onClick={() => handleCopy("transcript", formatPlainTranscript(cues))}>
+              {copiedKind === "transcript" ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+              {copiedKind === "transcript" ? "Copied Transcript" : "Copy Transcript"}
+            </Btn>
           </div>
+
+          <p className="text-[11px] text-[#4A4740]">
+            Exports downloadable .srt and .vtt sidecar subtitle files (this tool does not burn captions directly into video frames).
+          </p>
         </div>
       )}
     </Panel>
   );
 }
+
 // ---------------------------------------------------------------------------
 // 3. VideoSummarizer & AiTextTool (Original Marvedge UI)
 // ---------------------------------------------------------------------------
@@ -1094,9 +1406,12 @@ export function VideoSummarizer() {
       const ab = await file.arrayBuffer();
       const b64 = btoa(String.fromCharCode(...new Uint8Array(ab)));
       const r = await runTx({ data: { audio: b64, mime: file.type || "audio/mpeg", name: file.name } });
-      setTranscript(r.text);
+      if (!r.ok) {
+        throw new Error(r.error.message);
+      }
+      setTranscript(r.data.text);
       setTranscribing(false);
-      return r.text;
+      return r.data.text;
     } catch (e) {
       setTranscribing(false);
       const msg = errMsg(e);
@@ -1144,7 +1459,10 @@ export function VideoSummarizer() {
       const input = `Output Preset: ${selectedPreset.label}${qualityNote}${speakerNote}\n\nTranscript Source:\n${textToSummarize.slice(0, 38000)}`;
 
       const result = await runAi({ data: { tool: "video-summarizer", input } });
-      setOut(result.text);
+      if (!result.ok) {
+        throw new Error(result.error.message);
+      }
+      setOut(result.data.text);
     } catch (e) {
       setErr(errMsg(e));
     }
@@ -1728,7 +2046,11 @@ export function AiTextTool({ slug }: { slug: string }) {
     setBusy(true);
     setErr(null);
     try {
-      setOut((await run({ data: { tool: slug, input: cfg.fields.map((f) => `${f.key}: ${vals[f.key]}`).join("\n\n") } })).text);
+      const res = await run({ data: { tool: slug, input: cfg.fields.map((f) => `${f.key}: ${vals[f.key]}`).join("\n\n") } });
+      if (!res.ok) {
+        throw new Error(res.error.message);
+      }
+      setOut(res.data.text);
     } catch (e) {
       setErr(errMsg(e));
     }

@@ -29,7 +29,10 @@ import type {
   AiOutcome,
   AiProviderAdapter,
   AiProviderName,
+  AiTranscriptionResult,
   AiUsageMetrics,
+  TranscriptionSegment,
+  TranscriptionTimingSource,
 } from "./types";
 import {
   validateSpeechRequest,
@@ -764,10 +767,35 @@ export async function executeAiText(
   });
 }
 
+function normalizeTranscriptionSegments(
+  segments: TranscriptionSegment[] | undefined,
+): TranscriptionSegment[] | undefined {
+  if (!Array.isArray(segments) || segments.length === 0) {
+    return undefined;
+  }
+  const normalized = segments
+    .filter(
+      (s) =>
+        Boolean(s) &&
+        typeof s.text === "string" &&
+        s.text.trim().length > 0 &&
+        Number.isFinite(s.start) &&
+        Number.isFinite(s.end) &&
+        s.end > Math.max(0, s.start),
+    )
+    .map((s) => ({
+      start: Math.max(0, s.start),
+      end: s.end,
+      text: s.text.trim(),
+      ...(s.speaker?.trim() ? { speaker: s.speaker.trim() } : {}),
+    }));
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 export async function executeAiTranscription(
   rawInput: unknown,
   deps?: GatewayDeps,
-): Promise<{ response: AiGatewayResult<{ text: string }>; issuedCookieHeader?: string }> {
+): Promise<{ response: AiGatewayResult<AiTranscriptionResult>; issuedCookieHeader?: string }> {
   return runWithGatewayPipeline({
     operation: "transcription",
     tool: "subtitle-generator",
@@ -792,8 +820,15 @@ export async function executeAiTranscription(
         },
         signal,
       );
+      const segments = normalizeTranscriptionSegments(res.segments);
+      const timingSource: TranscriptionTimingSource =
+        segments && res.timingSource === "provider" ? "provider" : "estimated";
       return {
-        result: { text: res.text },
+        result: {
+          text: res.text,
+          timingSource,
+          ...(segments ? { segments } : {}),
+        },
         model: res.model,
         usage: res.usage,
         isMock: res.isMock,
