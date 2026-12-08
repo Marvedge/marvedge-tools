@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/cron/blocklist-sync",
+      "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/cron/audit-cleanup",
+      "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/cron/rate-limit-cleanup",
+      "schedule": "0 4 * * *"
+    }
+  ]
+}

@@ -7,217 +7,393 @@ import {
   Play,
   Sparkles,
   ShieldCheck,
-  Cpu,
   ArrowUp,
   Lock,
+  CheckCircle2,
+  Globe,
+  Wrench,
+  Sparkle,
   X,
 } from "lucide-react";
-import { MARVEDGE_URL } from "@/lib/tools";
+import { MARVEDGE_URL, tools } from "@/lib/tools";
 
 export function MarvedgeCTA({ context }: { context?: string }) {
+  return (
+    <section className="mx-auto max-w-7xl px-5 py-20 sm:px-8">
+      <div className="relative overflow-hidden rounded-[2rem] bg-[#000000] p-8 text-[#FFFFFF] shadow-2xl sm:p-14 lg:p-16">
+        <div
+          className="pointer-events-none absolute inset-0 opacity-[0.07]"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, #FFFFFF 1px, transparent 1px), linear-gradient(to bottom, #FFFFFF 1px, transparent 1px)",
+            backgroundSize: "40px 40px",
+          }}
+        />
+
+        <div className="relative z-10 grid gap-10 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
+          <div>
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3.5 py-1 text-xs font-medium text-[#AEBDCA]">
+              <Sparkles className="h-3.5 w-3.5 text-[#7895B2]" />
+              <span>Marvedge platform</span>
+            </div>
+
+            <h2 className="mt-4 font-serif text-3xl font-normal leading-[1.12] tracking-tight text-[#FFFFFF] sm:text-5xl">
+              Turn screen recordings into interactive product demos.
+            </h2>
+
+            <p className="mt-4 max-w-xl text-base leading-relaxed text-[#AEBDCA] sm:text-lg">
+              {context ?? "Single-purpose utilities solve quick tasks."} Marvedge turns raw screen
+              recordings into interactive, click-through product demos with auto-zoom and
+              voiceovers in 30 languages.
+            </p>
+
+            <div className="mt-7 flex flex-wrap items-center gap-3.5">
+              <a
+                href={MARVEDGE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-full bg-[#FFFFFF] px-5 py-3 text-sm font-semibold text-[#000000] shadow-md transition-all duration-200 hover:bg-[#E8DFCA] active:scale-[0.98]"
+              >
+                <span>Try Marvedge free</span>
+                <ArrowUpRight className="h-4 w-4" />
+              </a>
+
+              <a
+                href={MARVEDGE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-transparent px-5 py-3 text-sm font-medium text-[#FFFFFF] transition-colors hover:border-white/40 hover:bg-white/5 active:scale-[0.98]"
+              >
+                <Play className="h-3.5 w-3.5 fill-current text-[#7895B2]" />
+                <span>Watch demo</span>
+              </a>
+            </div>
+          </div>
+
+          <div className="relative rounded-2xl border border-white/10 bg-[#111111] p-5 shadow-inner">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-1.5">
+                <div className="h-2.5 w-2.5 rounded-full bg-[#D95338]" />
+                <div className="h-2.5 w-2.5 rounded-full bg-[#7895B2]" />
+                <div className="h-2.5 w-2.5 rounded-full bg-white/20" />
+              </div>
+              <span className="font-mono text-[11px] text-white/50">Engine preview</span>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div className="flex items-center justify-between rounded-xl bg-white/5 p-3 text-xs">
+                <span className="text-white/80">Auto-Reframe Subject Lock</span>
+                <span className="rounded-md bg-[#7895B2]/20 px-2 py-0.5 font-mono text-[11px] text-[#7895B2]">
+                  Active · 9:16
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl bg-white/5 p-3 text-xs">
+                <span className="text-white/80">Synthetic Voice Generation</span>
+                <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-[11px] text-[#AEBDCA]">
+                  Studio Model · 0.2s latency
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl bg-white/5 p-3 text-xs">
+                <span className="text-white/80">Interactive Hotspot Telemetry</span>
+                <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-[11px] text-white/90">
+                  Click-to-Advance
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-dashed border-[#7895B2]/40 bg-[#7895B2]/5 p-3 text-center text-xs text-[#7895B2]">
+              Interactive canvas ready · Zero install required
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function SiteFooter() {
   const [legalModal, setLegalModal] = useState<"privacy" | "terms" | "security" | null>(null);
 
+  const freeUtilities = tools.filter((t) => t.category === "Free utility");
+  const aiTools = tools.filter((t) => t.category === "AI tool");
+
   const scrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
   return (
     <>
-      <section className="mx-auto max-w-7xl px-5 py-20 sm:px-8">
-        <div className="relative overflow-hidden rounded-[2rem] bg-[#000000] p-8 text-[#FFFFFF] shadow-2xl sm:p-14 lg:p-16">
-          {/* Subtle structural ambient grid line */}
-          <div
-            className="pointer-events-none absolute inset-0 opacity-[0.07]"
-            style={{
-              backgroundImage:
-                "linear-gradient(to right, #FFFFFF 1px, transparent 1px), linear-gradient(to bottom, #FFFFFF 1px, transparent 1px)",
-              backgroundSize: "40px 40px",
-            }}
-          />
+      <footer className="border-t border-[#D6CCB5] bg-[#E8DFCA] pt-16 pb-12 text-[#000000]">
+        <div className="mx-auto max-w-7xl px-5 sm:px-8">
+          <div className="grid grid-cols-1 gap-12 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-12 lg:gap-8">
+            <div className="lg:col-span-4 flex flex-col justify-between">
+              <div>
+                <Link
+                  href="/"
+                  className="inline-block transition-transform duration-200 hover:scale-105"
+                >
+                  <img
+                    src="/marvedge-logo.png"
+                    alt="Marvedge Tools"
+                    className="h-9 w-auto object-contain"
+                  />
+                </Link>
 
-          <div className="relative z-10 grid gap-10 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3.5 py-1 text-xs font-medium text-[#AEBDCA]">
-                <Sparkles className="h-3.5 w-3.5 text-[#7895B2]" />
-                <span>Marvedge platform</span>
+                <p className="mt-4 max-w-sm text-sm leading-relaxed text-[#000000]/75">
+                  Nineteen focused media utilities running client-side in your browser. Fast,
+                  private, and free.
+                </p>
+
+                <div className="mt-5 flex flex-wrap gap-2">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-white px-3 py-1 text-[11px] font-semibold text-black shadow-xs">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+                    <span>WebAssembly in-browser</span>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-white px-3 py-1 text-[11px] font-semibold text-black shadow-xs">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#7895B2]" />
+                    <span>Zero server storage</span>
+                  </div>
+                </div>
               </div>
 
-              <h2 className="mt-4 font-serif text-3xl font-normal leading-[1.12] tracking-tight text-[#FFFFFF] sm:text-5xl">
-                Turn screen recordings into interactive product demos.
-              </h2>
-
-              <p className="mt-4 max-w-xl text-base leading-relaxed text-[#AEBDCA] sm:text-lg">
-                {context ?? "Single-purpose utilities solve quick tasks."} Marvedge turns raw screen recordings into interactive, click-through product demos with auto-zoom and voiceovers in 30 languages.
-              </p>
-
-              <div className="mt-7 flex flex-wrap items-center gap-3.5">
+              <div className="mt-7 border-t border-[#D6CCB5]/60 pt-5">
+                <div className="text-xs font-semibold text-black/50">Flagship platform</div>
                 <a
                   href={MARVEDGE_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-full bg-[#FFFFFF] px-5 py-3 text-sm font-semibold text-[#000000] shadow-md transition-all duration-200 hover:bg-[#E8DFCA] active:scale-[0.98]"
+                  className="mt-2 inline-flex items-center gap-2 rounded-xl bg-[#000000] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#7895B2] active:scale-95"
                 >
-                  <span>Try Marvedge free</span>
-                  <ArrowUpRight className="h-4 w-4" />
-                </a>
-
-                <a
-                  href={MARVEDGE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-transparent px-5 py-3 text-sm font-medium text-[#FFFFFF] transition-colors hover:border-white/40 hover:bg-white/5 active:scale-[0.98]"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current text-[#7895B2]" />
-                  <span>Watch demo</span>
+                  <span>Explore Marvedge.com</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>
               </div>
             </div>
 
-            {/* Apple-style Interactive Screen Preview Mockup */}
-            <div className="relative rounded-2xl border border-white/10 bg-[#111111] p-5 shadow-inner">
-              <div className="flex items-center justify-between border-b border-white/10 pb-3 text-xs text-[#AEBDCA]">
-                <div className="flex items-center gap-1.5 font-mono">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  <span>Interactive Walkthrough Studio</span>
-                </div>
-                <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] uppercase font-mono">
-                  Zero Upload
-                </span>
+            <div className="lg:col-span-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-black">
+                <Wrench className="h-3.5 w-3.5 text-[#7895B2]" aria-hidden="true" />
+                <span>Free utilities</span>
               </div>
-
-              <div className="mt-4 space-y-2.5 text-xs text-[#AEBDCA]">
-                <div className="flex items-center gap-2 rounded-xl bg-white/5 p-3">
-                  <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                  <span>100% In-Browser Media Processing Engine</span>
-                </div>
-                <div className="flex items-center gap-2 rounded-xl bg-white/5 p-3">
-                  <Cpu className="h-4 w-4 text-[#7895B2]" />
-                  <span>Web Worker Multi-Threaded NeuQuant & LZW</span>
-                </div>
-                <div className="flex items-center gap-2 rounded-xl bg-white/5 p-3">
-                  <Lock className="h-4 w-4 text-amber-400" />
-                  <span>Private by Design — No Files Leave Your Machine</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Global Footer */}
-      <footer className="border-t border-[#D6CCB5] bg-[#FAF7F0] text-black">
-        <div className="mx-auto max-w-7xl px-5 py-12 sm:px-8">
-          <div className="grid gap-10 sm:grid-cols-2 md:grid-cols-4">
-            <div>
-              <div className="flex items-center gap-2 font-serif text-2xl font-bold tracking-tight">
-                <span>Marvedge</span>
-              </div>
-              <p className="mt-3 text-xs leading-relaxed text-[#4A4740]">
-                High-performance, privacy-first in-browser media utilities and interactive demo creator for modern builders.
-              </p>
+              <ul className="mt-3.5 space-y-2 text-xs">
+                {freeUtilities.map((t) => (
+                  <li key={t.slug}>
+                    <Link
+                      href={`/${t.slug}`}
+                      className="text-black/70 transition-colors hover:text-black hover:underline"
+                    >
+                      {t.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             </div>
 
-            <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#7895B2]">
-                Video & Media
-              </h4>
-              <ul className="mt-3 space-y-2 text-xs">
+            <div className="lg:col-span-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-black">
+                <Sparkle className="h-3.5 w-3.5 text-[#7895B2]" aria-hidden="true" />
+                <span>AI studio</span>
+              </div>
+              <ul className="mt-3.5 space-y-2 text-xs">
+                {aiTools.map((t) => (
+                  <li key={t.slug}>
+                    <Link
+                      href={`/${t.slug}`}
+                      className="text-black/70 transition-colors hover:text-black hover:underline"
+                    >
+                      {t.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="lg:col-span-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-black">
+                <Globe className="h-3.5 w-3.5 text-[#7895B2]" aria-hidden="true" />
+                <span>Platform</span>
+              </div>
+              <ul className="mt-3.5 space-y-2 text-xs text-black/70">
                 <li>
-                  <Link href="/mp4-to-gif" className="text-[#4A4740] hover:text-black hover:underline">
-                    MP4 to GIF Converter
-                  </Link>
+                  <a
+                    href={MARVEDGE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:text-black hover:underline"
+                  >
+                    <span>Interactive Demos</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </a>
                 </li>
                 <li>
-                  <Link href="/video-compressor" className="text-[#4A4740] hover:text-black hover:underline">
-                    Video Compressor
-                  </Link>
+                  <a
+                    href={MARVEDGE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:text-black hover:underline"
+                  >
+                    <span>Auto-Reframe 9:16</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href={MARVEDGE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:text-black hover:underline"
+                  >
+                    <span>Multilingual Voice</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </a>
+                </li>
+                <li>
+                  <span className="text-black/50">WebCodecs Hardware Sync</span>
+                </li>
+                <li>
+                  <span className="text-black/50">FFmpeg WebAssembly</span>
+                </li>
+                <li>
+                  <span className="text-black/50">In-Browser Canvas API</span>
                 </li>
               </ul>
             </div>
 
-            <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#7895B2]">
-                Platform & Privacy
-              </h4>
-              <ul className="mt-3 space-y-2 text-xs">
+            <div className="lg:col-span-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-black">
+                <Lock className="h-3.5 w-3.5 text-[#7895B2]" aria-hidden="true" />
+                <span>Legal</span>
+              </div>
+              <ul className="mt-4 space-y-2.5 text-xs">
                 <li>
                   <button
+                    type="button"
                     onClick={() => setLegalModal("privacy")}
-                    className="text-[#4A4740] hover:text-black hover:underline cursor-pointer"
+                    className="cursor-pointer text-left text-black/70 transition-colors hover:text-black hover:underline"
                   >
                     Privacy Policy
                   </button>
                 </li>
                 <li>
                   <button
+                    type="button"
                     onClick={() => setLegalModal("terms")}
-                    className="text-[#4A4740] hover:text-black hover:underline cursor-pointer"
+                    className="cursor-pointer text-left text-black/70 transition-colors hover:text-black hover:underline"
                   >
                     Terms of Service
                   </button>
                 </li>
                 <li>
                   <button
+                    type="button"
                     onClick={() => setLegalModal("security")}
-                    className="text-[#4A4740] hover:text-black hover:underline cursor-pointer"
+                    className="cursor-pointer text-left text-black/70 transition-colors hover:text-black hover:underline"
                   >
                     Security Architecture
                   </button>
                 </li>
+                <li>
+                  <span className="inline-flex items-center gap-1 rounded border border-emerald-200/80 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800">
+                    <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                    Zero Tracking Cookies
+                  </span>
+                </li>
+                <li className="pt-2">
+                  <a
+                    href="mailto:support@marvedge.com"
+                    className="text-xs text-black/70 hover:text-black hover:underline"
+                  >
+                    Contact Support
+                  </a>
+                </li>
               </ul>
-            </div>
-
-            <div className="flex flex-col items-start sm:items-end justify-between">
-              <button
-                onClick={scrollToTop}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-white px-3.5 py-1.5 text-xs font-medium text-black shadow-xs hover:border-black transition-colors cursor-pointer"
-              >
-                <span>Back to top</span>
-                <ArrowUp className="h-3.5 w-3.5" />
-              </button>
             </div>
           </div>
 
-          <div className="mt-10 border-t border-[#D6CCB5]/60 pt-6 flex flex-col md:flex-row items-center justify-between text-xs text-[#4A4740] gap-4">
+          <div className="mt-14 flex flex-col items-center justify-between gap-4 border-t border-[#D6CCB5] pt-8 font-mono text-xs text-black/60 sm:flex-row">
+            <div className="flex items-center gap-2">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              </span>
+              <span className="font-semibold text-black">19 Tools Operational</span>
+              <span className="text-black/30">·</span>
+              <span>Client-Side Wasm Sandbox</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={scrollToTop}
+              className="group inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-white px-3 py-1.5 font-sans text-xs font-semibold text-black shadow-xs transition-all duration-200 hover:border-[#000000] hover:bg-[#000000] hover:text-white active:scale-95"
+            >
+              <span>Back to top</span>
+              <ArrowUp className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-translate-y-0.5" />
+            </button>
+          </div>
+
+          <div className="mt-6 flex flex-col items-center justify-between gap-4 border-t border-[#D6CCB5]/40 pt-6 text-xs text-black/50 md:flex-row">
             <p>© 2026 Marvedge Inc. All rights reserved.</p>
-            <p className="font-mono text-[11px]">
-              Media files are processed locally in your browser memory and never uploaded to any server.
+            <p className="text-center font-mono text-[11px] md:text-right">
+              Media files are processed locally in your browser memory and never uploaded to any
+              server.
             </p>
           </div>
         </div>
       </footer>
 
-      {/* Accessible Interactive Dialogs for Privacy, Terms, and Security */}
-      {legalModal !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="relative max-w-xl max-h-[85vh] w-full overflow-y-auto rounded-3xl border border-[#D6CCB5] bg-[#FFFFFF] p-6 text-black sm:p-8 shadow-2xl">
+      {legalModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setLegalModal(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="relative max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-[#D6CCB5] bg-[#FFFFFF] p-6 text-black shadow-2xl sm:p-8"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
+              type="button"
               onClick={() => setLegalModal(null)}
-              className="absolute top-5 right-5 p-1 rounded-full text-black/60 hover:text-black hover:bg-black/5 cursor-pointer"
-              aria-label="Close"
+              aria-label="Close modal"
+              className="absolute top-4 right-4 cursor-pointer rounded-full p-2 text-[#4A4740] transition-colors hover:bg-[#FAF7F0] hover:text-black"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
 
             {legalModal === "privacy" && (
               <>
                 <h3 className="font-serif text-2xl font-normal text-black">
-                  Privacy Policy & Zero-Storage Guarantee
+                  Privacy Policy &amp; Zero-Storage Guarantee
                 </h3>
-                <p className="text-xs font-mono text-black/60 mt-1">
-                  Client-Side Confidentiality
+                <p className="mt-1 font-mono text-xs text-black/60">
+                  Last updated: 2026 · Client-Side Confidentiality
                 </p>
                 <div className="mt-4 space-y-4 text-xs leading-relaxed text-black/80">
-                  <div className="rounded-xl bg-[#FAF7F0] p-4 border border-[#E8DFCA]">
-                    <h4 className="font-bold text-black text-sm">Core Privacy Guarantee</h4>
+                  <div className="rounded-xl border border-[#E8DFCA] bg-[#FAF7F0] p-4">
+                    <h4 className="text-sm font-bold text-black">Core Privacy Guarantee</h4>
                     <p className="mt-1">
-                      Your video, image, audio, and PDF files never leave your device. All utilities operate inside your local browser sandbox.
+                      Your video, image, audio, and PDF files never leave your device. Browser
+                      utilities operate exclusively through Canvas, WebCodecs, and Web Workers
+                      inside your local browser sandbox.
                     </p>
                   </div>
                   <div>
                     <h4 className="font-bold text-black">1. Zero Media Uploads</h4>
                     <p className="mt-1">
-                      When you trim an MP4 or compress media, processing occurs on your device. No binary file data is transmitted to Marvedge servers.
+                      When you convert, resize, compress, or reframe media, processing occurs on
+                      your device. No binary media file data is transmitted to Marvedge servers.
+                    </p>
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-black">2. Zero Tracking Cookies</h4>
+                    <p className="mt-1">
+                      Marvedge Tools does not deploy tracking beacons or third-party advertising
+                      cookies.
                     </p>
                   </div>
                 </div>
@@ -226,17 +402,22 @@ export function MarvedgeCTA({ context }: { context?: string }) {
 
             {legalModal === "terms" && (
               <>
-                <h3 className="font-serif text-2xl font-normal text-black">
-                  Terms of Service
-                </h3>
-                <p className="text-xs font-mono text-black/60 mt-1">
+                <h3 className="font-serif text-2xl font-normal text-black">Terms of Service</h3>
+                <p className="mt-1 font-mono text-xs text-black/60">
                   Fair, Transparent Usage Guidelines
                 </p>
                 <div className="mt-4 space-y-4 text-xs leading-relaxed text-black/80">
-                  <div className="rounded-xl bg-[#FAF7F0] p-4 border border-[#E8DFCA]">
-                    <h4 className="font-bold text-black text-sm">Ownership & Rights</h4>
+                  <div className="rounded-xl border border-[#E8DFCA] bg-[#FAF7F0] p-4">
+                    <h4 className="text-sm font-bold text-black">Ownership &amp; Rights</h4>
                     <p className="mt-1">
-                      You retain 100% intellectual property, copyright, and commercial rights over all files produced with Marvedge Tools.
+                      You retain 100% intellectual property, copyright, and commercial rights over
+                      all files and media produced with Marvedge Tools.
+                    </p>
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-black">1. Permitted Use</h4>
+                    <p className="mt-1">
+                      Marvedge Tools are provided for personal and commercial creative work.
                     </p>
                   </div>
                 </div>
@@ -248,14 +429,16 @@ export function MarvedgeCTA({ context }: { context?: string }) {
                 <h3 className="font-serif text-2xl font-normal text-black">
                   Security Architecture
                 </h3>
-                <p className="text-xs font-mono text-black/60 mt-1">
-                  Local Sandboxing & Cryptographic Safety
+                <p className="mt-1 font-mono text-xs text-black/60">
+                  Local Sandboxing &amp; Resource Isolation
                 </p>
                 <div className="mt-4 space-y-4 text-xs leading-relaxed text-black/80">
-                  <div className="rounded-xl bg-[#FAF7F0] p-4 border border-[#E8DFCA]">
-                    <h4 className="font-bold text-black text-sm">Browser Sandbox Isolation</h4>
+                  <div className="rounded-xl border border-[#E8DFCA] bg-[#FAF7F0] p-4">
+                    <h4 className="text-sm font-bold text-black">Browser Sandbox Isolation</h4>
                     <p className="mt-1">
-                      Every file operation is isolated within standard web worker threads. Memory allocations are de-allocated immediately upon completion.
+                      Media operations execute inside standard browser worker and canvas contexts.
+                      Object URLs and stream tracks are released when processing finishes or
+                      cancels.
                     </p>
                   </div>
                 </div>

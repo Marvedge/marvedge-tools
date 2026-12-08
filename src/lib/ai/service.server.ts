@@ -1,37 +1,84 @@
 import "server-only";
 
+import {
+  AI_CONFIG_ERROR,
+  executeAiSpeech,
+  executeAiText,
+  executeAiTranscription,
+  getAiConfig,
+  type GatewayDeps,
+} from "./gateway.server";
+
+export { AI_CONFIG_ERROR, getAiConfig };
 /**
  * Server-only AI service for Marvedge Tools.
  *
  * Supported providers:
- * 1. OpenAI (via OPENAI_API_KEY or custom OPENAI_BASE_URL)
+ * 1. OpenRouter / OpenAI-compatible (via OPENAI_API_KEY, optional OPENAI_BASE_URL / OPENAI_MODEL)
  * 2. Lovable AI Gateway (via LOVABLE_API_KEY)
- * 3. Google Gemini (via GEMINI_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY)
  *
  * All API keys remain strictly server-side and are never sent to the client.
  */
 
 export const AI_CONFIG_ERROR =
-  "AI provider is not configured. Set OPENAI_API_KEY (or LOVABLE_API_KEY / GEMINI_API_KEY) in .env.local to enable live AI generation.";
+  "AI provider is not configured. Set OPENAI_API_KEY (from OpenRouter) or LOVABLE_API_KEY in .env.local to enable live AI generation.";
 
 export interface TextGenerationOptions {
-  systemPrompt: string;
+  tool?: string;
+  systemPrompt?: string;
   userPrompt: string;
   temperature?: number;
   maxTokens?: number;
 }
 
+/**
+ * Compatibility wrapper routing legacy service calls through the unified AI Gateway.
+ */
+export async function generateText(
+  options: TextGenerationOptions,
+  deps?: GatewayDeps,
+): Promise<string> {
+  const { response } = await executeAiText(
+    {
+      tool: options.tool ?? "youtube-title-generator",
+      input: options.userPrompt,
+      temperature: options.temperature,
+      maxTokens: options.maxTokens,
+    },
+    deps,
+  );
+  if (!response.ok) {
+    throw new Error(response.error.message);
+  }
+  return response.data.text;
+}
+
+export async function transcribeAudio(
+  base64Audio: string,
+  mime: string,
+  filename = "audio.mp3",
+  deps?: GatewayDeps,
+): Promise<string> {
+  const { response } = await executeAiTranscription(
+    {
+      audio: base64Audio,
+      mime,
+      name: filename,
+    },
+    deps,
+  );
+  if (!response.ok) {
+    throw new Error(response.error.message);
 export function getAiConfig() {
   const openaiKey = process.env["OPENAI_API_KEY"];
   const lovableKey = process.env["LOVABLE_API_KEY"];
-  const geminiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_GENERATIVE_AI_API_KEY"];
 
   if (openaiKey) {
     return {
       provider: "openai" as const,
       apiKey: openaiKey,
-      baseUrl: process.env["OPENAI_BASE_URL"] || "https://api.openai.com/v1",
-      model: process.env["OPENAI_MODEL"] || "gpt-4o-mini",
+      baseUrl: process.env["OPENAI_BASE_URL"] || "https://openrouter.ai/api/v1",
+      model: process.env["OPENAI_MODEL"] || "openai/gpt-4o-mini",
     };
   }
 
@@ -41,15 +88,6 @@ export function getAiConfig() {
       apiKey: lovableKey,
       baseUrl: "https://ai.gateway.lovable.dev/v1",
       model: "openai/gpt-4o-mini",
-    };
-  }
-
-  if (geminiKey) {
-    return {
-      provider: "gemini" as const,
-      apiKey: geminiKey,
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-      model: process.env["GEMINI_MODEL"] || "gemini-3.8-flash",
     };
   }
 
@@ -112,43 +150,23 @@ export async function generateText({
     return content;
   }
 
-  if (config.provider === "gemini") {
-    const url = `${config.baseUrl}/models/${config.model}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature,
-          maxOutputTokens: maxTokens,
-        },
-      }),
-    });
-
-    if (!res.ok) {
-      let errorMsg = `Gemini API returned error ${res.status}`;
-      try {
-        const errJson = (await res.json()) as { error?: { message?: string } };
-        errorMsg = errJson.error?.message || errorMsg;
-      } catch {
-        // use fallback status
-      }
-      throw new Error(errorMsg);
-    }
-
-    const json = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const content = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    if (!content) {
-      throw new Error("Gemini API returned an empty response.");
-    }
-    return content;
-  }
-
   throw new Error(AI_CONFIG_ERROR);
+}
+
+function getAudioFormat(mime: string, filename: string): string {
+  const normalizedMime = mime.toLowerCase();
+  if (normalizedMime.includes("wav")) return "wav";
+  if (normalizedMime.includes("ogg")) return "ogg";
+  if (normalizedMime.includes("flac")) return "flac";
+  if (normalizedMime.includes("mp4") || normalizedMime.includes("m4a")) return "m4a";
+  if (normalizedMime.includes("webm")) return "webm";
+  if (normalizedMime.includes("mpeg") || normalizedMime.includes("mp3")) return "mp3";
+
+  const ext = filename.split(".").pop()?.toLowerCase();
+  if (ext && ["mp3", "wav", "ogg", "flac", "m4a", "webm"].includes(ext)) {
+    return ext;
+  }
+  return "mp3";
 }
 
 export async function transcribeAudio(
@@ -159,6 +177,57 @@ export async function transcribeAudio(
   const config = getAiConfig();
   if (!config) {
     throw new Error(AI_CONFIG_ERROR);
+  }
+
+  if (config.provider === "openai" && config.baseUrl.includes("openrouter.ai")) {
+    const res = await fetch(`${config.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: process.env["OPENROUTER_AUDIO_MODEL"] || "google/gemini-2.5-flash",
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: "Transcribe all spoken speech in this audio accurately. Return only the spoken words verbatim, with no commentary or preambles.",
+              },
+              {
+                type: "input_audio",
+                input_audio: {
+                  data: base64Audio,
+                  format: getAudioFormat(mime, filename),
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      let errorMsg = `OpenRouter audio transcription error ${res.status}`;
+      try {
+        const errJson = (await res.json()) as { error?: { message?: string }; message?: string };
+        errorMsg = errJson.error?.message || errJson.message || errorMsg;
+      } catch {
+        // fallback
+      }
+      throw new Error(errorMsg);
+    }
+
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = json.choices?.[0]?.message?.content?.trim();
+    if (!content) {
+      throw new Error("No speech was detected in that file.");
+    }
+    return content;
   }
 
   const audioBuffer = Buffer.from(base64Audio, "base64");
@@ -201,51 +270,22 @@ export async function transcribeAudio(
     }
     return text;
   }
+  return response.data.text;
+}
 
-  if (config.provider === "gemini") {
-    const url = `${config.baseUrl}/models/${config.model}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              {
-                text: "Transcribe all spoken speech in this audio accurately. Return only the spoken words verbatim, with no commentary or preambles.",
-              },
-              {
-                inlineData: {
-                  mimeType: mime || "audio/mp3",
-                  data: base64Audio,
-                },
-              },
-            ],
-          },
-        ],
-      }),
-    });
-
-    if (!res.ok) {
-      let errorMsg = `Gemini audio transcription error ${res.status}`;
-      try {
-        const errJson = (await res.json()) as { error?: { message?: string } };
-        errorMsg = errJson.error?.message || errorMsg;
-      } catch {
-        // fallback
-      }
-      throw new Error(errorMsg);
-    }
-
-    const json = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const content = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    if (!content) {
-      throw new Error("No speech was detected in that file.");
-    }
-    return content;
+export async function generateSpeech(
+  text: string,
+  voice = "Kore",
+  format: "wav" | "mp3" = "wav",
+  deps?: GatewayDeps,
+): Promise<{ audioBase64: string; mimeType: string }> {
+  const { response } = await executeAiSpeech(
+    { text, voice, format },
+    deps,
+  );
+  if (!response.ok) {
+    throw new Error(response.error.message);
   }
-
+  return response.data;
   throw new Error(AI_CONFIG_ERROR);
 }

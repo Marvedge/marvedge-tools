@@ -409,7 +409,7 @@ ${trimmed.slice(0, 5000)}`;
               <AlertCircle className="h-4 w-4 text-[#7895B2] shrink-0 mt-0.5" />
               <div>
                 <span className="font-bold">Live AI Setup: </span>
-                To generate live AI output from your text, set <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">OPENAI_API_KEY</code> (or <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">LOVABLE_API_KEY</code> / <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">GEMINI_API_KEY</code>) in <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">.env.local</code>. Click &ldquo;Load Example Draft&rdquo; below to test the workflow.
+                To generate live AI output from your text, set <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">OPENAI_API_KEY</code> (from OpenRouter, or <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">LOVABLE_API_KEY</code>) in <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">.env.local</code>. Click &ldquo;Load Example Draft&rdquo; below to test the workflow.
               </div>
             </div>
           )}

@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import { tools, MARVEDGE_URL } from "@/lib/tools";
 import { MarvedgeCTA } from "@/components/MarvedgeCTA";
-import { SiteHeader } from "@/components/SiteHeader";
 
 /* Apple-Grade Dynamic Interactive Miniature for Tool #01: MP4 to GIF */
 function Mp4ToGifMiniature() {
@@ -394,9 +393,6 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-[#E8DFCA] text-[#000000]">
-      {/* Top Header */}
-      <SiteHeader />
-
       {/* 1. HERO SECTION (APPLE MINIMAL EDITORIAL) */}
       <section className="relative overflow-hidden pt-12 pb-16 md:pt-16 md:pb-24">
         <div className="mx-auto max-w-7xl px-5 sm:px-8">
@@ -404,7 +400,7 @@ export default function Home() {
           <div className="flex justify-center">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-3.5 py-1 text-xs font-medium text-[#000000] shadow-xs">
               <img src="/marvedge-logo.png" alt="" className="h-3.5 w-auto object-contain" />
-              <span>19 client-side media utilities</span>
+              <span>11 client-side tools · 8 AI utilities</span>
             </div>
           </div>
 
@@ -415,7 +411,7 @@ export default function Home() {
             </h1>
 
             <p className="mx-auto mt-4 max-w-xl text-base leading-relaxed text-[#2D2A26] sm:text-lg font-normal">
-              Trim clips, compress images, convert formats, and draft scripts. Files process locally in memory with no upload wait.
+              Trim clips, compress images, convert formats, and draft scripts. Free utilities process locally in your browser with no upload wait.
             </p>
 
             {/* Action Group */}
@@ -652,7 +648,7 @@ export default function Home() {
                 Client-side privacy
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-[#000000]/70">
-                Media files process in WebAssembly and memory. Your videos, audio, and images never upload to a server.
+                Free media utilities process locally using HTML5 Canvas, Web Workers, and MediaRecorder. Your videos, audio, and images stay on your device.
               </p>
             </div>
 

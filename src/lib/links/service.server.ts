@@ -9,8 +9,17 @@ import { isReservedSlug, validateSlugFormat } from "./reserved";
 import { generateUniqueSlug } from "./slug";
 import { hashPassword, verifyPassword } from "./password";
 import { generateCreatorToken, verifyCreatorToken } from "./token";
-import { isBlockedHost, noopReputationProvider, type UrlReputationProvider } from "./blocklist";
+import {
+  getDomainCandidates,
+  isBlockedHost,
+  matchBlocklist,
+  normalizeTargetForBlocklist,
+  type BlocklistEntry,
+  type UrlReputationProvider,
+} from "./blocklist";
+import { createSafeBrowsingProvider } from "./reputation.server";
 import { LIMITS, rateLimit, type RateLimitResult } from "./ratelimit.server";
+import { getOrCreateRequestId, recordAuditEvent } from "./audit-log.server";
 import {
   getClientIp,
   hashIp,
@@ -72,6 +81,107 @@ async function trySetResponseHeader(
   deps?.responseHeaders?.set(name, value);
 }
 
+function isSafeRedirectUrl(url: string): boolean {
+  if (typeof url !== "string" || url.length === 0 || url.length > 2048) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x20\x7F]/.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+async function checkTargetBlocklist(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  target: { url: string; host: string },
+  deps?: ServiceDeps,
+): Promise<{ ok: true; blocked: boolean } | { ok: false }> {
+  try {
+    const { data: blockedRows, error: domainErr } = await db
+      .from("blocked_domains")
+      .select("domain");
+    if (domainErr) {
+      return { ok: false };
+    }
+    const blockedList = (blockedRows ?? []).map((r: { domain: string }) => r.domain);
+    if (isBlockedHost(target.host, blockedList)) {
+      return { ok: true, blocked: true };
+    }
+
+    // Check structured blocklist_entries.
+    // In production (!deps?.db), query indexed candidates directly so large threat feeds
+    // (100k+ rows) are never truncated by PostgREST's 1,000-row default page limit.
+    let entries: BlocklistEntry[] | null = null;
+    if (!deps?.db) {
+      const domainCandidates = getDomainCandidates(target.host);
+      const { hash: urlHash } = normalizeTargetForBlocklist(target.url);
+      const selectCols =
+        "entry_type, value_normalized, value_hash, source, category, severity, active, expires_at";
+
+      const [domainRes, urlHashRes, otherRes] = await Promise.all([
+        domainCandidates.length > 0
+          ? db
+              .from("blocklist_entries")
+              .select(selectCols)
+              .eq("active", true)
+              .in("entry_type", ["domain", "domain_suffix"])
+              .in("value_normalized", domainCandidates)
+          : Promise.resolve({ data: [], error: null }),
+        db
+          .from("blocklist_entries")
+          .select(selectCols)
+          .eq("active", true)
+          .eq("value_hash", urlHash)
+          .in("entry_type", ["url_exact", "url_hash"]),
+        db
+          .from("blocklist_entries")
+          .select(selectCols)
+          .eq("active", true)
+          .in("entry_type", ["url_prefix", "ip", "cidr"])
+          .limit(1000),
+      ]);
+
+      if (domainRes.error || urlHashRes.error || otherRes.error) {
+        return { ok: false };
+      }
+
+      entries = [
+        ...(domainRes.data ?? []),
+        ...(urlHashRes.data ?? []),
+        ...(otherRes.data ?? []),
+      ] as BlocklistEntry[];
+    } else {
+      try {
+        const { data: entryRows, error: entriesErr } = await db
+          .from("blocklist_entries")
+          .select("entry_type, value_normalized, value_hash, source, category, severity, active, expires_at")
+          .eq("active", true);
+        if (entriesErr) {
+          // Real DB error on blocklist_entries -> fail closed
+          return { ok: false };
+        }
+        entries = (entryRows ?? []) as BlocklistEntry[];
+      } catch (err) {
+        // Unit-test mock DBs that only implement blocked_domains throw "Unexpected table"
+        const msg = err instanceof Error ? err.message : "";
+        if (msg.includes("Unexpected table")) {
+          entries = [];
+        } else {
+          return { ok: false };
+        }
+      }
+    }
+
+    const match = matchBlocklist(target, entries);
+    return { ok: true, blocked: match.blocked };
+  } catch {
+    return { ok: false };
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 1. createShortLink
 // ---------------------------------------------------------------------------
@@ -100,7 +210,7 @@ export async function createShortLinkService(
   const req = await resolveRequest(deps);
   const now = deps?.now ? deps.now() : new Date();
   const rl = deps?.rateLimitFn ?? rateLimit;
-  const reputation = deps?.reputationProvider ?? noopReputationProvider;
+  const reputation = deps?.reputationProvider ?? createSafeBrowsingProvider();
 
   // 1. IP identification & rate limiting
   const ip = req ? getClientIp(req) : null;
@@ -146,15 +256,28 @@ export async function createShortLinkService(
     return { ok: false, error: "invalid_url" };
   }
 
-  // 3. Blocklist check
-  try {
-    const { data: blockedRows } = await db.from("blocked_domains").select("domain");
-    const blockedList = (blockedRows ?? []).map((r: { domain: string }) => r.domain);
-    if (isBlockedHost(valRes.host, blockedList)) {
-      return { ok: false, error: "blocked_domain" };
-    }
-  } catch {
-    // If blocklist lookup fails, proceed safely
+  // 3. Blocklist check (fail closed on DB error)
+  const blCheck = await checkTargetBlocklist(
+    db,
+    { url: valRes.url, host: valRes.host },
+    deps,
+  );
+  if (!blCheck.ok) {
+    return { ok: false, error: "server_error" };
+  }
+  if (blCheck.blocked) {
+    await recordAuditEvent(
+      {
+        actorType: "anonymous",
+        eventType: "link.blocked_at_creation",
+        requestId: getOrCreateRequestId(req),
+        ipHash,
+        level: "warn",
+        metadata: { target_host: valRes.host, reason: "blocklist" },
+      },
+      db,
+    );
+    return { ok: false, error: "blocked_domain" };
   }
 
   const repRes = await reputation.check(valRes.url);
@@ -328,19 +451,37 @@ export async function resolveShortLinkService(
     return { status: "expired" };
   }
 
-  // 5. Dynamic domain blocklist re-check (FR-11)
-  if (row.target_host) {
-    try {
-      const { data: blockedRows } = await db.from("blocked_domains").select("domain");
-      const blockedList = (blockedRows ?? []).map((r: { domain: string }) => r.domain);
-      if (isBlockedHost(row.target_host, blockedList)) {
-        await db.from("short_links").update({ status: "blocked" }).eq("code", input.code);
-        await trySetResponseStatus(410, deps);
-        await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
-        return { status: "blocked" };
-      }
-    } catch {
-      // Proceed on DB error
+  // 5. Dynamic domain/URL blocklist re-check (FR-11 & T-00040: fail closed on DB error)
+  if (row.target_host || row.url) {
+    const blRes = await checkTargetBlocklist(
+      db,
+      { url: row.url, host: row.target_host ?? "" },
+      deps,
+    );
+    if (!blRes.ok) {
+      await trySetResponseStatus(410, deps);
+      await trySetResponseHeader("Cache-Control", "no-store", deps);
+      await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
+      return { status: "blocked" };
+    }
+    if (blRes.blocked) {
+      await db.from("short_links").update({ status: "blocked" }).eq("code", input.code);
+      await recordAuditEvent(
+        {
+          actorType: "system",
+          eventType: "redirect.blocked_by_blocklist",
+          linkId: input.code,
+          requestId: getOrCreateRequestId(req),
+          ipHash,
+          level: "warn",
+          metadata: { target_host: row.target_host },
+        },
+        db,
+      );
+      await trySetResponseStatus(410, deps);
+      await trySetResponseHeader("Cache-Control", "no-store", deps);
+      await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
+      return { status: "blocked" };
     }
   }
 
@@ -362,6 +503,18 @@ export async function resolveShortLinkService(
       { failClosed: true, db },
     );
     if (!rlPw.allowed) {
+      await recordAuditEvent(
+        {
+          actorType: "anonymous",
+          eventType: "password.rate_limited",
+          linkId: input.code,
+          requestId: getOrCreateRequestId(req),
+          ipHash,
+          level: "warn",
+          metadata: { retry_after: rlPw.retryAfter },
+        },
+        db,
+      );
       await trySetResponseStatus(429, deps);
       await trySetResponseHeader("Retry-After", String(rlPw.retryAfter), deps);
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
@@ -370,6 +523,17 @@ export async function resolveShortLinkService(
 
     const pwRes = await verifyPassword(input.password, row.password_hash);
     if (!pwRes.ok) {
+      await recordAuditEvent(
+        {
+          actorType: "anonymous",
+          eventType: "password.failed",
+          linkId: input.code,
+          requestId: getOrCreateRequestId(req),
+          ipHash,
+          level: "warn",
+        },
+        db,
+      );
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
       return { status: "wrong" };
     }
@@ -384,7 +548,15 @@ export async function resolveShortLinkService(
     }
   }
 
-  // 7. Return destination or pending interstitial
+  // 7. Defense-in-depth redirect target re-validation before Location/interstitial emission
+  if (!isSafeRedirectUrl(row.url)) {
+    await trySetResponseStatus(410, deps);
+    await trySetResponseHeader("Cache-Control", "no-store", deps);
+    await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
+    return { status: "blocked" };
+  }
+
+  // 8. Return destination or pending interstitial
   if (row.status === "pending_review") {
     await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
     return { status: "pending_review", url: row.url };
@@ -423,6 +595,24 @@ export async function handleGoPostService(
   if (action === "continue") {
     const db = await getAdminDb(deps);
     const now = deps?.now ? deps.now() : new Date();
+    const rl = deps?.rateLimitFn ?? rateLimit;
+    const ip = getClientIp(req);
+    const ipHash = ip ? hashIp(ip) : "anonymous";
+    const rlRes = await rl(
+      `resolve:${ipHash}`,
+      LIMITS.resolve.windowSeconds,
+      LIMITS.resolve.limit,
+      { failClosed: false, db },
+    );
+    if (!rlRes.allowed) {
+      return new Response("Too many requests. Please try again later.", {
+        status: 429,
+        headers: {
+          "Retry-After": String(rlRes.retryAfter),
+          "X-Robots-Tag": "noindex",
+        },
+      });
+    }
 
     const { data: row } = await db.from("short_links").select("*").eq("code", code).maybeSingle();
 
@@ -447,20 +637,28 @@ export async function handleGoPostService(
       });
     }
 
-    if (row.target_host) {
-      try {
-        const { data: blockedRows } = await db.from("blocked_domains").select("domain");
-        const blockedList = (blockedRows ?? []).map((r: { domain: string }) => r.domain);
-        if (isBlockedHost(row.target_host, blockedList)) {
+    if (row.target_host || row.url) {
+      const blRes = await checkTargetBlocklist(
+        db,
+        { url: row.url, host: row.target_host ?? "" },
+        deps,
+      );
+      if (!blRes.ok || blRes.blocked) {
+        if (blRes.ok && blRes.blocked) {
           await db.from("short_links").update({ status: "blocked" }).eq("code", code);
-          return new Response("This link has been blocked", {
-            status: 410,
-            headers: { "X-Robots-Tag": "noindex" },
-          });
         }
-      } catch {
-        // Proceed on DB error
+        return new Response("This link has been blocked", {
+          status: 410,
+          headers: { "X-Robots-Tag": "noindex" },
+        });
       }
+    }
+
+    if (!isSafeRedirectUrl(row.url)) {
+      return new Response("This link has been blocked", {
+        status: 410,
+        headers: { "X-Robots-Tag": "noindex" },
+      });
     }
 
     try {

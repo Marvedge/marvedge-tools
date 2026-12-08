@@ -111,6 +111,13 @@ describe("ip.server: client IP and reporting session", () => {
       expect(verifyReportingCookie("other_cookie=123")).toBeNull();
       expect(verifyReportingCookie(`${REPORTING_COOKIE_NAME}=invalid`)).toBeNull();
     });
+
+    it("fails closed in production when both REPORTING_SESSION_SECRET and IP_HASH_SALT are missing", () => {
+      vi.stubEnv("NODE_ENV", "production");
+      delete process.env["REPORTING_SESSION_SECRET"];
+      delete process.env["IP_HASH_SALT"];
+      expect(() => issueReportingCookie()).toThrow("Missing required REPORTING_SESSION_SECRET or IP_HASH_SALT");
+    });
   });
 
   describe("getReporterIdentity", () => {

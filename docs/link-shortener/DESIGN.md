@@ -865,3 +865,11 @@ Logged events emit sanitized JSON without PII:
 1. **Production Origin Verification:** Is `https://marvedge.com` the confirmed production URL, or is there an alternative short domain used in live environments?
 2. **Maintenance Scheduling Infrastructure:** Is Supabase `pg_cron` accessible on the project tier for invoking `cleanup_rate_limits()`, or should a Netlify Scheduled Function be committed?
 3. **Loss of Creator Token Policy:** Confirm that in v1, lost creator tokens cannot be recovered by the user and require manual administrative intervention.
+
+---
+
+## Changelog Note (Post-Approval Implementations)
+
+- **T-00038 (formerly T-00034 — Backend, PR #8):** Ported service layer, SQL migrations, `/go/[code]` route handler, Next.js `"use server"` actions, and `/api/admin/links/*` routes to Next.js 16.
+- **T-00039 (formerly T-00035 — Frontend, PR #14):** Integrated creator token notice, device-scoped `localStorage` dashboard (`mrv_creator_links`), and inline `401` password retry UX.
+- **T-00040 (formerly T-00036 — Abuse Protection):** Added `202611300001_abuse_protection_schema.sql` (`blocklist_entries`, `blocklist_sync_runs`, `abuse_reports`, `moderation_actions`, append-only `audit_log`, `cleanup_rate_limits_batch`), hardened URL/SSRF & fail-closed redirect blocklist rechecks, scheduled threat-feed & cleanup crons (`/api/cron/*`), public `POST /api/links/report` + `/report` UI, admin state-machine moderation (`/api/admin/links/moderate`, `/api/admin/links/reports/[id]`), per-request nonce CSP (`proxy.ts`, `/go/[code]`, `/api/security/csp-report`), redacted structured logging, and `/terms` & `/abuse-policy` pages. See [`T-00040-abuse-protection.md`](./T-00040-abuse-protection.md).

@@ -1,0 +1,174 @@
+import "server-only";
+
+import type {
+  AdapterSpeechRequest,
+  AdapterSpeechResponse,
+  AdapterTextRequest,
+  AdapterTextResponse,
+  AdapterTranscriptionRequest,
+  AdapterTranscriptionResponse,
+  AiProviderAdapter,
+} from "../types";
+
+export const MOCK_MODEL_ID = "marvedge-mock-v1";
+
+function extractSnippet(input: string, maxLen = 48): string {
+  const cleaned = input
+    .replace(
+      /(Format|Input Type|Target Keyword|Tone|Desired Voice\/Tone|Video Topic & Rough Notes|Video Topic or Transcript|Source Content to Repurpose):/gi,
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "your topic";
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen).trim()}...` : cleaned;
+}
+
+/**
+ * Generates a minimal valid 0.25-second 8kHz 8-bit mono PCM WAV buffer.
+ * Deterministic and playable in browsers without external TTS credentials.
+ */
+export function buildMockWavBase64(): string {
+  const sampleRate = 8000;
+  const numSamples = 2000; // 0.25s
+  const headerSize = 44;
+  const buf = Buffer.alloc(headerSize + numSamples);
+
+  buf.write("RIFF", 0, "ascii");
+  buf.writeUInt32LE(36 + numSamples, 4);
+  buf.write("WAVE", 8, "ascii");
+  buf.write("fmt ", 12, "ascii");
+  buf.writeUInt32LE(16, 16); // PCM chunk size
+  buf.writeUInt16LE(1, 20); // PCM format
+  buf.writeUInt16LE(1, 22); // mono
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate, 28); // byte rate
+  buf.writeUInt16LE(1, 32); // block align
+  buf.writeUInt16LE(8, 34); // bits per sample
+  buf.write("data", 36, "ascii");
+  buf.writeUInt32LE(numSamples, 40);
+
+  for (let i = 0; i < numSamples; i++) {
+    const sample = Math.round(128 + 24 * Math.sin((2 * Math.PI * 440 * i) / sampleRate));
+    buf.writeUInt8(sample, headerSize + i);
+  }
+
+  return buf.toString("base64");
+}
+
+export function createMockAiAdapter(): AiProviderAdapter {
+  return {
+    provider: "mock",
+    supports(): boolean {
+      return true;
+    },
+
+    async generateText(
+      req: AdapterTextRequest,
+    ): Promise<AdapterTextResponse> {
+      const topic = extractSnippet(req.userPrompt, 42);
+
+      let text: string;
+      if (req.tool === "youtube-title-generator") {
+        text = `---TITLES---
+1. [MOCK] Why Everyone Misses This About ${topic}
+2. [MOCK] How I Tested ${topic} (Honest Results)
+3. [MOCK] 5 Lessons Learned From ${topic}
+4. [MOCK] Complete Guide to ${topic} in 2026
+5. [MOCK] Stop Guessing: Better Results With ${topic}
+---DESCRIPTION---
+[Simulated Mock Preview — No external AI provider was billed]
+
+This preview demonstrates structured YouTube SEO generation based on: "${topic}".
+
+In this video:
+• Core takeaway and breakdown for ${topic}
+• Practical workflow comparisons and next steps
+• Common mistakes to avoid when starting out
+• Final recommendation and summary
+
+#MockPreview #YouTubeSEO #CreatorTools #Marvedge`;
+      } else if (req.tool === "content-repurposer") {
+        text = `### LinkedIn Post
+[Simulated Mock Preview — No external AI provider was billed]
+
+Most creators overlook the compounding value of repurposing: "${topic}".
+
+Here is the fast 3-step loop:
+• Pull the clearest customer question from your draft
+• Publish a native summary tailored to each feed
+• Keep one consistent voice across channels
+
+What channel drives the best conversations for your team?
+
+### X / Twitter Thread
+1/ [MOCK] One draft about "${topic}" should power your whole week. Here is how:
+2/ Start with the single insight readers can act on today.
+3/ Break supporting examples into short, scannable beats.
+4/ Adapt formatting—not the core idea—for each platform.
+5/ End with one clear question to spark replies.
+
+### Instagram Caption
+[Simulated Mock Preview] Turning "${topic}" into an everyday distribution habit. Save this workflow for your next launch!
+
+#ContentRepurposing #CreatorWorkflow #MockPreview #MarketingTips #Marvedge #DigitalStrategy #SaaS #BuildInPublic
+
+### Newsletter Draft
+Subject: [MOCK] Turning "${topic}" into a week of content
+Preview: Simulated preview draft generated safely without live AI credentials.
+
+Hi there,
+
+This is a deterministic mock preview showing how your draft ("${topic}") splits into structured newsletter copy alongside social formats.
+
+Best,
+Marvedge Tools Preview`;
+      } else {
+        text = `[Simulated Mock Preview for ${req.tool}] Processed ${req.userPrompt.length} characters safely without live AI charges.`;
+      }
+
+      return {
+        text,
+        model: MOCK_MODEL_ID,
+        isMock: true,
+        usage: {
+          inputTokens: Math.ceil(req.userPrompt.length / 4),
+          outputTokens: Math.ceil(text.length / 4),
+          usageSource: "mock",
+        },
+      };
+    },
+
+    async transcribeAudio(
+      req: AdapterTranscriptionRequest,
+    ): Promise<AdapterTranscriptionResponse> {
+      const kb = Math.max(1, Math.round(req.audioBytes.byteLength / 1024));
+      const text = `[Simulated Mock Transcript] Welcome to Marvedge preview mode. Received ${req.filename} (${kb} KB, ${req.mimeType}). Edit cue timings below and export valid SRT or WebVTT captions.`;
+
+      return {
+        text,
+        model: MOCK_MODEL_ID,
+        isMock: true,
+        usage: {
+          audioSeconds: Math.max(1, Math.round(req.audioBytes.byteLength / 16_000)),
+          usageSource: "mock",
+        },
+      };
+    },
+
+    async generateSpeech(
+      req: AdapterSpeechRequest,
+    ): Promise<AdapterSpeechResponse> {
+      return {
+        audioBase64: buildMockWavBase64(),
+        mimeType: "audio/wav",
+        model: MOCK_MODEL_ID,
+        isMock: true,
+        usage: {
+          characterCount: req.text.length,
+          usageSource: "mock",
+        },
+      };
+    },
+  };
+}

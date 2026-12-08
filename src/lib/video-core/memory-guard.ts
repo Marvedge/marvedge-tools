@@ -225,6 +225,8 @@ export function estimateMemoryBudget(options: MemoryBudgetOptions): MemoryBudget
   const isSafe = estimatedPeakMb <= threshold;
 
   if (!isSafe) {
+    const roundedEst = Math.round(estimatedPeakMb);
+    const roundedLimit = Math.round(threshold);
     return {
       estimatedPeakBytes,
       estimatedPeakMegabytes: estimatedPeakMb,
@@ -235,7 +237,7 @@ export function estimateMemoryBudget(options: MemoryBudgetOptions): MemoryBudget
       thresholdMegabytes: threshold,
       isSafe: false,
       code: "EXCEEDS_BUDGET",
-      reason: `Estimated peak memory (${estimatedPeakMb} MB) exceeds the configured safe threshold of ${threshold} MB. Lower output resolution or duration to prevent browser tab termination.`,
+      reason: `Your video needs more memory than this browser can safely use (converting ${Math.round(width)}×${Math.round(height)} at ${fps} fps for ${Number(duration.toFixed(1))}s). Estimated memory: ${roundedEst} MB | Safe limit: ${roundedLimit} MB. Try reducing the output width, shortening the clip, or lowering the frame rate. Your original video is unchanged.`,
     };
   }
 

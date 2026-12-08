@@ -5,7 +5,6 @@
  * Web Worker frame quantization, GIF encoding, and seek synchronization.
  */
 
-// 1. Export all domain contracts & message types
 export type {
   VideoMetadata,
   ProbeOptions,
@@ -23,7 +22,6 @@ export type {
 // 2. Export Video Probing capabilities
 export {
   probeVideo,
-  validateVideoFile,
   canBrowserDecodeHevc,
   DEFAULT_PROBE_TIMEOUT_MS,
   type FileValidationResult,
@@ -34,7 +32,6 @@ export { GIFEncoder, quantize, applyPalette } from "./gifenc";
 
 // 4. Export Memory Guard & Budgeting utilities
 export {
-  VIDEO_CONFIG,
   estimateMemoryBudget,
   validateInputFileSize,
   isMobileBrowser,
@@ -50,7 +47,6 @@ export {
   MAX_DURATION_SECONDS,
 } from "./memory-guard";
 
-// 4. Export Video-to-GIF Controller & Worker orchestration
 export {
   encodeVideoToGif,
   seekVideo,
@@ -58,3 +54,13 @@ export {
   SEEK_TIMEOUT_MS,
   type EncodeGifParams,
 } from "./controller";
+
+export {
+  VIDEO_CONFIG,
+  isMobileDevice,
+  getMaxVideoFileSizeMb,
+  getMaxVideoFileSizeBytes,
+  validateVideoFile,
+  type VideoValidationOptions,
+  type VideoValidationResult,
+} from "./validation";
