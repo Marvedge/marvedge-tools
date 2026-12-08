@@ -23,14 +23,29 @@ import {
   type DemoScriptInput,
   type ParsedDemoScript,
 } from "./ai/demo-script";
+import {
+  buildProductDescriptionUserPrompt,
+  parseProductDescriptionVariants,
+  productDescriptionInputSchema,
+  type ProductDescriptionInput,
+  type ProductDescriptionVariant,
+} from "./ai/product-description";
 
 // ---------------------------------------------------------------------------
 // Schemas
 // ---------------------------------------------------------------------------
 
 const aiToolInputSchema = z.object({
-  tool: z.enum(["youtube-title-generator", "content-repurposer", "demo-script-generator"]),
-  input: z.string().min(3, "Input must be at least 3 characters").max(40000, "Input exceeds 40,000 characters"),
+  tool: z.enum([
+    "youtube-title-generator",
+    "content-repurposer",
+    "demo-script-generator",
+    "product-description-generator",
+  ]),
+  input: z
+    .string()
+    .min(3, "Input must be at least 3 characters")
+    .max(40000, "Input exceeds 40,000 characters"),
 });
 
 const transcribeInputSchema = z.object({
@@ -125,4 +140,32 @@ export async function runVoiceover(_params: {
   throw new Error(
     "AI voiceover synthesis requires a server-side voiceover endpoint, which is not configured in this environment.",
   );
+}
+
+export async function generateProductDescription({
+  data,
+}: {
+  data: ProductDescriptionInput;
+}): Promise<{ variants: ProductDescriptionVariant[]; raw: string }> {
+  const parsed = productDescriptionInputSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message || "Invalid product description input.");
+  }
+
+  const systemPrompt = AI_PROMPTS["product-description-generator"];
+  if (!systemPrompt) {
+    throw new Error("Product description prompt is not configured.");
+  }
+
+  const userPrompt = buildProductDescriptionUserPrompt(parsed.data);
+  const raw = await generateText({
+    systemPrompt,
+    userPrompt,
+    temperature: 0.7,
+    maxTokens: 2500,
+  });
+
+  const specs = `${parsed.data.tone} Tone • For ${parsed.data.targetAudience || "General Shoppers"} • ${parsed.data.language || "English"} • ${parsed.data.detailLevel.toUpperCase()}`;
+  const variants = parseProductDescriptionVariants(raw, specs);
+  return { variants, raw };
 }
