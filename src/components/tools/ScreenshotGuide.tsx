@@ -531,13 +531,16 @@ Instruction: [1-2 sentences of specific instructions]
 (continue for each screenshot up to ${shots.length})
 `;
 
-      const { text: raw } = await runAi({
+      const res = await runAi({
         data: {
           tool: "screenshot-to-guide",
           input: promptText,
-          images: shots.map((s) => s.url),
         },
       });
+      if (!res.ok) {
+        throw new Error(res.error.message);
+      }
+      const raw = res.data.text;
 
       const titleMatch = raw.match(/Title:\s*(.*)/i);
       const summaryMatch = raw.match(/Summary:\s*([\s\S]*?)(?=Steps:|$)/i);

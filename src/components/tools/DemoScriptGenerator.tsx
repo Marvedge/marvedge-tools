@@ -69,7 +69,7 @@ export function DemoScriptGenerator() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [script, setScript] = useState<ParsedDemoScript | null>(null);
-  const [aiStatus, setAiStatus] = useState<{ configured: boolean; provider?: string } | null>(null);
+  const [aiStatus, setAiStatus] = useState<{ configured: boolean; provider?: string | null } | null>(null);
 
   useEffect(() => {
     checkAiStatus()
