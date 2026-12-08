@@ -12,6 +12,7 @@
     "test:links:watch": "vitest --config vitest.node.config.ts",
     "typecheck": "tsc --noEmit",
     "check:ai-env": "node scripts/check-ai-env.mjs",
+    "test:ai-load": "node scripts/load-test-ai.mjs",
     "db:validate": "prisma validate",
     "db:generate": "prisma generate"
   },
