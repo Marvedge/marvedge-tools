@@ -146,8 +146,8 @@ describe("T-00042: AI Gateway Integration & UI Render", () => {
     process.env = { ...originalEnv };
     delete process.env["OPENAI_API_KEY"];
     delete process.env["LOVABLE_API_KEY"];
-    delete process.env["GEMINI_API_KEY"];
-    delete process.env["GOOGLE_GENERATIVE_AI_API_KEY"];
+    delete process.env["OPENAI_BASE_URL"];
+    delete process.env["OPENAI_MODEL"];
   });
 
   afterEach(() => {

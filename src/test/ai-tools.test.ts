@@ -164,26 +164,41 @@ describe("AI Prompts & Service Configuration", () => {
   it("returns null when no AI API keys are set", () => {
     delete process.env["OPENAI_API_KEY"];
     delete process.env["LOVABLE_API_KEY"];
-    delete process.env["GEMINI_API_KEY"];
-    delete process.env["GOOGLE_GENERATIVE_AI_API_KEY"];
+    delete process.env["OPENAI_BASE_URL"];
+    delete process.env["OPENAI_MODEL"];
 
     expect(getAiConfig()).toBeNull();
   });
 
-  it("detects OPENAI_API_KEY provider", () => {
+  it("detects OPENAI_API_KEY provider with OpenRouter defaults", () => {
     delete process.env["LOVABLE_API_KEY"];
-    delete process.env["GEMINI_API_KEY"];
-    process.env["OPENAI_API_KEY"] = "sk-test-openai-key";
+    delete process.env["OPENAI_BASE_URL"];
+    delete process.env["OPENAI_MODEL"];
+    process.env["OPENAI_API_KEY"] = "sk-or-v1-test-openrouter-key";
 
     const config = getAiConfig();
     expect(config).not.toBeNull();
     expect(config?.provider).toBe("openai");
-    expect(config?.apiKey).toBe("sk-test-openai-key");
+    expect(config?.apiKey).toBe("sk-or-v1-test-openrouter-key");
+    expect(config?.baseUrl).toBe("https://openrouter.ai/api/v1");
+    expect(config?.model).toBe("openai/gpt-4o-mini");
+  });
+
+  it("respects custom OPENAI_BASE_URL and OPENAI_MODEL", () => {
+    delete process.env["LOVABLE_API_KEY"];
+    process.env["OPENAI_API_KEY"] = "sk-test-openai-key";
+    process.env["OPENAI_BASE_URL"] = "https://api.openai.com/v1";
+    process.env["OPENAI_MODEL"] = "gpt-4o";
+
+    const config = getAiConfig();
+    expect(config).not.toBeNull();
+    expect(config?.provider).toBe("openai");
+    expect(config?.baseUrl).toBe("https://api.openai.com/v1");
+    expect(config?.model).toBe("gpt-4o");
   });
 
   it("detects LOVABLE_API_KEY provider", () => {
     delete process.env["OPENAI_API_KEY"];
-    delete process.env["GEMINI_API_KEY"];
     process.env["LOVABLE_API_KEY"] = "lovable-test-key";
 
     const config = getAiConfig();
@@ -192,14 +207,11 @@ describe("AI Prompts & Service Configuration", () => {
     expect(config?.apiKey).toBe("lovable-test-key");
   });
 
-  it("detects GEMINI_API_KEY provider", () => {
+  it("ignores GEMINI_API_KEY in favor of OpenRouter OPENAI_API_KEY", () => {
     delete process.env["OPENAI_API_KEY"];
     delete process.env["LOVABLE_API_KEY"];
     process.env["GEMINI_API_KEY"] = "gemini-test-key";
 
-    const config = getAiConfig();
-    expect(config).not.toBeNull();
-    expect(config?.provider).toBe("gemini");
-    expect(config?.apiKey).toBe("gemini-test-key");
+    expect(getAiConfig()).toBeNull();
   });
 });

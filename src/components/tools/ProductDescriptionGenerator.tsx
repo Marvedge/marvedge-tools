@@ -806,9 +806,8 @@ export function ProductDescriptionGenerator() {
           <div>
             <p className="font-semibold">AI provider not configured</p>
             <p className="mt-0.5 text-xs text-amber-900">
-              Set <code className="rounded bg-amber-100 px-1">OPENAI_API_KEY</code>,{" "}
-              <code className="rounded bg-amber-100 px-1">LOVABLE_API_KEY</code>, or{" "}
-              <code className="rounded bg-amber-100 px-1">GEMINI_API_KEY</code> in{" "}
+              Set <code className="rounded bg-amber-100 px-1">OPENAI_API_KEY</code> (from OpenRouter) or{" "}
+              <code className="rounded bg-amber-100 px-1">LOVABLE_API_KEY</code> in{" "}
               <code className="rounded bg-amber-100 px-1">.env.local</code> to enable live generation.
             </p>
           </div>
