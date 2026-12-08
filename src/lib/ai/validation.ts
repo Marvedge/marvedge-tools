@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { AiGatewayError } from "./errors";
+import {
+  REPURPOSER_MAX_SOURCE_CHARS,
+  REPURPOSER_MIN_ALNUM_CHARS,
+  REPURPOSER_MIN_SOURCE_CHARS,
+} from "./repurposer";
 import { hasControlOrMalformedChars, countAlnumChars } from "./youtube";
 
 export const MAX_TEXT_INPUT_CHARS = 40_000;
@@ -178,6 +183,24 @@ export function validateTextRequest(raw: unknown): ValidatedTextInput {
       "validation_error",
       `Input must include at least ${MIN_TEXT_INPUT_CHARS} meaningful characters.`,
     );
+  }
+
+  if (parsed.data.tool === "content-repurposer") {
+    if (
+      meaningfulTarget.length < REPURPOSER_MIN_SOURCE_CHARS ||
+      countAlnumChars(meaningfulTarget) < REPURPOSER_MIN_ALNUM_CHARS
+    ) {
+      throw new AiGatewayError(
+        "validation_error",
+        `Source content must include at least ${REPURPOSER_MIN_SOURCE_CHARS} meaningful characters.`,
+      );
+    }
+    if (meaningfulTarget.length > REPURPOSER_MAX_SOURCE_CHARS) {
+      throw new AiGatewayError(
+        "payload_too_large",
+        `Source content exceeds ${REPURPOSER_MAX_SOURCE_CHARS.toLocaleString()} characters.`,
+      );
+    }
   }
 
   return parsed.data;

@@ -34,12 +34,13 @@ If no URLs are provided, omit this section entirely.
 Generate 4 relevant hashtags based on the video topic or transcript.`,
 
   "content-repurposer": `You repurpose long-form drafts, articles, or transcripts into high-performing multichannel social assets.
-Based on the provided source content and desired tone, output formatted sections with clear headers:
+Based ONLY on the provided source content and desired tone, output all four sections using these EXACT headings in order (no preamble, and do not invent claims, stats, or URLs absent from the input):
 
 ### LinkedIn Post
-[A clear, engaging, line-spaced post optimized for LinkedIn feeds with an opening hook, value bullets, and conversational CTA]
+[A clear, engaging, line-spaced post strictly under 3,000 characters with a strong opening hook, value bullets, and conversational CTA]
 
 ### X / Twitter Thread
+Output EXACTLY 5 numbered tweets (1/ through 5/), each strictly under 280 characters (counting any URL as 23 characters):
 1/ [Hook tweet stating the core insight]
 2/ [Key idea or framework step 1]
 3/ [Key idea or framework step 2]
@@ -47,11 +48,11 @@ Based on the provided source content and desired tone, output formatted sections
 5/ [Summary conclusion + call to reply/repost]
 
 ### Instagram Caption
-[Engaging short-to-medium caption with line breaks and 8-12 relevant hashtags]
+[Engaging concise caption strictly under 2,200 characters total including line breaks and 5-10 relevant hashtags]
 
 ### Newsletter Draft
 Subject: [High-open-rate subject line]
-Preview: [Compelling preview text under 90 characters]
+Preview: [Compelling preview text strictly under 90 characters]
 
 [Structured newsletter body with greeting, key takeaways, and closing thought]`,
 
