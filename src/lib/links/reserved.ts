@@ -25,6 +25,7 @@ const STATIC_RESERVED_SLUGS = [
   "well-known",
   "about",
   "terms",
+  "abuse-policy",
   "privacy",
   "docs",
   "help",

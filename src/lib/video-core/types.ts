@@ -66,6 +66,8 @@ export interface EncodingOptions {
   colors: number;
   /** Maximum allowable trim duration in seconds (default: 20 seconds) */
   maxDuration?: number;
+  /** Configurable memory threshold in MB (overrides default or mobile detection) */
+  thresholdMegabytes?: number;
 }
 
 /**
@@ -85,6 +87,20 @@ export interface MemoryBudgetOptions {
    * Default: 150 MB (conservative baseline for Mobile Safari & low-spec devices).
    */
   thresholdMegabytes?: number;
+  /** Optional source file size on disk in bytes for comprehensive pre-flight verification */
+  fileSizeBytes?: number;
+}
+
+/**
+ * Result of input file size safety evaluation.
+ */
+export interface InputFileSizeCheckResult {
+  valid: boolean;
+  fileSizeBytes: number;
+  maxAllowedBytes: number;
+  isMobile: boolean;
+  error?: string;
+  warning?: string;
 }
 
 /**
@@ -195,10 +211,32 @@ export interface VideoProcessResult {
 }
 
 /**
+ * Conversion stage classification for real-time progress reporting.
+ */
+export type ProgressStage =
+  | "preparing"
+  | "extracting"
+  | "encoding"
+  | "finalizing"
+  | "complete";
+
+/**
+ * Detailed progress information emitted during video processing.
+ */
+export interface ProgressInfo {
+  /** Integer percentage (0 - 100) */
+  percent: number;
+  /** Current frame index being extracted or processed */
+  currentFrame: number;
+  /** Total number of frames across the clip */
+  totalFrames: number;
+  /** High-level operational phase */
+  stage?: ProgressStage;
+  /** User-facing status label */
+  statusText?: string;
+}
+
+/**
  * Callback function signature for tracking encoding progress.
  */
-export type ProgressCallback = (progress: {
-  percent: number;
-  currentFrame: number;
-  totalFrames: number;
-}) => void;
+export type ProgressCallback = (progress: ProgressInfo) => void;

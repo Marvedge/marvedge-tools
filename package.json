@@ -21,10 +21,13 @@
     "gifenc": "^1.0.3",
     "gifuct-js": "^2.1.2",
     "jszip": "^3.10.2",
+    "libphonenumber-js": "^1.13.18",
     "lucide-react": "^0.575.0",
     "next": "16.4.6",
     "pdf-lib": "^1.17.1",
+
     "pg": "^8.23.1",
+    "pdfjs-dist": "^6.5.438",
     "qrcode": "^1.5.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -32,6 +35,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@testing-library/jest-dom": "^8.0.0",
     "@types/node": "^20",
@@ -43,7 +47,9 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "jsdom": "^31.0.1",
+
     "prisma": "7.10.1",
+    "jsqr": "^1.4.0",
     "tailwindcss": "4.3.3",
     "typescript": "^5",
     "vitest": "^5.1.1"

@@ -82,7 +82,13 @@ function getSessionKey(): Buffer {
   if (sessionSecret) {
     return Buffer.from(sessionSecret, "utf-8");
   }
-  const salt = process.env["IP_HASH_SALT"] || DEV_FALLBACK_SALT;
+  const salt = process.env["IP_HASH_SALT"];
+  if (!salt) {
+    if (process.env["NODE_ENV"] === "production") {
+      throw new Error("Missing required REPORTING_SESSION_SECRET or IP_HASH_SALT environment variable");
+    }
+    return Buffer.from(hkdfSync("sha256", DEV_FALLBACK_SALT, Buffer.alloc(0), HKDF_INFO, 32));
+  }
   return Buffer.from(hkdfSync("sha256", salt, Buffer.alloc(0), HKDF_INFO, 32));
 }
 

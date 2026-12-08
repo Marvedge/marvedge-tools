@@ -156,7 +156,7 @@ describe("Video Core — encodeVideoToGif Orchestration", () => {
           colors: 128,
         },
       }),
-    ).rejects.toThrow(/exceeds the configured safe threshold/);
+    ).rejects.toThrow(/Safe limit: 250 MB/);
   });
 
   it("successfully streams frames to worker, reports progress, and returns result", async () => {
@@ -194,5 +194,143 @@ describe("Video Core — encodeVideoToGif Orchestration", () => {
     expect(progressReports.length).toBeGreaterThan(0);
     expect(progressReports[progressReports.length - 1]).toBe(100);
     expect((activeWorker as MockWorker | null)?.terminated).toBe(true);
+  });
+
+  it("clamps seek timestamp to video duration for Variable Frame Rate (VFR) clips", async () => {
+    const video = document.createElement("video");
+    Object.defineProperty(video, "currentTime", { value: 0, writable: true });
+    Object.defineProperty(video, "readyState", { value: 3, writable: true });
+    Object.defineProperty(video, "duration", { value: 0.25, writable: true }); // Short/VFR duration
+
+    const seekCalls: number[] = [];
+    const mockSeek = vi.fn().mockImplementation(async (_v: HTMLVideoElement, t: number) => {
+      seekCalls.push(t);
+    });
+
+    await encodeVideoToGif({
+      video,
+      filename: "vfr-test.mp4",
+      options: {
+        startTime: 0,
+        endTime: 0.3, // 3 frames @ 10fps: t=0, t=0.1, t=0.2
+        width: 160,
+        height: 90,
+        fps: 10,
+        colors: 16,
+      },
+      workerFactory: () => new MockWorker() as unknown as Worker,
+      seekFn: mockSeek,
+    });
+
+    expect(seekCalls.length).toBe(3);
+    // Every seek timestamp must not exceed video.duration (0.25s)
+    for (const t of seekCalls) {
+      expect(t).toBeLessThanOrEqual(0.25);
+    }
+  });
+
+  it("enforces Mobile Safari 150MB memory ceiling when configured", async () => {
+    const video = document.createElement("video");
+
+    // 960x540 at 25fps for 20s = 500 frames. Peak memory is ~222.48 MB.
+    // Passes 250 MB ceiling, but MUST fail 150 MB Mobile Safari ceiling.
+    await expect(
+      encodeVideoToGif({
+        video,
+        filename: "heavy-clip.mp4",
+        options: {
+          startTime: 0,
+          endTime: 20,
+          width: 960,
+          height: 540,
+          fps: 25,
+          colors: 128,
+          thresholdMegabytes: 150,
+        },
+      }),
+    ).rejects.toThrow(/Safe limit: 150 MB/);
+  });
+
+  it("throws clear actionable error if 2D canvas context allocation fails", async () => {
+    const video = document.createElement("video");
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+
+    await expect(
+      encodeVideoToGif({
+        video,
+        filename: "test.mp4",
+        options: {
+          startTime: 0,
+          endTime: 1,
+          width: 320,
+          height: 180,
+          fps: 10,
+          colors: 32,
+        },
+      }),
+    ).rejects.toThrow("Failed to allocate 2D canvas context for frame extraction");
+  });
+
+  it("catches canvas getImageData memory failure and throws descriptive advice", async () => {
+    const video = document.createElement("video");
+    Object.defineProperty(video, "currentTime", { value: 0, writable: true });
+    Object.defineProperty(video, "readyState", { value: 3, writable: true });
+
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => {
+      return {
+        drawImage: vi.fn(),
+        getImageData: vi.fn().mockImplementation(() => {
+          throw new Error("Out of memory allocation failure in canvas 2D");
+        }),
+      } as unknown as CanvasRenderingContext2D;
+    });
+
+    await expect(
+      encodeVideoToGif({
+        video,
+        filename: "oom-test.mp4",
+        options: {
+          startTime: 0,
+          endTime: 0.2,
+          width: 160,
+          height: 90,
+          fps: 10,
+          colors: 16,
+        },
+        workerFactory: () => new MockWorker() as unknown as Worker,
+        seekFn: vi.fn().mockResolvedValue(undefined),
+      }),
+    ).rejects.toThrow("Memory allocation failed during frame extraction. Please lower resolution width or clip duration.");
+  });
+
+  it("safely handles long source video with trimmed duration <= 20s", async () => {
+    const video = document.createElement("video");
+    Object.defineProperty(video, "currentTime", { value: 1200, writable: true });
+    Object.defineProperty(video, "readyState", { value: 3, writable: true });
+    Object.defineProperty(video, "duration", { value: 3600, writable: true }); // 1-hour video
+
+    const seekCalls: number[] = [];
+    const mockSeek = vi.fn().mockImplementation(async (_v: HTMLVideoElement, t: number) => {
+      seekCalls.push(t);
+    });
+
+    const result = await encodeVideoToGif({
+      video,
+      filename: "one-hour-lecture.mp4",
+      options: {
+        startTime: 1200,
+        endTime: 1200.2, // 2 frames @ 10fps
+        width: 160,
+        height: 90,
+        fps: 10,
+        colors: 16,
+      },
+      workerFactory: () => new MockWorker() as unknown as Worker,
+      seekFn: mockSeek,
+    });
+
+    expect(result.filename).toBe("one-hour-lecture.gif");
+    expect(seekCalls[0]).toBe(1200);
+    expect(seekCalls[1]).toBe(1200.1);
   });
 });
