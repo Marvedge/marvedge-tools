@@ -1,0 +1,108 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model ShortLink {
+  code             String       @id
+  url              String
+  passwordHash     String?      @map("password_hash")
+  expiresAt        DateTime?    @map("expires_at") @db.Timestamptz
+  clicks           Int          @default(0)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  status           String       @default("active")
+  creatorTokenHash String?      @map("creator_token_hash")
+  updatedAt        DateTime?    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  lastClickedAt    DateTime?    @map("last_clicked_at") @db.Timestamptz
+  targetHost       String?      @map("target_host")
+  reports          LinkReport[]
+
+  @@index([status], map: "short_links_status_idx")
+  @@index([expiresAt], map: "short_links_expires_at_idx")
+  @@index([targetHost], map: "short_links_target_host_idx")
+  @@map("short_links")
+}
+
+model LinkReport {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code         String
+  reason       String
+  details      String?
+  reporterHash String    @map("reporter_hash")
+  status       String    @default("open")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  shortLink    ShortLink @relation(fields: [code], references: [code], onDelete: Cascade)
+
+  @@unique([code, reporterHash], map: "link_reports_code_reporter_unique")
+  @@index([code, status], map: "link_reports_code_status_idx")
+  @@map("link_reports")
+}
+
+model BlockedDomain {
+  domain  String   @id
+  source  String   @default("manual")
+  addedAt DateTime @default(now()) @map("added_at") @db.Timestamptz
+
+  @@map("blocked_domains")
+}
+
+model RateLimit {
+  key         String
+  windowStart DateTime @map("window_start") @db.Timestamptz
+  count       Int      @default(0)
+
+  @@id([key, windowStart])
+  @@map("rate_limits")
+}
+
+model AiDailyBudget {
+  day              DateTime @id @db.Date
+  spentMicrousd    BigInt   @default(0) @map("spent_microusd")
+  reservedMicrousd BigInt   @default(0) @map("reserved_microusd")
+  requestCount     Int      @default(0) @map("request_count")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("ai_daily_budgets")
+}
+
+model AiBudgetSettlement {
+  requestId        String   @id @map("request_id")
+  day              DateTime @db.Date
+  reservedMicrousd BigInt   @default(0) @map("reserved_microusd")
+  actualMicrousd   BigInt   @default(0) @map("actual_microusd")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([day], map: "ai_budget_settlements_day_idx")
+  @@map("ai_budget_settlements")
+}
+
+model AiUsageLog {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestId             String   @map("request_id")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz
+  operation             String
+  tool                  String
+  provider              String
+  model                 String
+  outcome               String
+  usageSource           String   @map("usage_source")
+  inputTokens           Int?     @map("input_tokens")
+  outputTokens          Int?     @map("output_tokens")
+  audioSeconds          Decimal? @map("audio_seconds") @db.Decimal(10, 3)
+  characterCount        Int?     @map("character_count")
+  estimatedCostMicrousd BigInt   @default(0) @map("estimated_cost_microusd")
+  costStatus            String   @map("cost_status")
+  durationMs            Int?     @map("duration_ms")
+  visitorHash           String?  @map("visitor_hash")
+  ipHash                String?  @map("ip_hash")
+  isMock                Boolean  @default(false) @map("is_mock")
+  errorCode             String?  @map("error_code")
+
+  @@index([createdAt(sort: Desc)], map: "ai_usage_logs_created_at_idx")
+  @@index([operation, outcome], map: "ai_usage_logs_operation_outcome_idx")
+  @@index([requestId], map: "ai_usage_logs_request_id_idx")
+  @@map("ai_usage_logs")
+}

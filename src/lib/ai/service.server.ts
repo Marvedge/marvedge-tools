@@ -1,5 +1,15 @@
 import "server-only";
 
+import {
+  AI_CONFIG_ERROR,
+  executeAiSpeech,
+  executeAiText,
+  executeAiTranscription,
+  getAiConfig,
+  type GatewayDeps,
+} from "./gateway.server";
+
+export { AI_CONFIG_ERROR, getAiConfig };
 /**
  * Server-only AI service for Marvedge Tools.
  *
@@ -14,12 +24,51 @@ export const AI_CONFIG_ERROR =
   "AI provider is not configured. Set OPENAI_API_KEY (from OpenRouter) or LOVABLE_API_KEY in .env.local to enable live AI generation.";
 
 export interface TextGenerationOptions {
-  systemPrompt: string;
+  tool?: string;
+  systemPrompt?: string;
   userPrompt: string;
   temperature?: number;
   maxTokens?: number;
 }
 
+/**
+ * Compatibility wrapper routing legacy service calls through the unified AI Gateway.
+ */
+export async function generateText(
+  options: TextGenerationOptions,
+  deps?: GatewayDeps,
+): Promise<string> {
+  const { response } = await executeAiText(
+    {
+      tool: options.tool ?? "youtube-title-generator",
+      input: options.userPrompt,
+      temperature: options.temperature,
+      maxTokens: options.maxTokens,
+    },
+    deps,
+  );
+  if (!response.ok) {
+    throw new Error(response.error.message);
+  }
+  return response.data.text;
+}
+
+export async function transcribeAudio(
+  base64Audio: string,
+  mime: string,
+  filename = "audio.mp3",
+  deps?: GatewayDeps,
+): Promise<string> {
+  const { response } = await executeAiTranscription(
+    {
+      audio: base64Audio,
+      mime,
+      name: filename,
+    },
+    deps,
+  );
+  if (!response.ok) {
+    throw new Error(response.error.message);
 export function getAiConfig() {
   const openaiKey = process.env["OPENAI_API_KEY"];
   const lovableKey = process.env["LOVABLE_API_KEY"];
@@ -221,6 +270,22 @@ export async function transcribeAudio(
     }
     return text;
   }
+  return response.data.text;
+}
 
+export async function generateSpeech(
+  text: string,
+  voice = "Kore",
+  format: "wav" | "mp3" = "wav",
+  deps?: GatewayDeps,
+): Promise<{ audioBase64: string; mimeType: string }> {
+  const { response } = await executeAiSpeech(
+    { text, voice, format },
+    deps,
+  );
+  if (!response.ok) {
+    throw new Error(response.error.message);
+  }
+  return response.data;
   throw new Error(AI_CONFIG_ERROR);
 }

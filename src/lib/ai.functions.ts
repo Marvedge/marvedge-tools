@@ -3,16 +3,33 @@
 /**
  * Next.js Server Actions for AI Tools.
  *
+
+ * Thin wrapper delegating all AI operations (text, transcription, speech)
+ * to the unified server-side AI Gateway (`src/lib/ai/gateway.server.ts`).
  * Provides server actions for:
  * 1. AI YouTube Title & Description Generator (`youtube-title-generator`)
  * 2. AI Content Repurposer (`content-repurposer`)
  * 3. AI Subtitle & Caption Generator (`subtitle-generator`)
  * 4. AI Product Demo Script Generator (`demo-script-generator`)
+
  *
- * Implements input validation with Zod and preserves the standard { data: ... }
- * calling signature pattern established in marvedge-tools.
+ * Returns structured AiGatewayResult envelopes so errors (rate limits,
+ * bot checks, budget exhaustion, timeouts, validation) are surfaced cleanly
+ * in production without Next.js generic error redaction.
  */
 
+import {
+  executeAiSpeech,
+  executeAiText,
+  executeAiTranscription,
+  getAiGatewayStatus,
+  type GatewayStatus,
+} from "./ai/gateway.server";
+import type { AiGatewayResult } from "./ai/types";
+
+export async function checkAiStatus(): Promise<GatewayStatus> {
+  const { status } = await getAiGatewayStatus({ issueVisitorCookie: true });
+  return status;
 import { z } from "zod";
 import { generateText, transcribeAudio, getAiConfig } from "./ai/service.server";
 import { AI_PROMPTS } from "./ai/prompts";
@@ -72,6 +89,16 @@ export async function checkAiStatus(): Promise<{ configured: boolean; provider?:
 export async function runAiTool({
   data,
 }: {
+  data: {
+    tool: string;
+    input: string;
+    botToken?: string;
+    honeypot?: string;
+  };
+}): Promise<AiGatewayResult<{ text: string }>> {
+  const { response } = await executeAiText(data);
+  return response;
+
   data: { tool: string; input: string; images?: string[] };
 }): Promise<{ text: string }> {
   const parsed = aiToolInputSchema.safeParse(data);
@@ -95,15 +122,31 @@ export async function runAiTool({
 export async function runTranscribe({
   data,
 }: {
-  data: { audio: string; mime: string; name: string };
-}): Promise<{ text: string }> {
-  const parsed = transcribeInputSchema.safeParse(data);
-  if (!parsed.success) {
-    throw new Error(parsed.error.issues[0]?.message || "Invalid audio file input.");
-  }
+  data: {
+    audio: string;
+    mime: string;
+    name: string;
+    botToken?: string;
+    honeypot?: string;
+  };
+}): Promise<AiGatewayResult<{ text: string }>> {
+  const { response } = await executeAiTranscription(data);
+  return response;
+}
 
-  const text = await transcribeAudio(parsed.data.audio, parsed.data.mime, parsed.data.name);
-  return { text };
+export async function runSpeech({
+  data,
+}: {
+  data: {
+    text: string;
+    voice?: string;
+    format?: "wav" | "mp3";
+    botToken?: string;
+    honeypot?: string;
+  };
+}): Promise<AiGatewayResult<{ audioBase64: string; mimeType: string }>> {
+  const { response } = await executeAiSpeech(data);
+  return response;
 }
 
 export async function generateDemoScript({
