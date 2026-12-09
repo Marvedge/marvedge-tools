@@ -133,7 +133,7 @@ export function ProductDescriptionGenerator() {
   const [variants, setVariants] = useState<ProductDescriptionVariant[]>([DEFAULT_SAMPLE_RESULT]);
   const [activeVariantIdx, setActiveVariantIdx] = useState(0);
   const [errMsg, setErrMsg] = useState<string | null>(null);
-  const [aiStatus, setAiStatus] = useState<{ configured: boolean; provider?: string } | null>(null);
+  const [aiStatus, setAiStatus] = useState<{ configured: boolean; provider?: string | null } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
