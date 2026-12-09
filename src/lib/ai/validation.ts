@@ -119,6 +119,12 @@ function extractWrappedTextPayload(tool: string, input: string): string | null {
     const match = input.match(/(?:^|\n)Source Content to Repurpose:\s*([\s\S]*)$/i);
     return match ? (match[1] ?? "").trim() : null;
   }
+  if (tool === "video-summarizer" && /^Mode:\s*(?:single-pass|chunk-map|reduce)/i.test(input)) {
+    const match = input.match(
+      /(?:^|\n)(?:Transcript|Transcript Chunk|Ordered Chunk Summaries \(JSON\)):\s*([\s\S]*)$/i,
+    );
+    return match ? (match[1] ?? "").trim() : null;
+  }
   return null;
 }
 

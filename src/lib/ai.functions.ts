@@ -25,7 +25,6 @@ import {
   type GatewayStatus,
 } from "./ai/gateway.server";
 import type { AiGatewayResult, AiTranscriptionResult } from "./ai/types";
-import type { AiGatewayResult } from "./ai/types";
 import { generateText } from "./ai/service.server";
 import { AI_PROMPTS } from "./ai/prompts";
 import {
@@ -54,6 +53,8 @@ export async function runAiTool({
   data: {
     tool: string;
     input: string;
+    temperature?: number;
+    maxTokens?: number;
     botToken?: string;
     honeypot?: string;
   };
