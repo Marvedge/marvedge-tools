@@ -67,6 +67,12 @@ export function evaluateEnvKeys(presentKeys, targetMode = "status") {
     { group: "Limits", name: "AI_DAILY_SPEND_CAP_USD", present: has("AI_DAILY_SPEND_CAP_USD") },
     {
       group: "Limits",
+      name: "AI_SPEND_ALERT_WARNING_PCT",
+      present: has("AI_SPEND_ALERT_WARNING_PCT"),
+    },
+    { group: "Admin", name: "ADMIN_API_KEY", present: has("ADMIN_API_KEY") },
+    {
+      group: "Limits",
       name: "AI_RATE_LIMIT_VISITOR_PER_MIN",
       present: has("AI_RATE_LIMIT_VISITOR_PER_MIN"),
     },
