@@ -268,6 +268,17 @@ export function ContentRepurposer() {
     setGenerationIssues([]);
 
     try {
+      const input = `Desired Voice/Tone: ${voice}
+Source Content to Repurpose:
+${trimmed.slice(0, 5000)}`;
+
+      const res = await runAiTool({ data: { tool: "content-repurposer", input } });
+      if (!res.ok) {
+        throw new Error(res.error.message);
+      }
+      const parsed = parseRepurposedText(res.data.text);
+      setRepurposed(parsed);
+      showToast("Repurposed into 4 channels!");
       const input = buildRepurposerPromptInput({
         voice,
         source: validated.source,

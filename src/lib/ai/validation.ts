@@ -1,5 +1,32 @@
 import { z } from "zod";
 import { AiGatewayError } from "./errors";
+
+const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+const ALNUM_CHAR_RE = /[\p{L}\p{N}]/gu;
+
+function hasLoneSurrogates(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) {
+        return true;
+      }
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function countAlnumChars(value: string): number {
+  return value.match(ALNUM_CHAR_RE)?.length ?? 0;
+}
+
+export function hasControlOrMalformedChars(value: string): boolean {
+  return CONTROL_CHARS_RE.test(value) || hasLoneSurrogates(value);
+}
 import {
   REPURPOSER_MAX_SOURCE_CHARS,
   REPURPOSER_MIN_ALNUM_CHARS,

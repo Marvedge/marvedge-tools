@@ -9,6 +9,7 @@ import type {
   AdapterTranscriptionRequest,
   AdapterTranscriptionResponse,
   AiProviderAdapter,
+  TranscriptionSegment,
 } from "../types";
 
 export interface OpenAiCompatibleConfig {
@@ -264,6 +265,12 @@ export function createOpenAiCompatibleAdapter(
       let json: {
         text?: string;
         duration?: number;
+        segments?: Array<{
+          start?: number;
+          end?: number;
+          text?: string;
+          speaker?: string;
+        }>;
       };
       try {
         json = (await res.json()) as typeof json;
@@ -283,12 +290,37 @@ export function createOpenAiCompatibleAdapter(
         });
       }
 
+      const segments: TranscriptionSegment[] = Array.isArray(json.segments)
+        ? json.segments
+            .filter(
+              (s): s is { start: number; end: number; text: string; speaker?: string } =>
+                Boolean(s) &&
+                typeof s.text === "string" &&
+                s.text.trim().length > 0 &&
+                typeof s.start === "number" &&
+                Number.isFinite(s.start) &&
+                typeof s.end === "number" &&
+                Number.isFinite(s.end) &&
+                s.end > Math.max(0, s.start),
+            )
+            .map((s) => ({
+              start: Math.max(0, s.start),
+              end: s.end,
+              text: s.text.trim(),
+              ...(typeof s.speaker === "string" && s.speaker.trim()
+                ? { speaker: s.speaker.trim() }
+                : {}),
+            }))
+        : [];
+
       const reportedDuration =
         typeof json.duration === "number" && json.duration > 0 ? json.duration : undefined;
 
       return {
         text,
         model: cfg.transcriptionModel,
+        timingSource: segments.length > 0 ? "provider" : "estimated",
+        ...(segments.length > 0 ? { segments } : {}),
         usage: reportedDuration !== undefined
           ? {
               audioSeconds: reportedDuration,
