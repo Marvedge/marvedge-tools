@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import JSZip from "jszip";
-import { AlertTriangle, ArrowRight, Check, Crop, Download, Globe, IdCard, Layers, LayoutGrid, Loader2, Mail, Phone, Printer, ShieldCheck, Type, Upload, Wifi, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Crop, Download, Globe, IdCard, Info, Layers, LayoutGrid, Loader2, Mail, Phone, Printer, ShieldCheck, Type, Upload, Wifi, X } from "lucide-react";
 import { loadSample } from "@/lib/samples";
 import { trackQrEvent } from "@/lib/analytics";
 import { PresetPicker } from "@/components/tools/PresetPicker";
@@ -76,6 +76,7 @@ import {
   resizeBatch,
   createResizedZipArchive,
   INDIA_DOCUMENT_PRESETS,
+  PREDEFINED_CROP_ASPECTS,
   isResizedItem,
   type CompressionFormat,
   type CompressedItem,
@@ -83,6 +84,7 @@ import {
   type PngOptimizationLevel,
   type ConversionFormat,
   type ConvertedItem,
+  type CropAspectKey,
   type CropRect,
   type IndiaDocumentSpec,
   type ResizedItem,
@@ -669,6 +671,233 @@ interface SingleResizerOutput {
   hits: boolean;
   width: number;
   height: number;
+  settingsKey: string;
+}
+
+function formatResizerOutputLabel(format: SupportedCanvasOutputType): string {
+  switch (format) {
+    case "image/jpeg":
+      return "JPG";
+    case "image/png":
+      return "PNG";
+    case "image/webp":
+      return "WebP";
+  }
+}
+
+interface DownloadWithInfoPopoverProps {
+  disabled: boolean;
+  onDownload: () => void;
+  buttonText: string;
+  originalDimensions: { width: number; height: number } | null;
+  outputDimensions: { width: number; height: number } | null;
+  dimensionsValid: boolean;
+  pendingDimensions: { width: number; height: number } | null;
+  format: SupportedCanvasOutputType;
+  actualSizeBytes: number | null;
+  targetKb: number | "";
+  qualityPercent: number | null;
+  generating: boolean;
+}
+
+function DownloadWithInfoPopover({
+  disabled,
+  onDownload,
+  buttonText,
+  originalDimensions,
+  outputDimensions,
+  dimensionsValid,
+  pendingDimensions,
+  format,
+  actualSizeBytes,
+  targetKb,
+  qualityPercent,
+  generating,
+}: DownloadWithInfoPopoverProps) {
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const lastTouchTimeRef = useRef(0);
+  const lastMouseDownTimeRef = useRef(0);
+  const [hoverOpen, setHoverOpen] = useState(false);
+  const [focusOpen, setFocusOpen] = useState(false);
+  const [touchOpen, setTouchOpen] = useState(false);
+
+  const isOpen = hoverOpen || focusOpen || touchOpen;
+
+  useEffect(() => {
+    if (!touchOpen) return;
+    const handleOutsidePointer = (e: PointerEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node | null)) {
+        setTouchOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handleOutsidePointer);
+    return () => document.removeEventListener("pointerdown", handleOutsidePointer);
+  }, [touchOpen]);
+
+  const handleMouseEnter = () => {
+    if (Date.now() - lastTouchTimeRef.current < 500) return;
+    setHoverOpen(true);
+  };
+
+  const handleMouseLeave = () => {
+    setHoverOpen(false);
+  };
+
+  const handleFocus = () => {
+    if (Date.now() - lastMouseDownTimeRef.current < 200) return;
+    if (Date.now() - lastTouchTimeRef.current < 500) return;
+    setFocusOpen(true);
+  };
+
+  const handleBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setFocusOpen(false);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      setHoverOpen(false);
+      setFocusOpen(false);
+      setTouchOpen(false);
+    }
+  };
+
+  const handleTouchPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType === "touch") {
+      lastTouchTimeRef.current = Date.now();
+      setTouchOpen((prev) => !prev);
+    } else {
+      lastMouseDownTimeRef.current = Date.now();
+    }
+  };
+
+  return (
+    <div
+      ref={wrapperRef}
+      data-testid="download-preview-wrapper"
+      className="relative inline-flex items-center gap-1.5"
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
+      onKeyDown={handleKeyDown}
+    >
+      <button
+        type="button"
+        disabled={disabled}
+        aria-describedby={isOpen ? "resizer-download-info-popover" : undefined}
+        onPointerDown={handleTouchPointerDown}
+        onClick={() => {
+          if (!disabled) {
+            onDownload();
+          }
+        }}
+        className="btn-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:pointer-events-none disabled:opacity-50"
+      >
+        <Download className="h-4 w-4" aria-hidden="true" />
+        {buttonText}
+      </button>
+
+      <button
+        type="button"
+        aria-label="Toggle output details"
+        aria-expanded={isOpen}
+        aria-controls="resizer-download-info-popover"
+        onPointerDown={(e) => {
+          if (e.pointerType === "touch") {
+            lastTouchTimeRef.current = Date.now();
+          } else {
+            lastMouseDownTimeRef.current = Date.now();
+          }
+        }}
+        onClick={() => setTouchOpen((prev) => !prev)}
+        className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740] transition-colors hover:border-[#000000] hover:text-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+      >
+        <Info className="h-4 w-4" aria-hidden="true" />
+      </button>
+
+      {isOpen && (
+        <div
+          id="resizer-download-info-popover"
+          role="dialog"
+          aria-label="Export output details"
+          data-testid="download-info-popover"
+          className="absolute bottom-full right-0 z-30 w-72 max-w-[calc(100vw-2rem)] pb-2"
+        >
+          <div className="rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] p-3 text-xs text-[#000000] shadow-lg">
+            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#4A4740]">
+              Image information
+            </p>
+            <dl className="grid gap-1 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[#4A4740]">Original dimensions</dt>
+                <dd className="font-semibold tabular-nums">
+                  {originalDimensions
+                    ? `${originalDimensions.width} × ${originalDimensions.height} px`
+                    : "—"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[#4A4740]">Output dimensions</dt>
+                <dd className="font-semibold tabular-nums">
+                  {outputDimensions
+                    ? `${outputDimensions.width} × ${outputDimensions.height} px`
+                    : !dimensionsValid
+                      ? "Invalid dimensions"
+                      : pendingDimensions
+                        ? `${pendingDimensions.width} × ${pendingDimensions.height} px (pending)`
+                        : "Not generated yet"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[#4A4740]">Format</dt>
+                <dd className="font-semibold">{formatResizerOutputLabel(format)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[#4A4740]">File size</dt>
+                <dd className="font-semibold tabular-nums">
+                  {actualSizeBytes !== null
+                    ? fmtBytes(actualSizeBytes)
+                    : generating
+                      ? "Calculating…"
+                      : "Not generated yet"}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="my-2 border-t border-[#D6CCB5]/70" />
+
+            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#4A4740]">
+              Export settings
+            </p>
+            <dl className="grid gap-1 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[#4A4740]">Target file size</dt>
+                <dd className="font-semibold tabular-nums">
+                  {targetKb ? `≤ ${targetKb} KB` : "No target set"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[#4A4740]">Quality</dt>
+                <dd className="font-semibold tabular-nums">
+                  {qualityPercent !== null
+                    ? format === "image/png"
+                      ? "Lossless (PNG)"
+                      : `${qualityPercent}%`
+                    : generating
+                      ? "Calculating…"
+                      : format === "image/png"
+                        ? "Lossless (PNG)"
+                        : "Not generated yet"}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface BatchUiItem {
@@ -702,11 +931,14 @@ export function ImageResizer() {
   const [wInput, setWInput] = useState("");
   const [hInput, setHInput] = useState("");
   const [lock, setLock] = useState(true);
+  const [singleRatio, setSingleRatio] = useState<{ w: number; h: number }>({ w: 1, h: 1 });
+  const [customOutputDims, setCustomOutputDims] = useState(false);
   const [sampling, setSampling] = useState(false);
   const [fit, setFit] = useState<"cover" | "contain" | "stretch">("cover");
   const [format, setFormat] = useState<SupportedCanvasOutputType>("image/jpeg");
   const [kb, setKb] = useState<number | "">("");
   const [crop, setCrop] = useState<CropRect>({ x: 0, y: 0, width: 0, height: 0 });
+  const [cropAspectKey, setCropAspectKey] = useState<CropAspectKey | "custom">("free");
   const [cropAspect, setCropAspect] = useState<number | undefined>(undefined);
   const [showCropper, setShowCropper] = useState(true);
   const [out, setOut] = useState<SingleResizerOutput | null>(null);
@@ -787,8 +1019,12 @@ export function ImageResizer() {
     });
   };
 
-  const makeSingleOutput = async (): Promise<SingleResizerOutput | null> => {
-    const dimCheck = validateDimensions(w, h);
+  const currentSettingsKey = img
+    ? `${img.width}x${img.height}|${w}|${h}|${fit}|${format}|${kb === "" ? "none" : kb}|${crop.x},${crop.y},${crop.width},${crop.height}`
+    : "";
+
+  const makeSingleOutput = async (settingsKey: string): Promise<SingleResizerOutput | null> => {
+    const dimCheck = validateDimensions(wInput, hInput);
     if (!img || !dimCheck.valid) return null;
 
     const base = renderCurrentCrop();
@@ -809,6 +1045,7 @@ export function ImageResizer() {
       hits,
       width,
       height,
+      settingsKey,
     });
 
     if (!target) {
@@ -851,17 +1088,21 @@ export function ImageResizer() {
   };
 
   useEffect(() => {
-    const dimCheck = validateDimensions(w, h);
+    const dimCheck = validateDimensions(wInput, hInput);
     if (!img || !dimCheck.valid || dimError) {
       setBusy(false);
       replaceSingleOutput(null);
       return;
     }
+
+    // Immediately invalidate stale export output whenever crop or export settings change
+    replaceSingleOutput(null);
     let alive = true;
+    const keySnapshot = currentSettingsKey;
     const t = setTimeout(() => {
       setBusy(true);
       setSingleError(null);
-      makeSingleOutput()
+      makeSingleOutput(keySnapshot)
         .then((r) => {
           if (!alive) {
             if (r?.url) URL.revokeObjectURL(r.url);
@@ -884,12 +1125,22 @@ export function ImageResizer() {
       clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [img, w, h, fit, format, kb, crop, dimError]);
+  }, [img, w, h, wInput, hInput, fit, format, kb, crop, dimError, currentSettingsKey]);
+
+  const dimInputCheck = validateDimensions(wInput, hInput);
+  const validOut =
+    out && out.settingsKey === currentSettingsKey && !dimError && dimInputCheck.valid
+      ? out
+      : null;
 
   const resetSingleImage = () => {
     setImg(null);
     setSingleError(null);
     setDimError(null);
+    setCropAspectKey("free");
+    setCropAspect(undefined);
+    setCrop({ x: 0, y: 0, width: 0, height: 0 });
+    setCustomOutputDims(false);
     replaceSingleOutput(null);
   };
 
@@ -903,11 +1154,28 @@ export function ImageResizer() {
         setName(baseName(f.name));
         const initW = orientedCanvas.width;
         const initH = orientedCanvas.height;
-        setW(initW);
-        setH(initH);
-        setWInput(String(initW));
-        setHInput(String(initH));
-        setCrop(createDefaultCropRect(initW, initH));
+        if (mode === "india") {
+          const aspect = selectedIndiaPreset.width / selectedIndiaPreset.height;
+          setW(selectedIndiaPreset.width);
+          setH(selectedIndiaPreset.height);
+          setWInput(String(selectedIndiaPreset.width));
+          setHInput(String(selectedIndiaPreset.height));
+          setSingleRatio({ w: selectedIndiaPreset.width, h: selectedIndiaPreset.height });
+          setCustomOutputDims(true);
+          setCropAspectKey("custom");
+          setCropAspect(aspect);
+          setCrop(createDefaultCropRect(initW, initH, aspect));
+        } else {
+          setW(initW);
+          setH(initH);
+          setWInput(String(initW));
+          setHInput(String(initH));
+          setSingleRatio({ w: initW, h: initH });
+          setCustomOutputDims(false);
+          setCropAspectKey("free");
+          setCropAspect(undefined);
+          setCrop(createDefaultCropRect(initW, initH));
+        }
         setDimError(null);
       } finally {
         bitmap.close();
@@ -920,16 +1188,17 @@ export function ImageResizer() {
   // Dimensions Handlers
   const handleWidthChange = (valStr: string) => {
     setWInput(valStr);
+    setCustomOutputDims(true);
     const res = resolveDimensionChange(
       valStr,
-      h,
-      img?.width || 1,
-      img?.height || 1,
+      hInput,
+      singleRatio.w || img?.width || 1,
+      singleRatio.h || img?.height || 1,
       lock,
       "w"
     );
     if (!res.valid) {
-      setDimError(res.error || "Invalid dimensions.");
+      setDimError(res.error || "Please enter a whole number greater than or equal to 1.");
       return;
     }
     setDimError(null);
@@ -942,16 +1211,17 @@ export function ImageResizer() {
 
   const handleHeightChange = (valStr: string) => {
     setHInput(valStr);
+    setCustomOutputDims(true);
     const res = resolveDimensionChange(
       valStr,
-      w,
-      img?.width || 1,
-      img?.height || 1,
+      wInput,
+      singleRatio.w || img?.width || 1,
+      singleRatio.h || img?.height || 1,
       lock,
       "h"
     );
     if (!res.valid) {
-      setDimError(res.error || "Invalid dimensions.");
+      setDimError(res.error || "Please enter a whole number greater than or equal to 1.");
       return;
     }
     setDimError(null);
@@ -962,34 +1232,95 @@ export function ImageResizer() {
     }
   };
 
+  const handleSingleLockToggle = (checked: boolean) => {
+    setLock(checked);
+    const dimCheck = validateDimensions(wInput, hInput);
+    if (checked && dimCheck.valid) {
+      setSingleRatio({ w: dimCheck.width, h: dimCheck.height });
+    }
+  };
+
+  const selectCropAspect = (key: CropAspectKey, aspect: number | undefined) => {
+    setCropAspectKey(key);
+    setCropAspect(aspect);
+    setCustomOutputDims(false);
+    if (img) {
+      const nextCrop = createDefaultCropRect(img.width, img.height, aspect);
+      setCrop(nextCrop);
+      setW(nextCrop.width);
+      setH(nextCrop.height);
+      setWInput(String(nextCrop.width));
+      setHInput(String(nextCrop.height));
+      setSingleRatio({ w: nextCrop.width, h: nextCrop.height });
+      setDimError(null);
+    }
+  };
+
+  const handleCropChange = (nextCrop: CropRect) => {
+    setCrop(nextCrop);
+    if (!customOutputDims) {
+      setW(nextCrop.width);
+      setH(nextCrop.height);
+      setWInput(String(nextCrop.width));
+      setHInput(String(nextCrop.height));
+      setSingleRatio({ w: nextCrop.width, h: nextCrop.height });
+      setDimError(null);
+    }
+  };
+
+  const handleResetCrop = () => {
+    if (!img) return;
+    const resetRect = createDefaultCropRect(img.width, img.height, cropAspect);
+    setCrop(resetRect);
+    if (!customOutputDims || dimError) {
+      setW(resetRect.width);
+      setH(resetRect.height);
+      setWInput(String(resetRect.width));
+      setHInput(String(resetRect.height));
+      setSingleRatio({ w: resetRect.width, h: resetRect.height });
+      setDimError(null);
+    }
+  };
+
   // Preset Selection Handlers
   const applyPreset = (p: Preset) => {
     const dimCheck = validateDimensions(p.w, p.h);
+    const aspect = dimCheck.width / dimCheck.height;
+    const matchingAspect = PREDEFINED_CROP_ASPECTS.find(
+      (a) => a.aspect !== undefined && Math.abs(a.aspect - aspect) < 1e-6
+    );
     setW(dimCheck.width);
     setH(dimCheck.height);
     setWInput(String(dimCheck.width));
     setHInput(String(dimCheck.height));
+    setSingleRatio({ w: dimCheck.width, h: dimCheck.height });
+    setCustomOutputDims(true);
     setKb(p.kb ?? "");
     setLock(false);
-    setCropAspect(dimCheck.width / dimCheck.height);
+    setCropAspectKey(matchingAspect ? matchingAspect.key : "custom");
+    setCropAspect(aspect);
     if (img) {
-      setCrop(createDefaultCropRect(img.width, img.height, dimCheck.width / dimCheck.height));
+      setCrop(createDefaultCropRect(img.width, img.height, aspect));
     }
     setDimError(dimCheck.valid ? null : dimCheck.error || "Invalid preset dimensions.");
   };
 
   const applyIndiaPreset = (spec: IndiaDocumentSpec) => {
+    const aspect = spec.width / spec.height;
     setSelectedIndiaPreset(spec);
     setW(spec.width);
     setH(spec.height);
     setWInput(String(spec.width));
     setHInput(String(spec.height));
+    setSingleRatio({ w: spec.width, h: spec.height });
+    setCustomOutputDims(true);
     setKb(spec.maxKb ?? "");
     setLock(false);
     setFormat(spec.format || "image/jpeg");
-    setCropAspect(spec.width / spec.height);
+    setCropAspectKey("custom");
+    setCropAspect(aspect);
     if (img) {
-      setCrop(createDefaultCropRect(img.width, img.height, spec.width / spec.height));
+      setCrop(createDefaultCropRect(img.width, img.height, aspect));
     }
     setDimError(null);
   };
@@ -1015,14 +1346,14 @@ export function ImageResizer() {
     clearStaleBatchOutputs();
     const res = resolveDimensionChange(
       valStr,
-      batchH,
+      batchHInput,
       batchRatio.w,
       batchRatio.h,
       batchLock,
       "w"
     );
     if (!res.valid) {
-      setBatchDimError(res.error || "Invalid dimensions.");
+      setBatchDimError(res.error || "Please enter a whole number greater than or equal to 1.");
       return;
     }
     setBatchDimError(null);
@@ -1038,14 +1369,14 @@ export function ImageResizer() {
     clearStaleBatchOutputs();
     const res = resolveDimensionChange(
       valStr,
-      batchW,
+      batchWInput,
       batchRatio.w,
       batchRatio.h,
       batchLock,
       "h"
     );
     if (!res.valid) {
-      setBatchDimError(res.error || "Invalid dimensions.");
+      setBatchDimError(res.error || "Please enter a whole number greater than or equal to 1.");
       return;
     }
     setBatchDimError(null);
@@ -1058,8 +1389,9 @@ export function ImageResizer() {
 
   const handleBatchLockToggle = (checked: boolean) => {
     setBatchLock(checked);
-    if (checked && batchW > 0 && batchH > 0) {
-      setBatchRatio({ w: batchW, h: batchH });
+    const dimCheck = validateDimensions(batchWInput, batchHInput);
+    if (checked && dimCheck.valid) {
+      setBatchRatio({ w: dimCheck.width, h: dimCheck.height });
     }
   };
 
@@ -1079,7 +1411,7 @@ export function ImageResizer() {
 
   const runBatchResize = async () => {
     if (batchResults.length === 0) return;
-    const dimCheck = validateDimensions(batchW, batchH);
+    const dimCheck = validateDimensions(batchWInput, batchHInput);
     if (!dimCheck.valid || batchDimError) {
       setBatchDimError(dimCheck.error || batchDimError || "Invalid batch dimensions.");
       return;
@@ -1163,12 +1495,12 @@ export function ImageResizer() {
     }
   };
 
-  // India Document Validation (uses actual exported dimensions and byte size)
+  // India Document Validation (uses actual non-stale exported dimensions and byte size)
   const indiaValidation = validateIndiaDocument(
     selectedIndiaPreset,
-    out ? out.width : 0,
-    out ? out.height : 0,
-    out ? out.blob.size : 0,
+    validOut ? validOut.width : 0,
+    validOut ? validOut.height : 0,
+    validOut ? validOut.blob.size : 0,
     format
   );
 
@@ -1266,31 +1598,25 @@ export function ImageResizer() {
                     </div>
 
                     {showCropper && (
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Crop aspect ratio">
                         <span className="text-[11px] font-semibold text-[#4A4740] mr-1">Aspect:</span>
-                        {[
-                          { label: "Free", aspect: undefined },
-                          { label: "1:1", aspect: 1 },
-                          { label: "4:3", aspect: 4 / 3 },
-                          { label: "16:9", aspect: 16 / 9 },
-                          { label: "3:2", aspect: 3 / 2 },
-                          { label: "35:45", aspect: 35 / 45 },
-                        ].map((btn) => (
-                          <button
-                            key={btn.label}
-                            type="button"
-                            onClick={() => {
-                              setCropAspect(btn.aspect);
-                              if (img) setCrop(createDefaultCropRect(img.width, img.height, btn.aspect));
-                            }}
-                            className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors ${cropAspect === btn.aspect
-                              ? "border-[#000000] bg-[#E8DFCA]/60 text-[#000000]"
-                              : "border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740] hover:border-[#7895B2]"
-                              }`}
-                          >
-                            {btn.label}
-                          </button>
-                        ))}
+                        {PREDEFINED_CROP_ASPECTS.map((btn) => {
+                          const isActive = cropAspectKey === btn.key;
+                          return (
+                            <button
+                              key={btn.key}
+                              type="button"
+                              aria-pressed={isActive}
+                              onClick={() => selectCropAspect(btn.key, btn.aspect)}
+                              className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors ${isActive
+                                ? "border-[#000000] bg-[#E8DFCA]/60 text-[#000000]"
+                                : "border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740] hover:border-[#7895B2]"
+                                }`}
+                            >
+                              {btn.label}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -1300,9 +1626,9 @@ export function ImageResizer() {
                     <InteractiveCropper
                       canvas={img}
                       crop={crop}
-                      onChange={setCrop}
+                      onChange={handleCropChange}
                       aspectRatio={cropAspect}
-                      onReset={() => setCrop(createDefaultCropRect(img.width, img.height, cropAspect))}
+                      onReset={handleResetCrop}
                     />
                   )}
 
@@ -1311,14 +1637,14 @@ export function ImageResizer() {
                     <div className="flex items-center justify-between text-xs font-semibold text-[#4A4740]">
                       <span>Live Crop &amp; Resize Preview</span>
                       <span className="tabular-nums">
-                        Output: {out ? `${out.width} × ${out.height}` : `${w} × ${h}`} px
+                        Output: {validOut ? `${validOut.width} × ${validOut.height}` : `${w} × ${h}`} px
                       </span>
                     </div>
 
                     <div className="grid-dots flex min-h-64 items-center justify-center rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
-                      {out ? (
+                      {validOut ? (
                         <img
-                          src={out.url}
+                          src={validOut.url}
                           alt="Cropped & Resized Preview"
                           className="max-h-96 max-w-full rounded-lg border border-[#D6CCB5] shadow-sm"
                         />
@@ -1331,7 +1657,7 @@ export function ImageResizer() {
                   {/* Status & Size Matcher Note */}
                   <div
                     aria-live="polite"
-                    className={`rounded-2xl border p-4 text-sm ${out && !out.hits
+                    className={`rounded-2xl border p-4 text-sm ${validOut && !validOut.hits
                       ? "border-[#D95338]/35 bg-[#D95338]/10 text-[#9F2D18]"
                       : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
                       }`}
@@ -1341,17 +1667,17 @@ export function ImageResizer() {
                         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                         Matching your target size…
                       </p>
-                    ) : out ? (
+                    ) : validOut ? (
                       <>
                         <p className="flex flex-wrap items-center gap-2 font-semibold tabular-nums">
-                          {out.hits ? (
+                          {validOut.hits ? (
                             <Check className="h-4 w-4 text-[#000000]" aria-hidden="true" />
                           ) : (
                             <AlertTriangle className="h-4 w-4 text-[#9F2D18]" aria-hidden="true" />
                           )}
-                          {fmtBytes(out.blob.size)}
+                          {fmtBytes(validOut.blob.size)}
                           {target ? (
-                            out.hits ? (
+                            validOut.hits ? (
                               <span className="text-[#4A4740]">— under your {kb} KB target</span>
                             ) : (
                               <span className="text-[#9F2D18]">— still above your {kb} KB target</span>
@@ -1360,10 +1686,10 @@ export function ImageResizer() {
                             <span className="text-[#4A4740]">— no target set</span>
                           )}
                         </p>
-                        <p className={`mt-1 tabular-nums ${!out.hits ? "text-[#9F2D18]" : "text-[#4A4740]"}`}>
-                          Quality {Math.round(out.q * 100)}%
-                          {out.scale < 1
-                            ? ` · output ${Math.round(w * out.scale)}×${Math.round(h * out.scale)} px to fit the target`
+                        <p className={`mt-1 tabular-nums ${!validOut.hits ? "text-[#9F2D18]" : "text-[#4A4740]"}`}>
+                          Quality {Math.round(validOut.q * 100)}%
+                          {validOut.scale < 1
+                            ? ` · output ${Math.round(w * validOut.scale)}×${Math.round(h * validOut.scale)} px to fit the target`
                             : target
                               ? " · full size kept"
                               : ""}
@@ -1381,6 +1707,7 @@ export function ImageResizer() {
                         className={inputCls}
                         type="number"
                         min={1}
+                        step={1}
                         max={16384}
                         value={wInput}
                         onChange={(e) => handleWidthChange(e.target.value)}
@@ -1391,6 +1718,7 @@ export function ImageResizer() {
                         className={inputCls}
                         type="number"
                         min={1}
+                        step={1}
                         max={16384}
                         value={hInput}
                         onChange={(e) => handleHeightChange(e.target.value)}
@@ -1406,7 +1734,7 @@ export function ImageResizer() {
                     <input
                       type="checkbox"
                       checked={lock}
-                      onChange={(e) => setLock(e.target.checked)}
+                      onChange={(e) => handleSingleLockToggle(e.target.checked)}
                       className="accent-[#000000]"
                     />
                     Lock aspect ratio
@@ -1477,18 +1805,32 @@ export function ImageResizer() {
                     </div>
                   </Field>
 
-                  <div className="flex flex-wrap gap-2 pt-2">
-                    <Btn
-                      disabled={!out || Boolean(dimError)}
-                      onClick={() => {
-                        if (out && !dimError) {
-                          downloadBlob(out.blob, `${name}-${out.width}x${out.height}.${extFor(format)}`);
+                  <div className="flex flex-wrap items-center gap-2 pt-2">
+                    <DownloadWithInfoPopover
+                      disabled={!validOut || Boolean(dimError) || !dimInputCheck.valid}
+                      onDownload={() => {
+                        if (validOut && !dimError && validateDimensions(wInput, hInput).valid) {
+                          downloadBlob(
+                            validOut.blob,
+                            `${name}-${validOut.width}x${validOut.height}.${extFor(format)}`
+                          );
                         }
                       }}
-                    >
-                      <Download className="h-4 w-4" aria-hidden="true" />
-                      Download {out ? fmtBytes(out.blob.size) : ""}
-                    </Btn>
+                      buttonText={validOut ? `Download ${fmtBytes(validOut.blob.size)}` : "Download"}
+                      originalDimensions={img ? { width: img.width, height: img.height } : null}
+                      outputDimensions={validOut ? { width: validOut.width, height: validOut.height } : null}
+                      dimensionsValid={!dimError && dimInputCheck.valid}
+                      pendingDimensions={
+                        !dimError && dimInputCheck.valid
+                          ? { width: dimInputCheck.width, height: dimInputCheck.height }
+                          : null
+                      }
+                      format={format}
+                      actualSizeBytes={validOut ? validOut.blob.size : null}
+                      targetKb={kb}
+                      qualityPercent={validOut ? Math.round(validOut.q * 100) : null}
+                      generating={busy || (Boolean(img) && !dimError && dimInputCheck.valid && !validOut)}
+                    />
                     <Btn variant="ghost" onClick={resetSingleImage}>
                       New image
                     </Btn>
@@ -1622,12 +1964,12 @@ export function ImageResizer() {
 
                 <div className="flex flex-col gap-2">
                   <span className="text-xs font-semibold text-[#4A4740]">
-                    Processed Result Preview ({out ? `${out.width} × ${out.height}` : `${w} × ${h}`} px)
+                    Processed Result Preview ({validOut ? `${validOut.width} × ${validOut.height}` : `${w} × ${h}`} px)
                   </span>
                   <div className="grid-dots flex min-h-56 items-center justify-center rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
-                    {out ? (
+                    {validOut ? (
                       <img
-                        src={out.url}
+                        src={validOut.url}
                         alt={selectedIndiaPreset.title}
                         className="max-h-80 max-w-full rounded-lg border border-[#D6CCB5] shadow-sm"
                       />
@@ -1755,21 +2097,28 @@ export function ImageResizer() {
                   />
                 </Field>
 
-                <div className="flex flex-wrap gap-2 pt-2">
-                  <Btn
-                    disabled={!out}
-                    onClick={() => {
-                      if (out) {
+                <div className="flex flex-wrap items-center gap-2 pt-2">
+                  <DownloadWithInfoPopover
+                    disabled={!validOut}
+                    onDownload={() => {
+                      if (validOut) {
                         downloadBlob(
-                          out.blob,
-                          `${selectedIndiaPreset.id}-${out.width}x${out.height}.${extFor(format)}`
+                          validOut.blob,
+                          `${selectedIndiaPreset.id}-${validOut.width}x${validOut.height}.${extFor(format)}`
                         );
                       }
                     }}
-                  >
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                    Download {out ? fmtBytes(out.blob.size) : ""}
-                  </Btn>
+                    buttonText={validOut ? `Download ${fmtBytes(validOut.blob.size)}` : "Download"}
+                    originalDimensions={img ? { width: img.width, height: img.height } : null}
+                    outputDimensions={validOut ? { width: validOut.width, height: validOut.height } : null}
+                    dimensionsValid={true}
+                    pendingDimensions={{ width: selectedIndiaPreset.width, height: selectedIndiaPreset.height }}
+                    format={format}
+                    actualSizeBytes={validOut ? validOut.blob.size : null}
+                    targetKb={kb}
+                    qualityPercent={validOut ? Math.round(validOut.q * 100) : null}
+                    generating={busy || (Boolean(img) && !validOut)}
+                  />
                   <Btn variant="ghost" onClick={resetSingleImage}>
                     New image
                   </Btn>
@@ -1826,6 +2175,7 @@ export function ImageResizer() {
                       className={inputCls}
                       type="number"
                       min={1}
+                      step={1}
                       max={16384}
                       value={batchWInput}
                       onChange={(e) => handleBatchWidthChange(e.target.value)}
@@ -1836,6 +2186,7 @@ export function ImageResizer() {
                       className={inputCls}
                       type="number"
                       min={1}
+                      step={1}
                       max={16384}
                       value={batchHInput}
                       onChange={(e) => handleBatchHeightChange(e.target.value)}

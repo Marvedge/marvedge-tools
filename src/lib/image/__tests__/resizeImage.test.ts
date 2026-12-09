@@ -14,6 +14,8 @@ import {
   resizeBatch,
   createResizedZipArchive,
   INDIA_DOCUMENT_PRESETS,
+  INTEGER_DIMENSION_ERROR,
+  PREDEFINED_CROP_ASPECTS,
   MAX_IMAGE_DIMENSION,
   MIN_IMAGE_DIMENSION,
   type CropRect,
@@ -55,46 +57,62 @@ describe("resizeImage unit test suite", () => {
   });
 
   describe("validateDimensions", () => {
-    it("accepts valid positive integers", () => {
+    it("accepts valid positive whole integers (1024, 576, 1)", () => {
+      for (const [w, h] of [
+        [1024, 576],
+        [1, 1],
+        ["1024", "576"],
+        ["1", "1"],
+      ]) {
+        const res = validateDimensions(w, h);
+        expect(res.valid).toBe(true);
+        expect(res.error).toBeUndefined();
+      }
       const res = validateDimensions(800, 600);
       expect(res.valid).toBe(true);
       expect(res.width).toBe(800);
       expect(res.height).toBe(600);
-      expect(res.error).toBeUndefined();
     });
 
-    it("rounds floating point dimensions to nearest integer", () => {
-      const res = validateDimensions(1024.4, 768.8);
-      expect(res.valid).toBe(true);
-      expect(res.width).toBe(1024);
-      expect(res.height).toBe(769);
+    it("rejects decimal dimensions without rounding or truncating", () => {
+      for (const [w, h] of [
+        [0.34, 600],
+        [1.5, 600],
+        ["0.34", "600"],
+        ["1.5", "600"],
+        [800, 1.5],
+        ["800", "0.34"],
+        ["1024.0", "576"],
+        [1024.4, 768.8],
+      ]) {
+        const res = validateDimensions(w, h);
+        expect(res.valid).toBe(false);
+        expect(res.error).toBe(INTEGER_DIMENSION_ERROR);
+      }
     });
 
     it("rejects empty, null, undefined, non-numeric, NaN, or non-finite inputs", () => {
-      expect(validateDimensions("", 500).valid).toBe(false);
-      expect(validateDimensions("   ", 500).valid).toBe(false);
-      expect(validateDimensions(null, 500).valid).toBe(false);
-      expect(validateDimensions(undefined, 500).valid).toBe(false);
+      for (const bad of ["", "   ", null, undefined, "invalid", NaN, Infinity]) {
+        const res = validateDimensions(bad, 500);
+        expect(res.valid).toBe(false);
+        expect(res.error).toBe(INTEGER_DIMENSION_ERROR);
+      }
 
-      const res1 = validateDimensions("invalid", 500);
-      expect(res1.valid).toBe(false);
-      expect(res1.error).toContain("valid numbers");
-
-      const res2 = validateDimensions(NaN, 500);
-      expect(res2.valid).toBe(false);
-
-      const res3 = validateDimensions(500, Infinity);
-      expect(res3.valid).toBe(false);
-      expect(res3.height).toBeLessThanOrEqual(MAX_IMAGE_DIMENSION);
+      const resInf = validateDimensions(500, Infinity);
+      expect(resInf.valid).toBe(false);
+      expect(resInf.height).toBeLessThanOrEqual(MAX_IMAGE_DIMENSION);
     });
 
     it("rejects zero and negative dimensions", () => {
-      const res1 = validateDimensions(0, 500);
-      expect(res1.valid).toBe(false);
-      expect(res1.error).toContain(`at least ${MIN_IMAGE_DIMENSION}px`);
+      for (const bad of [0, -10, "0", "-10", -1]) {
+        const res1 = validateDimensions(bad, 500);
+        expect(res1.valid).toBe(false);
+        expect(res1.error).toBe(INTEGER_DIMENSION_ERROR);
 
-      const res2 = validateDimensions(500, -20);
-      expect(res2.valid).toBe(false);
+        const res2 = validateDimensions(500, bad);
+        expect(res2.valid).toBe(false);
+        expect(res2.error).toBe(INTEGER_DIMENSION_ERROR);
+      }
     });
 
     it("rejects dimensions exceeding maximum limit", () => {
@@ -139,9 +157,12 @@ describe("resizeImage unit test suite", () => {
       expect(res.height).toBeLessThanOrEqual(MAX_IMAGE_DIMENSION);
     });
 
-    it("rejects empty, negative, and extremely large inputs cleanly", () => {
+    it("rejects empty, negative, decimal, and other-axis invalid inputs cleanly", () => {
       expect(resolveDimensionChange("", 600, 800, 600, true, "w").valid).toBe(false);
       expect(resolveDimensionChange("-50", 600, 800, 600, true, "w").valid).toBe(false);
+      expect(resolveDimensionChange("1.5", 600, 800, 600, true, "w").valid).toBe(false);
+      expect(resolveDimensionChange("0.34", "600", 800, 600, false, "w").valid).toBe(false);
+      expect(resolveDimensionChange("600", "1.5", 800, 600, false, "h").valid).toBe(false);
       expect(resolveDimensionChange("999999999999", 600, 800, 600, false, "w").valid).toBe(false);
     });
   });
@@ -166,6 +187,33 @@ describe("resizeImage unit test suite", () => {
       expect(crop.height).toBe(Math.round(600 / (16 / 9)));
       expect(crop.x).toBe(0);
       expect(crop.y).toBe(Math.round((800 - crop.height) / 2));
+    });
+
+    it("creates centered bounded crops for every predefined aspect ratio across landscape, square, and portrait images", () => {
+      const sizes = [
+        [1920, 1080],
+        [800, 800],
+        [600, 800],
+      ] as const;
+
+      for (const [imgW, imgH] of sizes) {
+        for (const preset of PREDEFINED_CROP_ASPECTS) {
+          const rect = createDefaultCropRect(imgW, imgH, preset.aspect);
+          expect(rect.x).toBeGreaterThanOrEqual(0);
+          expect(rect.y).toBeGreaterThanOrEqual(0);
+          expect(rect.width).toBeGreaterThanOrEqual(1);
+          expect(rect.height).toBeGreaterThanOrEqual(1);
+          expect(rect.x + rect.width).toBeLessThanOrEqual(imgW);
+          expect(rect.y + rect.height).toBeLessThanOrEqual(imgH);
+          expect(Math.abs(rect.x - (imgW - rect.x - rect.width))).toBeLessThanOrEqual(1);
+          expect(Math.abs(rect.y - (imgH - rect.y - rect.height))).toBeLessThanOrEqual(1);
+          if (preset.aspect) {
+            expect(Math.abs(rect.width / rect.height - preset.aspect)).toBeLessThan(0.01);
+          } else {
+            expect(rect).toEqual({ x: 0, y: 0, width: imgW, height: imgH });
+          }
+        }
+      }
     });
   });
 
@@ -297,10 +345,13 @@ describe("resizeImage unit test suite", () => {
         `Dimensions cannot exceed ${MAX_IMAGE_DIMENSION}px`
       );
       expect(() => applyCropAndResize(source, crop, 0, 500)).toThrow(
-        `Dimensions must be at least ${MIN_IMAGE_DIMENSION}px`
+        INTEGER_DIMENSION_ERROR
+      );
+      expect(() => applyCropAndResize(source, crop, 1.5, 500)).toThrow(
+        INTEGER_DIMENSION_ERROR
       );
       expect(() => applyCropAndResize(source, crop, NaN, 500)).toThrow(
-        "Width and height must be valid numbers"
+        INTEGER_DIMENSION_ERROR
       );
     });
 

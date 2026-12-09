@@ -70,6 +70,33 @@ export function InteractiveCropper({
     h: Math.max(4, Math.round(crop.height * scaleY)),
   };
 
+  const endDrag = useCallback((e?: PointerEvent<HTMLElement>) => {
+    const activeDrag = dragStateRef.current;
+    if (!activeDrag) return;
+    if (e) {
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore release errors after cancel/lost capture
+      }
+    }
+    dragStateRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    const cancelActiveDrag = () => {
+      dragStateRef.current = null;
+    };
+    window.addEventListener("pointerup", cancelActiveDrag);
+    window.addEventListener("pointercancel", cancelActiveDrag);
+    return () => {
+      window.removeEventListener("pointerup", cancelActiveDrag);
+      window.removeEventListener("pointercancel", cancelActiveDrag);
+    };
+  }, []);
+
   const startDrag = (e: PointerEvent<HTMLElement>, mode: CropDragMode) => {
     e.preventDefault();
     e.stopPropagation();
@@ -107,20 +134,8 @@ export function InteractiveCropper({
     onChange(nextCrop);
   };
 
-  const endDrag = (e?: PointerEvent<HTMLElement>) => {
-    const activeDrag = dragStateRef.current;
-    if (!activeDrag) return;
-    if (e) {
-      try {
-        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }
-      } catch {
-        // Ignore release errors after cancel/lost capture
-      }
-    }
-    dragStateRef.current = null;
-  };
+  const maxDisplayWidthPx =
+    canvas.width > 0 && canvas.height > 0 ? Math.round((460 * canvas.width) / canvas.height) : 460;
 
   return (
     <div className="flex flex-col gap-2">
@@ -132,7 +147,10 @@ export function InteractiveCropper({
         {onReset && (
           <button
             type="button"
-            onClick={onReset}
+            onClick={() => {
+              dragStateRef.current = null;
+              onReset();
+            }}
             className="flex cursor-pointer items-center gap-1 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] px-2 py-1 text-xs font-medium text-[#4A4740] transition-colors hover:border-[#000000] hover:text-[#000000]"
           >
             <RotateCcw className="h-3 w-3" aria-hidden="true" />
@@ -144,9 +162,11 @@ export function InteractiveCropper({
       <div
         ref={containerRef}
         data-testid="interactive-crop-container"
-        className="relative mx-auto max-h-[460px] w-full max-w-full touch-none select-none overflow-hidden rounded-xl border border-[#D6CCB5] bg-[#000000]/90 shadow-inner"
+        className="relative mx-auto max-h-[460px] max-w-full touch-none select-none overflow-hidden rounded-xl border border-[#D6CCB5] bg-[#000000]/90 shadow-inner"
         style={{
           touchAction: "none",
+          width: "100%",
+          maxWidth: `min(100%, ${maxDisplayWidthPx}px)`,
           aspectRatio: canvas.width && canvas.height ? `${canvas.width} / ${canvas.height}` : "auto",
         }}
         onPointerMove={handlePointerMove}

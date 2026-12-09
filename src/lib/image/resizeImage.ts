@@ -39,6 +39,22 @@ export interface DimensionChangeResult {
 
 export const MAX_IMAGE_DIMENSION = 16384;
 export const MIN_IMAGE_DIMENSION = 1;
+export const INTEGER_DIMENSION_ERROR = "Please enter a whole number greater than or equal to 1.";
+
+export type CropAspectKey = "free" | "1:1" | "4:3" | "16:9" | "3:2" | "35:45";
+
+export const PREDEFINED_CROP_ASPECTS: ReadonlyArray<{
+  key: CropAspectKey;
+  label: string;
+  aspect: number | undefined;
+}> = [
+  { key: "free", label: "Free", aspect: undefined },
+  { key: "1:1", label: "1:1", aspect: 1 },
+  { key: "4:3", label: "4:3", aspect: 4 / 3 },
+  { key: "16:9", label: "16:9", aspect: 16 / 9 },
+  { key: "3:2", label: "3:2", aspect: 3 / 2 },
+  { key: "35:45", label: "35:45", aspect: 35 / 45 },
+];
 
 function isBlankOrNonNumericInput(value: unknown): boolean {
   if (value === null || value === undefined || typeof value === "boolean") {
@@ -50,6 +66,27 @@ function isBlankOrNonNumericInput(value: unknown): boolean {
   return false;
 }
 
+function parseStrictWholeNumber(value: unknown): number | null {
+  if (isBlankOrNonNumericInput(value)) {
+    return null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!/^-?\d+$/.test(trimmed)) {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || !Number.isInteger(value)) {
+      return null;
+    }
+    return value;
+  }
+  return null;
+}
+
 function clampSafeFallbackDimension(n: number, maxDimension: number): number {
   if (!Number.isFinite(n) || Number.isNaN(n)) {
     return MIN_IMAGE_DIMENSION;
@@ -58,59 +95,48 @@ function clampSafeFallbackDimension(n: number, maxDimension: number): number {
 }
 
 /**
- * Validates width and height to ensure they are positive, finite integers within safe canvas limits.
+ * Validates width and height to ensure they are positive whole numbers (>= 1)
+ * within safe canvas limits without silently rounding or truncating decimals.
  */
 export function validateDimensions(
   width: unknown,
   height: unknown,
   maxDimension = MAX_IMAGE_DIMENSION
 ): DimensionValidationResult {
-  if (isBlankOrNonNumericInput(width) || isBlankOrNonNumericInput(height)) {
+  const parsedW = parseStrictWholeNumber(width);
+  const parsedH = parseStrictWholeNumber(height);
+
+  if (parsedW === null || parsedH === null) {
     return {
       valid: false,
       width: clampSafeFallbackDimension(Number(width), maxDimension),
       height: clampSafeFallbackDimension(Number(height), maxDimension),
-      error: "Width and height must be valid numbers.",
+      error: INTEGER_DIMENSION_ERROR,
     };
   }
 
-  const w = typeof width === "number" ? width : Number(width);
-  const h = typeof height === "number" ? height : Number(height);
-
-  if (!Number.isFinite(w) || Number.isNaN(w) || !Number.isFinite(h) || Number.isNaN(h)) {
+  if (parsedW < MIN_IMAGE_DIMENSION || parsedH < MIN_IMAGE_DIMENSION) {
     return {
       valid: false,
-      width: clampSafeFallbackDimension(w, maxDimension),
-      height: clampSafeFallbackDimension(h, maxDimension),
-      error: "Width and height must be valid numbers.",
+      width: clampSafeFallbackDimension(parsedW, maxDimension),
+      height: clampSafeFallbackDimension(parsedH, maxDimension),
+      error: INTEGER_DIMENSION_ERROR,
     };
   }
 
-  const roundedW = Math.round(w);
-  const roundedH = Math.round(h);
-
-  if (roundedW < MIN_IMAGE_DIMENSION || roundedH < MIN_IMAGE_DIMENSION) {
+  if (parsedW > maxDimension || parsedH > maxDimension) {
     return {
       valid: false,
-      width: clampSafeFallbackDimension(roundedW, maxDimension),
-      height: clampSafeFallbackDimension(roundedH, maxDimension),
-      error: `Dimensions must be at least ${MIN_IMAGE_DIMENSION}px.`,
-    };
-  }
-
-  if (roundedW > maxDimension || roundedH > maxDimension) {
-    return {
-      valid: false,
-      width: Math.min(maxDimension, roundedW),
-      height: Math.min(maxDimension, roundedH),
+      width: Math.min(maxDimension, parsedW),
+      height: Math.min(maxDimension, parsedH),
       error: `Dimensions cannot exceed ${maxDimension}px.`,
     };
   }
 
   return {
     valid: true,
-    width: roundedW,
-    height: roundedH,
+    width: parsedW,
+    height: parsedH,
   };
 }
 
@@ -149,18 +175,18 @@ export function calculateAspectRatioDimensions(
  */
 export function resolveDimensionChange(
   rawChanged: unknown,
-  otherDim: number,
+  otherDim: number | string,
   origW: number,
   origH: number,
   lock: boolean,
   changed: "w" | "h",
   maxDimension = MAX_IMAGE_DIMENSION
 ): DimensionChangeResult {
-  const safeOther = Number.isFinite(otherDim) && otherDim >= MIN_IMAGE_DIMENSION ? Math.round(otherDim) : MIN_IMAGE_DIMENSION;
+  const effectiveOther = lock ? MIN_IMAGE_DIMENSION : otherDim;
   const initialCheck =
     changed === "w"
-      ? validateDimensions(rawChanged, safeOther, maxDimension)
-      : validateDimensions(safeOther, rawChanged, maxDimension);
+      ? validateDimensions(rawChanged, effectiveOther, maxDimension)
+      : validateDimensions(effectiveOther, rawChanged, maxDimension);
 
   if (!initialCheck.valid) {
     return {
@@ -398,8 +424,8 @@ export function createDefaultCropRect(
   cropW = Math.max(MIN_IMAGE_DIMENSION, Math.min(imgW, cropW));
   cropH = Math.max(MIN_IMAGE_DIMENSION, Math.min(imgH, cropH));
 
-  const x = Math.max(0, Math.round((imgW - cropW) / 2));
-  const y = Math.max(0, Math.round((imgH - cropH) / 2));
+  const x = Math.max(0, Math.min(imgW - cropW, Math.round((imgW - cropW) / 2)));
+  const y = Math.max(0, Math.min(imgH - cropH, Math.round((imgH - cropH) / 2)));
 
   return { x, y, width: cropW, height: cropH };
 }
