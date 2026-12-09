@@ -2,7 +2,7 @@
 
 > **Enterprise Engineering Documentation · Seven-Tool Media & QR Suite**  
 > **Primary Contributor:** Jitendra Kumar Verma (`jvjitendra`)  
-> **Last Updated:** 07 December 2026 — 11:48 PM IST
+> **Last Updated:** 09 December 2026 — 10:44 PM IST
 
 ---
 
@@ -161,6 +161,7 @@ timeline
     2026-12-03 : T-00019 Aspect Ratio Peer Review, validation.ts & README Redesign (Jitendra Kumar Verma)
     2026-12-05 : 082ef74 Media & QR Generator Regressions Fixed (Jitendra Kumar Verma)
     2026-12-07 : Release Readiness, Milestone Progress UI, QR Printer & Video Core Docs (Jitendra Kumar Verma)
+    2026-12-09 : B0001–B0004 Production Bug Fixes — QR Printer Portal/Preview & MP4-to-GIF/Video Compressor Verification (Jitendra Kumar Verma)
 ```
 
 ---
@@ -343,3 +344,6 @@ All progress cards use `bg-[#FAF7F0]`, `border-[#D6CCB5]`, `rounded-2xl`, `shado
 
 - All seven tools are integrated on `fix/tool-regressions-and-qr-validation` with both `stash@{0}` and `stash@{1}` preserved.
 - TypeScript typecheck, targeted Vitest suites (101/101), and Next.js production build (35 routes) all passed.
+
+
+---

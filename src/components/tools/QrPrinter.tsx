@@ -206,7 +206,23 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
   const [png, setPng] = useState<string | null>(null);
   const [moduleCount, setModuleCount] = useState(25);
   const [mounted, setMounted] = useState(false);
+  const previewHostRef = useRef<HTMLDivElement>(null);
+  const [previewBoxW, setPreviewBoxW] = useState(340);
   useEffect(() => setMounted(true), []);
+
+  useEffect(() => {
+    const el = previewHostRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.clientWidth;
+      if (w > 0) setPreviewBoxW(w);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     const c = canvasRef.current;
@@ -255,7 +271,8 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
   };
 
   const sheetProps: SheetProps = { png, paperW, paperH, margin, qrMm, borderOn, borderMm, borderColor, radiusMm, caption, fg, cols, rows, gap };
-  const previewScale = Math.min(1, 340 / (paperW * MM));
+  const maxPreviewW = Math.max(180, Math.min(340, previewBoxW));
+  const previewScale = Math.min(1, maxPreviewW / (paperW * MM));
 
   const chip = (on: boolean) =>
     `cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${
@@ -334,21 +351,26 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
       </div>
 
       {/* preview + print */}
-      <div className="grid content-start justify-items-center gap-4 rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-6">
+      <div className="grid min-w-0 content-start justify-items-center gap-4 overflow-hidden rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-6">
         <h3 className="font-serif text-xl font-normal tracking-tight text-[#000000]">Sheet preview</h3>
-        <div className="overflow-hidden rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] shadow-sm" style={{ width: paperW * MM * previewScale, height: paperH * MM * previewScale }}>
-          <div style={{ transform: `scale(${previewScale})`, transformOrigin: "top left" }}>
-            <Sheet {...sheetProps} />
+        <div ref={previewHostRef} className="flex w-full min-w-0 justify-center">
+          <div
+            className="max-w-full overflow-hidden rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] shadow-sm"
+            style={{ width: paperW * MM * previewScale, height: paperH * MM * previewScale }}
+          >
+            <div style={{ transform: `scale(${previewScale})`, transformOrigin: "top left" }}>
+              <Sheet {...sheetProps} />
+            </div>
           </div>
         </div>
         <p className="text-center text-xs tabular-nums text-[#4A4740]">
           {p.label} {landscape ? "landscape" : "portrait"} · {cols * rows} code{cols * rows > 1 ? "s" : ""} · {qrMm} mm each
         </p>
         {!fits && (
-          <div role="alert" className="grid w-full gap-2 rounded-xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-3 text-xs font-medium text-[#9F2D18]">
-            <div className="flex items-start gap-2">
+          <div role="alert" className="grid w-full min-w-0 gap-2 break-words rounded-xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-3 text-xs font-medium text-[#9F2D18]">
+            <div className="flex min-w-0 items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <div>
+              <div className="min-w-0">
                 <p>
                   This layout overflows { !fitsW && !fitsH ? "page width and height" : !fitsW ? "page width" : "page height" } (grid needs {Math.ceil(totalGridW)}×{Math.ceil(totalGridH)} mm, printable area is {Math.floor(availW)}×{Math.floor(availH)} mm).
                 </p>
@@ -394,7 +416,7 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
       </div>
 
       {mounted && createPortal(
-        <div className="qr-print-portal">
+        <div className="qr-print-portal hidden print:block">
           <style>{`
             .qr-print-portal { display: none; }
             @media print {
