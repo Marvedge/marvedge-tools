@@ -30,6 +30,8 @@ import type { AiGatewayResult } from "./ai/types";
 export async function checkAiStatus(): Promise<GatewayStatus> {
   const { status } = await getAiGatewayStatus({ issueVisitorCookie: true });
   return status;
+}
+
 import { z } from "zod";
 import { generateText, transcribeAudio, getAiConfig } from "./ai/service.server";
 import { AI_PROMPTS } from "./ai/prompts";
@@ -78,14 +80,6 @@ const transcribeInputSchema = z.object({
 // Actions
 // ---------------------------------------------------------------------------
 
-export async function checkAiStatus(): Promise<{ configured: boolean; provider?: string }> {
-  const config = getAiConfig();
-  if (!config) {
-    return { configured: false };
-  }
-  return { configured: true, provider: config.provider };
-}
-
 export async function runAiTool({
   data,
 }: {
@@ -98,25 +92,6 @@ export async function runAiTool({
 }): Promise<AiGatewayResult<{ text: string }>> {
   const { response } = await executeAiText(data);
   return response;
-
-  data: { tool: string; input: string; images?: string[] };
-}): Promise<{ text: string }> {
-  const parsed = aiToolInputSchema.safeParse(data);
-  if (!parsed.success) {
-    throw new Error(parsed.error.issues[0]?.message || "Invalid input parameters.");
-  }
-
-  const prompt = AI_PROMPTS[parsed.data.tool];
-  if (!prompt) {
-    throw new Error(`Unsupported AI tool: ${parsed.data.tool}`);
-  }
-
-  const text = await generateText({
-    systemPrompt: prompt,
-    userPrompt: parsed.data.input,
-  });
-
-  return { text };
 }
 
 export async function runTranscribe({

@@ -213,7 +213,8 @@ Video Topic & Rough Notes:
 ${trimmed.slice(0, 1500)}`;
 
       const res = await runAiTool({ data: { tool: "youtube-title-generator", input } });
-      const parsed = parseYoutubeOutput(res.text);
+      if (!res.ok) throw new Error(res.error.message);
+      const parsed = parseYoutubeOutput(res.data.text);
 
       if (parsed.titles.length !== 5 || !parsed.description.trim()) {
         throw new Error(
@@ -616,13 +617,15 @@ export function SubtitleGenerator() {
     setBusy(true);
     try {
       const b64 = await fileToBase64(f);
-      const { text } = await runTranscribe({
+      const txRes = await runTranscribe({
         data: {
           audio: b64,
           mime: f.type || "audio/mpeg",
           name: f.name,
         },
       });
+      if (!txRes.ok) throw new Error(txRes.error.message);
+      const { text } = txRes.data;
 
       if (!text.trim()) {
         throw new Error("No speech was detected in that file.");
@@ -1094,9 +1097,10 @@ export function VideoSummarizer() {
       const ab = await file.arrayBuffer();
       const b64 = btoa(String.fromCharCode(...new Uint8Array(ab)));
       const r = await runTx({ data: { audio: b64, mime: file.type || "audio/mpeg", name: file.name } });
-      setTranscript(r.text);
+      if (!r.ok) throw new Error(r.error.message);
+      setTranscript(r.data.text);
       setTranscribing(false);
-      return r.text;
+      return r.data.text;
     } catch (e) {
       setTranscribing(false);
       const msg = errMsg(e);
@@ -1144,7 +1148,8 @@ export function VideoSummarizer() {
       const input = `Output Preset: ${selectedPreset.label}${qualityNote}${speakerNote}\n\nTranscript Source:\n${textToSummarize.slice(0, 38000)}`;
 
       const result = await runAi({ data: { tool: "video-summarizer", input } });
-      setOut(result.text);
+      if (!result.ok) throw new Error(result.error.message);
+      setOut(result.data.text);
     } catch (e) {
       setErr(errMsg(e));
     }
@@ -1728,7 +1733,9 @@ export function AiTextTool({ slug }: { slug: string }) {
     setBusy(true);
     setErr(null);
     try {
-      setOut((await run({ data: { tool: slug, input: cfg.fields.map((f) => `${f.key}: ${vals[f.key]}`).join("\n\n") } })).text);
+      const res = await run({ data: { tool: slug, input: cfg.fields.map((f) => `${f.key}: ${vals[f.key]}`).join("\n\n") } });
+      if (!res.ok) throw new Error(res.error.message);
+      setOut(res.data.text);
     } catch (e) {
       setErr(errMsg(e));
     }

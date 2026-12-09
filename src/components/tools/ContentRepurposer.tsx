@@ -265,7 +265,8 @@ Source Content to Repurpose:
 ${trimmed.slice(0, 5000)}`;
 
       const res = await runAiTool({ data: { tool: "content-repurposer", input } });
-      const parsed = parseRepurposedText(res.text);
+      if (!res.ok) throw new Error(res.error.message);
+      const parsed = parseRepurposedText(res.data.text);
       setRepurposed(parsed);
       showToast("Repurposed into 4 channels!");
     } catch (e) {

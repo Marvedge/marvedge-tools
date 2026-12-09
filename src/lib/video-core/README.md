@@ -343,3 +343,13 @@ All progress cards use `bg-[#FAF7F0]`, `border-[#D6CCB5]`, `rounded-2xl`, `shado
 
 - All seven tools are integrated on `fix/tool-regressions-and-qr-validation` with both `stash@{0}` and `stash@{1}` preserved.
 - TypeScript typecheck, targeted Vitest suites (101/101), and Next.js production build (35 routes) all passed.
+
+
+---
+
+## 18. B0001–B0004 Production Bug Fixes (`09 December 2026 — 04:10 PM IST`)
+
+- **B0001 (QR Printer Hidden Print Sheet Overflow):** Added `hidden print:block` to `.qr-print-portal` in `src/components/tools/QrPrinter.tsx` so the full-size print sheet is isolated from screen layout and visible only in `@media print`.
+- **B0002 (QR Printer Responsive Preview & Alert Clipping):** Replaced the fixed `340px` preview width with a `ResizeObserver`-measured `previewHostRef` (`previewBoxW`) in `src/components/tools/QrPrinter.tsx`, plus `min-w-0 overflow-hidden` on the card and `min-w-0 break-words` on `role="alert"`. Verified on `375×812`, `390×844`, and `1280×900` across A4, A5, A6, and Letter with `0 px` clipping.
+- **B0003 (MP4 to GIF Sample Clip):** Verified `/mp4-to-gif` sample clip (`Try a sample clip` → `0:00 / 0:05` → `Create GIF` → `100%` `2.40 MB` GIF) in headless Chromium and `src/test/mp4-to-gif.test.ts` (17/17 passed).
+- **B0004 (Video Compressor Small-File Bitrate & Reporting):** Verified `computeCompressionBitrates()` 75% source-bitrate cap in `src/components/tools/VideoTools.tsx` and before/after size summary (`src/test/video-compressor-regression.test.ts`: 5/5 passed).
