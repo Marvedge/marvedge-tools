@@ -131,12 +131,12 @@ export function LinkShortener() {
 
   return (
     <Panel>
-      <div className="flex flex-col gap-3 md:flex-row">
-        <div className="flex flex-1 items-center gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-2 pl-4 transition-colors focus-within:border-[#000000] focus-within:bg-[#FFFFFF] focus-within:ring-2 focus-within:ring-[#7895B2]/40">
+      <div className="flex min-w-0 flex-col gap-3 md:flex-row">
+        <div className="flex w-full min-w-0 flex-1 items-center gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-1.5 pl-3 transition-colors focus-within:border-[#000000] focus-within:bg-[#FFFFFF] focus-within:ring-2 focus-within:ring-[#7895B2]/40 sm:p-2 sm:pl-4">
           <input
             type="url"
             aria-label="Destination URL"
-            className="min-w-0 flex-1 bg-transparent py-2 text-sm text-[#000000] placeholder:text-[#4A4740]/60 focus:outline-none"
+            className="w-full min-w-0 flex-1 bg-transparent py-2 text-sm text-[#000000] placeholder:text-[#4A4740]/60 focus:outline-none"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && url && go()}
@@ -155,7 +155,7 @@ export function LinkShortener() {
           type="button"
           onClick={go}
           disabled={!url || busy}
-          className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#000000] px-7 py-3.5 text-sm font-semibold text-[#FFFFFF] shadow-sm transition-[background-color,transform] duration-150 hover:bg-[#1A1A1A] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
+          className="inline-flex w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#000000] px-5 py-3.5 text-sm font-semibold text-[#FFFFFF] shadow-sm transition-[background-color,transform] duration-150 hover:bg-[#1A1A1A] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 sm:px-7 md:w-auto"
         >
           {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
           {busy ? "Shortening…" : "Shorten Now"}
@@ -174,14 +174,14 @@ export function LinkShortener() {
         .
       </p>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4">
         {OPTS.map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
             aria-pressed={on[id]}
             onClick={() => setOn((s) => ({ ...s, [id]: !s[id] }))}
-            className={`flex cursor-pointer flex-col items-center gap-2.5 rounded-2xl border p-4 text-center text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] sm:p-5 sm:text-sm ${
+            className={`flex cursor-pointer flex-col items-center gap-2.5 rounded-2xl border p-3.5 text-center text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] sm:p-5 sm:text-sm ${
               on[id]
                 ? "border-[#000000] bg-[#E8DFCA]/55 text-[#000000]"
                 : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
@@ -309,9 +309,9 @@ export function LinkShortener() {
         onUpdateStored={updateStoredLink}
       />
 
-      <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[#D6CCB5]/70 pt-4 text-xs text-[#4A4740]">
+      <footer className="mt-6 flex flex-col gap-2 border-t border-[#D6CCB5]/70 pt-4 text-xs text-[#4A4740] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <span>Short links are subject to automated safety and abuse checks.</span>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <a href="/report" className="underline hover:text-[#000000]">
             Report Abuse
           </a>

@@ -82,12 +82,56 @@ export async function rateLimit(
       });
 
       if (error || !data || data.length === 0) {
+    if (typeof db?.$queryRaw === "function") {
+      const rows = (await db.$queryRaw`
+        WITH params AS (
+          SELECT
+            to_timestamp(
+              (floor(EXTRACT(EPOCH FROM now()))::bigint / ${windowSec}::int) * ${windowSec}::int
+            ) AS win_start,
+            now() AS current_ts
+        ),
+        hit AS (
+          INSERT INTO public.rate_limits (key, window_start, count)
+          SELECT ${normalizedKey}::text, p.win_start, 1 FROM params p
+          ON CONFLICT (key, window_start)
+          DO UPDATE SET count = public.rate_limits.count + 1
+          RETURNING count, window_start
+        )
+        SELECT
+          (h.count <= ${maxLimit}::int) AS allowed,
+          GREATEST(0, ${maxLimit}::int - h.count)::int AS remaining,
+          CASE
+            WHEN h.count > ${maxLimit}::int
+              THEN GREATEST(1, ${windowSec}::int - EXTRACT(EPOCH FROM (p.current_ts - h.window_start))::int)::int
+            ELSE 0::int
+          END AS retry_after
+        FROM hit h CROSS JOIN params p
+      `) as RateLimitRow[] | undefined;
+
+      if (!rows || rows.length === 0) {
         if (failClosed) {
           return { allowed: false, remaining: 0, retryAfter: windowSec };
         }
         return { allowed: true, remaining: 1, retryAfter: 0 };
       }
 
+      const row = rows[0]!;
+      const remainingNum = Number(row.remaining);
+      const retryAfterNum = Number(row.retry_after);
+
+      return {
+        allowed: Boolean(row.allowed),
+        remaining: Number.isFinite(remainingNum) ? remainingNum : 0,
+        retryAfter: Number.isFinite(retryAfterNum) ? retryAfterNum : 0,
+      };
+    }
+
+    const { data, error } = await db.rpc("rate_limit_hit", {
+      p_key: normalizedKey,
+      p_window_seconds: windowSec,
+      p_limit: maxLimit,
+    });
       const row = data[0] as RateLimitRow;
       return {
         allowed: Boolean(row.allowed),
@@ -139,6 +183,8 @@ export async function rateLimit(
       retryAfter: Number.isFinite(retryAfterNum) ? retryAfterNum : 0,
     };
   } catch {
+  } catch (err) {
+    void err;
     if (failClosed) {
       return { allowed: false, remaining: 0, retryAfter: windowSec };
     }

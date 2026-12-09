@@ -5,6 +5,12 @@
  *
  * Thin wrapper delegating all AI operations (text, transcription, speech)
  * to the unified server-side AI Gateway (`src/lib/ai/gateway.server.ts`).
+ * Provides server actions for:
+ * 1. AI YouTube Title & Description Generator (`youtube-title-generator`)
+ * 2. AI Content Repurposer (`content-repurposer`)
+ * 3. AI Subtitle & Caption Generator (`subtitle-generator`)
+ * 4. AI Product Demo Script Generator (`demo-script-generator`)
+ * 5. AI Product Description Generator (`product-description-generator`)
  *
  * Returns structured AiGatewayResult envelopes so errors (rate limits,
  * bot checks, budget exhaustion, timeouts, validation) are surfaced cleanly
@@ -19,6 +25,7 @@ import {
   type GatewayStatus,
 } from "./ai/gateway.server";
 import type { AiGatewayResult, AiTranscriptionResult } from "./ai/types";
+import type { AiGatewayResult } from "./ai/types";
 import { generateText } from "./ai/service.server";
 import { AI_PROMPTS } from "./ai/prompts";
 import {

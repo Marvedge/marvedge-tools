@@ -22,6 +22,22 @@ import {
   Upload,
 } from "lucide-react";
 import { runAiTool, checkAiStatus } from "@/lib/ai.functions";
+import type { GatewayStatus } from "@/lib/ai/gateway.server";
+import {
+  EMPTY_REPURPOSED_CHANNELS,
+  PLATFORM_LIMITS,
+  REPURPOSER_MAX_SOURCE_CHARS,
+  REPURPOSER_MIN_SOURCE_CHARS,
+  buildRepurposerPromptInput,
+  countWords,
+  parseRepurposedSections,
+  parseRepurposedText,
+  validateRepurposedChannels,
+  validateRepurposerSource,
+  type RepurposedChannels,
+  type RepurposerChannel,
+} from "@/lib/ai/repurposer";
+import { AiStatusBanner, TurnstileWidget, formatGatewayError } from "./AiGatewayUi";
 import {
   Btn,
   CopyBtn,
@@ -167,34 +183,14 @@ The fix isn't hiring another full-time video editor. It's shrinking what you alr
 
 One recording should feed your entire distribution channel for a week, not just one afternoon post.`;
 
-export function parseRepurposedText(raw: string) {
-  let linkedin = "";
-  let twitter = "";
-  let instagram = "";
-  let newsletter = "";
+export { parseRepurposedText };
 
-  const sections = raw.split(/###\s+/);
-  for (const sec of sections) {
-    const trimmed = sec.trim();
-    if (!trimmed) continue;
-    const lower = trimmed.toLowerCase();
-    if (lower.startsWith("linkedin")) {
-      linkedin = trimmed.replace(/^linkedin[^\n]*\n+/i, "").trim();
-    } else if (lower.startsWith("x") || lower.startsWith("twitter")) {
-      twitter = trimmed.replace(/^(x|twitter)[^\n]*\n+/i, "").trim();
-    } else if (lower.startsWith("instagram")) {
-      instagram = trimmed.replace(/^instagram[^\n]*\n+/i, "").trim();
-    } else if (lower.startsWith("newsletter")) {
-      newsletter = trimmed.replace(/^newsletter[^\n]*\n+/i, "").trim();
-    }
-  }
-
-  if (!linkedin && !twitter && !instagram && !newsletter) {
-    linkedin = raw;
-  }
-
-  return { linkedin, twitter, instagram, newsletter };
-}
+const CHANNEL_LABELS: Record<RepurposerChannel, string> = {
+  linkedin: "LinkedIn Post",
+  twitter: "X / Twitter Thread",
+  instagram: "Instagram Caption",
+  newsletter: "Newsletter Draft",
+};
 
 // ---------------------------------------------------------------------------
 // Main Component
@@ -208,14 +204,13 @@ export function ContentRepurposer() {
   const [voice, setVoice] = useState("Casual");
   const [busyText, setBusyText] = useState(false);
   const [errText, setErrText] = useState<string | null>(null);
-  const [repurposed, setRepurposed] = useState({
-    linkedin: "",
-    twitter: "",
-    instagram: "",
-    newsletter: "",
-  });
-  const [activeTextChannel, setActiveTextChannel] = useState<"linkedin" | "twitter" | "instagram" | "newsletter">("linkedin");
-  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [generationIssues, setGenerationIssues] = useState<string[]>([]);
+  const [repurposed, setRepurposed] = useState<RepurposedChannels>(EMPTY_REPURPOSED_CHANNELS);
+  const [hasGeneratedAttempt, setHasGeneratedAttempt] = useState(false);
+  const [activeTextChannel, setActiveTextChannel] = useState<RepurposerChannel>("linkedin");
+  const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
+  const [botToken, setBotToken] = useState("");
+  const [isMockResult, setIsMockResult] = useState(false);
 
   // Video repurposer state
   const [urlInput, setUrlInput] = useState("");
@@ -230,11 +225,20 @@ export function ContentRepurposer() {
   const [toast, setToast] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
+    let active = true;
     checkAiStatus()
-      .then((res) => setAiConfigured(res.configured))
-      .catch(() => setAiConfigured(false));
+      .then((res) => {
+        if (active) setGatewayStatus(res);
+      })
+      .catch(() => {
+        if (active) setGatewayStatus(null);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const showToast = (msg: string) => {
@@ -244,20 +248,24 @@ export function ContentRepurposer() {
 
   // Text Handlers
   const loadExampleText = () => {
+    reqSeqRef.current += 1;
+    setBusyText(false);
     setSourceText(SAMPLE_SOURCE_TEXT);
     setVoice("Casual");
     setErrText(null);
   };
 
   const handleRepurposeText = async () => {
-    const trimmed = sourceText.trim();
-    if (!trimmed) {
-      setErrText("Please paste source content, draft, or transcript first.");
+    const validated = validateRepurposerSource(sourceText);
+    if (!validated.ok) {
+      setErrText(validated.error);
       return;
     }
 
+    const seq = ++reqSeqRef.current;
     setBusyText(true);
     setErrText(null);
+    setGenerationIssues([]);
 
     try {
       const input = `Desired Voice/Tone: ${voice}
@@ -271,11 +279,91 @@ ${trimmed.slice(0, 5000)}`;
       const parsed = parseRepurposedText(res.data.text);
       setRepurposed(parsed);
       showToast("Repurposed into 4 channels!");
+      const input = buildRepurposerPromptInput({
+        voice,
+        source: validated.source,
+      });
+
+      const res = await runAiTool({
+        data: {
+          tool: "content-repurposer",
+          input,
+          ...(botToken ? { botToken } : {}),
+        },
+      });
+      if (seq !== reqSeqRef.current) return;
+
+      if (!res.ok) {
+        setRepurposed(EMPTY_REPURPOSED_CHANNELS);
+        setHasGeneratedAttempt(false);
+        setIsMockResult(false);
+        setErrText(formatGatewayError(res.error));
+        return;
+      }
+
+      const parsed = parseRepurposedSections(res.data.text);
+      if (!parsed.hasStructuredHeaders) {
+        setRepurposed(EMPTY_REPURPOSED_CHANNELS);
+        setHasGeneratedAttempt(false);
+        setIsMockResult(false);
+        setErrText(
+          "The AI response did not contain recognizable LinkedIn, X/Twitter, Instagram, and Newsletter section headers. Please try again.",
+        );
+        return;
+      }
+
+      const issues: string[] = [];
+      for (const ch of parsed.missingSections) {
+        issues.push(`Missing ${CHANNEL_LABELS[ch]} section in AI response.`);
+      }
+      for (const ch of parsed.emptySections) {
+        issues.push(`${CHANNEL_LABELS[ch]} section was empty in AI response.`);
+      }
+      for (const ch of parsed.duplicateSections) {
+        issues.push(`Duplicate ${CHANNEL_LABELS[ch]} section detected; kept the first draft.`);
+      }
+
+      const checked = validateRepurposedChannels(parsed.channels);
+      setRepurposed(parsed.channels);
+      setHasGeneratedAttempt(true);
+      setGenerationIssues(issues);
+      setIsMockResult(res.meta.isMock);
+
+      if (!parsed.channels[activeTextChannel]) {
+        const firstPopulated = (["linkedin", "twitter", "instagram", "newsletter"] as const).find(
+          (ch) => Boolean(parsed.channels[ch]),
+        );
+        if (firstPopulated) setActiveTextChannel(firstPopulated);
+      }
+
+      if (issues.length === 0 && checked.allValid) {
+        showToast(res.meta.isMock ? "Generated simulated mock preview!" : "Repurposed into 4 channels!");
+      } else {
+        const readyCount = parsed.foundSections.length - parsed.emptySections.length;
+        showToast(`Generated ${readyCount} of 4 sections — review validation notes.`);
+      }
     } catch (e) {
-      setErrText(errMsg(e));
+      if (seq === reqSeqRef.current) {
+        setRepurposed(EMPTY_REPURPOSED_CHANNELS);
+        setHasGeneratedAttempt(false);
+        setIsMockResult(false);
+        setErrText(errMsg(e));
+      }
+    } finally {
+      if (seq === reqSeqRef.current) {
+        setBusyText(false);
+      }
     }
-    setBusyText(false);
   };
+
+  const sourceCharCount = sourceText.trim().length;
+  const sourceWordCount = countWords(sourceText);
+  const sourceOverLimit = sourceCharCount > REPURPOSER_MAX_SOURCE_CHARS;
+  const hasAnyOutput = Boolean(
+    repurposed.linkedin || repurposed.twitter || repurposed.instagram || repurposed.newsletter,
+  );
+  const showValidationState = hasAnyOutput || hasGeneratedAttempt;
+  const channelValidation = validateRepurposedChannels(repurposed);
 
   // Video Handlers
   const handleStartScan = (sourceTitle?: string) => {
@@ -407,15 +495,7 @@ ${trimmed.slice(0, 5000)}`;
       {/* ─────────────────────────────────────────────────────────────────── */}
       {activeTab === "text" && (
         <div className="grid gap-6">
-          {aiConfigured === false && (
-            <div className="flex items-start gap-3 rounded-2xl border border-[#7895B2]/30 bg-[#7895B2]/10 p-4 text-xs text-[#1F2937]">
-              <AlertCircle className="h-4 w-4 text-[#7895B2] shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold">Live AI Setup: </span>
-                To generate live AI output from your text, set <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">OPENAI_API_KEY</code> (from OpenRouter, or <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">LOVABLE_API_KEY</code>) in <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">.env.local</code>. Click &ldquo;Load Example Draft&rdquo; below to test the workflow.
-              </div>
-            </div>
-          )}
+          <AiStatusBanner status={gatewayStatus} />
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-bold uppercase tracking-wider text-[#000000]">
@@ -433,18 +513,42 @@ ${trimmed.slice(0, 5000)}`;
 
           <div className="grid gap-4 lg:grid-cols-12 items-start">
             <div className="grid gap-4 lg:col-span-5">
-              <Field label="Paste Article, Transcript, or Draft" hint="Paste 100 to 5,000 words to repurpose.">
+              <Field
+                label="Paste Article, Transcript, or Draft"
+                hint={`Paste ${REPURPOSER_MIN_SOURCE_CHARS.toLocaleString()} to ${REPURPOSER_MAX_SOURCE_CHARS.toLocaleString()} characters (~6,000 words max) to repurpose.`}
+              >
                 <textarea
                   rows={8}
+                  aria-label="Paste Article, Transcript, or Draft"
+                  aria-invalid={sourceOverLimit || undefined}
                   className={inputCls}
                   placeholder="Paste your blog article, podcast transcript, meeting notes, or thought-leadership draft..."
                   value={sourceText}
                   onChange={(e) => setSourceText(e.target.value)}
                 />
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-0.5">
+                  <span
+                    data-testid="source-char-counter"
+                    aria-live="polite"
+                    className={
+                      sourceOverLimit
+                        ? "font-semibold text-[#9F2D18]"
+                        : "text-[#4A4740]"
+                    }
+                  >
+                    {sourceCharCount.toLocaleString()} / {REPURPOSER_MAX_SOURCE_CHARS.toLocaleString()} chars · {sourceWordCount.toLocaleString()} word{sourceWordCount === 1 ? "" : "s"}
+                  </span>
+                  {sourceOverLimit && (
+                    <span className="font-semibold text-[#9F2D18]">
+                      Over limit by {(sourceCharCount - REPURPOSER_MAX_SOURCE_CHARS).toLocaleString()} chars
+                    </span>
+                  )}
+                </div>
               </Field>
 
               <Field label="Voice / Tone">
                 <select
+                  aria-label="Voice / Tone"
                   className={inputCls}
                   value={voice}
                   onChange={(e) => setVoice(e.target.value)}
@@ -457,7 +561,14 @@ ${trimmed.slice(0, 5000)}`;
                 </select>
               </Field>
 
-              <Btn onClick={handleRepurposeText} busy={busyText} disabled={busyText || !sourceText.trim()}>
+              {gatewayStatus?.botProtectionRequired && gatewayStatus.turnstileSiteKey && (
+                <TurnstileWidget
+                  siteKey={gatewayStatus.turnstileSiteKey}
+                  onToken={setBotToken}
+                />
+              )}
+
+              <Btn onClick={handleRepurposeText} busy={busyText} disabled={busyText}>
                 <Sparkles className="h-4 w-4 text-[#7895B2]" />
                 <span>{busyText ? "Repurposing across channels…" : "Repurpose Content"}</span>
               </Btn>
@@ -467,7 +578,25 @@ ${trimmed.slice(0, 5000)}`;
 
             {/* Right Column: Multichannel Outputs */}
             <div className="grid gap-4 lg:col-span-7">
-              <div className="flex flex-wrap gap-2 border-b border-[#D6CCB5]/80 pb-2">
+              {generationIssues.length > 0 && (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="rounded-2xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-3 text-xs text-[#9F2D18]"
+                >
+                  <p className="font-bold flex items-center gap-1.5">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Incomplete AI response — valid channels were preserved:</span>
+                  </p>
+                  <ul className="mt-1 list-disc pl-5 space-y-0.5">
+                    {generationIssues.map((issue, idx) => (
+                      <li key={idx}>{issue}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 border-b border-[#D6CCB5]/80 pb-2" role="tablist" aria-label="Repurposed output channels">
                 {(
                   [
                     { id: "linkedin", label: "LinkedIn Post" },
@@ -475,30 +604,67 @@ ${trimmed.slice(0, 5000)}`;
                     { id: "instagram", label: "Instagram Caption" },
                     { id: "newsletter", label: "Newsletter Draft" },
                   ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTextChannel(tab.id)}
-                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                      activeTextChannel === tab.id
-                        ? "bg-[#000000] text-white shadow-xs"
-                        : "border border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:text-[#000000]"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+                ).map((tab) => {
+                  const isTabValid = channelValidation[tab.id].valid;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTextChannel === tab.id}
+                      onClick={() => setActiveTextChannel(tab.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                        activeTextChannel === tab.id
+                          ? "bg-[#000000] text-white shadow-xs"
+                          : "border border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:text-[#000000]"
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      {showValidationState && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                            isTabValid
+                              ? activeTextChannel === tab.id
+                                ? "bg-emerald-500/20 text-emerald-200"
+                                : "bg-emerald-100 text-emerald-800"
+                              : activeTextChannel === tab.id
+                                ? "bg-red-500/25 text-red-100"
+                                : "bg-red-100 text-[#9F2D18]"
+                          }`}
+                        >
+                          {isTabValid ? (
+                            <>
+                              <Check className="h-2.5 w-2.5" aria-hidden="true" />
+                              <span>Valid</span>
+                            </>
+                          ) : (
+                            <>
+                              <AlertCircle className="h-2.5 w-2.5" aria-hidden="true" />
+                              <span>Check</span>
+                            </>
+                          )}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-5 shadow-xs">
-                <div className="flex items-center justify-between pb-3 border-b border-[#D6CCB5]/60 mb-3">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#000000]">
-                    {activeTextChannel === "linkedin" && "LinkedIn Feed Post"}
-                    {activeTextChannel === "twitter" && "5-Part X / Twitter Thread"}
-                    {activeTextChannel === "instagram" && "Instagram Caption & Hashtags"}
-                    {activeTextChannel === "newsletter" && "Email Newsletter Issue"}
-                  </span>
+              <div className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-5 shadow-xs grid gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#D6CCB5]/60">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#000000]">
+                      {activeTextChannel === "linkedin" && "LinkedIn Feed Post"}
+                      {activeTextChannel === "twitter" && "5-Part X / Twitter Thread"}
+                      {activeTextChannel === "instagram" && "Instagram Caption & Hashtags"}
+                      {activeTextChannel === "newsletter" && "Email Newsletter Issue"}
+                    </span>
+                    {isMockResult && repurposed[activeTextChannel] && (
+                      <span className="rounded-full bg-[#7895B2]/20 px-2 py-0.5 text-[10px] font-bold text-[#1F2937]">
+                        Simulated Mock
+                      </span>
+                    )}
+                  </div>
 
                   {repurposed[activeTextChannel] && (
                     <div className="flex items-center gap-2">
@@ -517,13 +683,196 @@ ${trimmed.slice(0, 5000)}`;
                   )}
                 </div>
 
-                {repurposed[activeTextChannel] ? (
-                  <textarea
-                    rows={12}
-                    readOnly
-                    className="w-full rounded-xl border border-[#D6CCB5]/80 bg-white p-3.5 font-sans text-xs sm:text-sm leading-relaxed text-[#1F2937] outline-none"
-                    value={repurposed[activeTextChannel]}
-                  />
+                {showValidationState ? (
+                  <div className="grid gap-3">
+                    <textarea
+                      rows={11}
+                      aria-label={`${CHANNEL_LABELS[activeTextChannel]} output`}
+                      aria-invalid={!channelValidation[activeTextChannel].valid || undefined}
+                      className="w-full rounded-xl border border-[#D6CCB5]/80 bg-white p-3.5 font-sans text-xs sm:text-sm leading-relaxed text-[#1F2937] outline-none focus-visible:border-[#000000] focus-visible:ring-2 focus-visible:ring-[#7895B2]/40"
+                      value={repurposed[activeTextChannel]}
+                      placeholder={`No ${CHANNEL_LABELS[activeTextChannel]} content generated yet. Paste or edit copy here.`}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setRepurposed((prev) => ({
+                          ...prev,
+                          [activeTextChannel]: nextVal,
+                        }));
+                      }}
+                    />
+
+                    {/* Channel-specific live counts & validation feedback */}
+                    {activeTextChannel === "linkedin" && (
+                      <div className="rounded-xl border border-[#D6CCB5]/80 bg-white p-3 text-xs grid gap-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span data-testid="linkedin-char-count" className="font-mono font-semibold text-[#000000]">
+                            {channelValidation.linkedin.characterCount.toLocaleString()} / {PLATFORM_LIMITS.linkedin.maxChars.toLocaleString()} chars
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              channelValidation.linkedin.valid
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-red-100 text-[#9F2D18]"
+                            }`}
+                          >
+                            {channelValidation.linkedin.valid ? "Within LinkedIn limit" : "Requires attention"}
+                          </span>
+                        </div>
+                        {channelValidation.linkedin.errors.map((e, i) => (
+                          <p key={i} role="alert" className="font-medium text-[#9F2D18]">
+                            {e}
+                          </p>
+                        ))}
+                        {channelValidation.linkedin.warnings.map((w, i) => (
+                          <p key={i} className="text-[#4A4740]">
+                            {w}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    {activeTextChannel === "twitter" && (
+                      <div className="rounded-xl border border-[#D6CCB5]/80 bg-white p-3 text-xs grid gap-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span data-testid="x-thread-summary" className="font-mono font-semibold text-[#000000]">
+                            {channelValidation.twitter.tweetCount} / {PLATFORM_LIMITS.twitter.expectedTweets} tweets · max {PLATFORM_LIMITS.twitter.maxTweetChars} weighted chars/tweet
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              channelValidation.twitter.valid
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-red-100 text-[#9F2D18]"
+                            }`}
+                          >
+                            {channelValidation.twitter.valid ? "Valid 5-part thread" : "Thread issues detected"}
+                          </span>
+                        </div>
+
+                        {channelValidation.twitter.errors.length > 0 && (
+                          <div role="alert" className="grid gap-0.5 text-[#9F2D18] font-medium">
+                            {channelValidation.twitter.errors.map((e, i) => (
+                              <p key={i}>{e}</p>
+                            ))}
+                          </div>
+                        )}
+
+                        {channelValidation.twitter.tweets.length > 0 && (
+                          <div className="grid gap-1.5">
+                            {channelValidation.twitter.tweets.map((tweet, idx) => (
+                              <div
+                                key={`${tweet.tweetNumber}-${idx}`}
+                                data-testid="x-tweet-card"
+                                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 ${
+                                  tweet.valid
+                                    ? "border-[#D6CCB5]/70 bg-[#FAF7F0]"
+                                    : "border-[#D95338]/40 bg-[#D95338]/10"
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="font-bold text-[#000000]">
+                                    Tweet {tweet.declaredNumber ?? tweet.tweetNumber}
+                                  </span>
+                                  {tweet.urlCount > 0 && (
+                                    <span className="text-[11px] text-[#4A4740]">
+                                      ({tweet.urlCount} URL · {PLATFORM_LIMITS.twitter.urlTransformedLength} chars each)
+                                    </span>
+                                  )}
+                                  {!tweet.valid && (
+                                    <span className="text-[11px] font-medium text-[#9F2D18] truncate">
+                                      {tweet.errors[0]}
+                                    </span>
+                                  )}
+                                </div>
+                                <span
+                                  className={`font-mono font-semibold ${
+                                    tweet.valid ? "text-[#1F2937]" : "text-[#9F2D18]"
+                                  }`}
+                                >
+                                  {tweet.weightedLength} / {tweet.limit} chars · {tweet.valid ? "Valid" : "Invalid"}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {activeTextChannel === "instagram" && (
+                      <div className="rounded-xl border border-[#D6CCB5]/80 bg-white p-3 text-xs grid gap-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span data-testid="instagram-char-count" className="font-mono font-semibold text-[#000000]">
+                            {channelValidation.instagram.characterCount.toLocaleString()} / {PLATFORM_LIMITS.instagram.maxChars.toLocaleString()} chars · {channelValidation.instagram.hashtagCount} hashtag{channelValidation.instagram.hashtagCount === 1 ? "" : "s"}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              channelValidation.instagram.valid
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-red-100 text-[#9F2D18]"
+                            }`}
+                          >
+                            {channelValidation.instagram.valid ? "Within Instagram limit" : "Requires attention"}
+                          </span>
+                        </div>
+                        {channelValidation.instagram.errors.map((e, i) => (
+                          <p key={i} role="alert" className="font-medium text-[#9F2D18]">
+                            {e}
+                          </p>
+                        ))}
+                        {channelValidation.instagram.warnings.map((w, i) => (
+                          <p key={i} className="text-[#4A4740]">
+                            {w}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    {activeTextChannel === "newsletter" && (
+                      <div className="rounded-xl border border-[#D6CCB5]/80 bg-white p-3 text-xs grid gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-[#000000]">Newsletter Structure &amp; Field Counts</span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              channelValidation.newsletter.valid
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-red-100 text-[#9F2D18]"
+                            }`}
+                          >
+                            {channelValidation.newsletter.valid ? "All fields valid" : "Requires attention"}
+                          </span>
+                        </div>
+                        <div className="grid gap-1.5 sm:grid-cols-3" data-testid="newsletter-field-counts">
+                          <div className="rounded-lg border border-[#D6CCB5]/70 bg-[#FAF7F0] px-2.5 py-1.5">
+                            <div className="font-semibold text-[#000000]">Subject</div>
+                            <div className={channelValidation.newsletter.fieldValid.subject ? "font-mono text-[#1F2937]" : "font-mono text-[#9F2D18]"}>
+                              {channelValidation.newsletter.subjectChars} chars · {channelValidation.newsletter.fieldValid.subject ? "Present" : "Missing"}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#D6CCB5]/70 bg-[#FAF7F0] px-2.5 py-1.5">
+                            <div className="font-semibold text-[#000000]">Preview (&lt; 90)</div>
+                            <div className={channelValidation.newsletter.fieldValid.preview ? "font-mono text-[#1F2937]" : "font-mono text-[#9F2D18]"}>
+                              {channelValidation.newsletter.previewChars} / {PLATFORM_LIMITS.newsletter.maxPreviewChars} chars · {channelValidation.newsletter.fieldValid.preview ? "Valid" : "Invalid"}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#D6CCB5]/70 bg-[#FAF7F0] px-2.5 py-1.5">
+                            <div className="font-semibold text-[#000000]">Body</div>
+                            <div className={channelValidation.newsletter.fieldValid.body ? "font-mono text-[#1F2937]" : "font-mono text-[#9F2D18]"}>
+                              {channelValidation.newsletter.bodyChars.toLocaleString()} chars · {channelValidation.newsletter.bodyWords.toLocaleString()} words
+                            </div>
+                          </div>
+                        </div>
+                        {channelValidation.newsletter.errors.map((e, i) => (
+                          <p key={i} role="alert" className="font-medium text-[#9F2D18]">
+                            {e}
+                          </p>
+                        ))}
+                        {channelValidation.newsletter.warnings.map((w, i) => (
+                          <p key={i} className="text-[#4A4740]">
+                            {w}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center p-12 text-center text-[#4A4740]">
                     <Share2 className="h-8 w-8 text-[#7895B2] mb-3 opacity-60" />

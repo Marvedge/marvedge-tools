@@ -169,6 +169,18 @@ describe("redirect-decision: validatePostOrigin (Amendment A5)", () => {
     const req = new Request("https://marvedge.com/go/abc");
     expect(validatePostOrigin(req)).toBe(false);
   });
+
+  it("handles Origin: null safely using Sec-Fetch-Site: same-origin", () => {
+    const reqSame = new Request("http://localhost:3000/go/abc", {
+      headers: { origin: "null", "sec-fetch-site": "same-origin" },
+    });
+    expect(validatePostOrigin(reqSame)).toBe(true);
+
+    const reqCross = new Request("http://localhost:3000/go/abc", {
+      headers: { origin: "null", "sec-fetch-site": "cross-site" },
+    });
+    expect(validatePostOrigin(reqCross)).toBe(false);
+  });
 });
 
 describe("handleGoPostService (Native POST handler on /go/:code)", () => {

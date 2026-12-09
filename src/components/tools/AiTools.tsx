@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { runAiTool, runTranscribe, checkAiStatus } from "@/lib/ai.functions";
 import type { GatewayStatus } from "@/lib/ai/gateway.server";
+
 import type { TranscriptionTimingSource } from "@/lib/ai/types";
 import {
   extractAudioInBrowser,
@@ -58,6 +59,14 @@ import {
   validateSubtitleCues,
   type SubtitleCue,
 } from "@/lib/ai/subtitles";
+import {
+  buildYoutubePromptInput,
+  parseYoutubeOutput,
+  validateParsedYoutubeOutput,
+  validateYoutubeInput,
+  type YoutubeToneOption,
+  type YoutubeVideoFormat,
+} from "@/lib/ai/youtube";
 import { AiStatusBanner, TurnstileWidget, formatGatewayError } from "./AiGatewayUi";
 import { loadSample, loadScreens } from "@/lib/samples";
 import {
@@ -80,8 +89,10 @@ const errMsg = (e: unknown) =>
 // 1. AI YouTube Title & Description Generator
 // ---------------------------------------------------------------------------
 
-type ToneOption = "Curiosity" | "How-to" | "Listicle" | "Bold & punchy" | "Storytelling";
-type VideoFormat = "long" | "shorts";
+type ToneOption = YoutubeToneOption;
+type VideoFormat = YoutubeVideoFormat;
+
+export { parseYoutubeOutput };
 
 export const SAMPLE_YT_DATA = {
   topic:
@@ -111,60 +122,6 @@ Links & Resources:
 #BudgetMic #YouTubeAudio #MicrophoneReview #ContentCreator #AudioGear`,
 };
 
-export function parseYoutubeOutput(
-  raw: string,
-): { titles: string[]; description: string } {
-  let titles: string[] = [];
-  let description = "";
-
-  if (
-    raw.includes("---TITLES---") &&
-    raw.includes("---DESCRIPTION---")
-  ) {
-    const [titlesPart = "", ...descriptionParts] =
-      raw.split("---DESCRIPTION---");
-
-    titles = titlesPart
-      .replace("---TITLES---", "")
-      .split("\n")
-      .map((line) => line.replace(/^\d+[\.\)]\s*/, "").trim())
-      .filter(Boolean)
-      .slice(0, 5);
-
-    description = descriptionParts.join("---DESCRIPTION---").trim();
-  } else {
-    const lines = raw.split("\n");
-    const titleLines = lines.filter((line) =>
-      /^\s*\d+[\.\)]\s+/.test(line),
-    );
-
-    titles = titleLines
-      .map((line) => line.replace(/^\s*\d+[\.\)]\s*/, "").trim())
-      .filter(Boolean)
-      .slice(0, 5);
-
-    if (titleLines.length >= 3) {
-      const firstDescriptionLine = lines.findIndex((line) =>
-        /^\s*\d+[\.\)]\s+/.test(line),
-      );
-      let lastTitleLine = firstDescriptionLine;
-
-      for (let i = firstDescriptionLine; i < lines.length; i++) {
-        if (/^\s*\d+[\.\)]\s+/.test(lines[i] ?? "")) {
-          lastTitleLine = i;
-        }
-      }
-
-      description = lines
-        .slice(lastTitleLine + 1)
-        .join("\n")
-        .trim();
-    }
-  }
-
-  return { titles, description };
-}
-
 export function YoutubeTitleGenerator() {
   const [topic, setTopic] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -180,12 +137,22 @@ export function YoutubeTitleGenerator() {
   const [toast, setToast] = useState<string | null>(null);
   const [copiedTitleIdx, setCopiedTitleIdx] = useState<number | null>(null);
   const [copiedDesc, setCopiedDesc] = useState(false);
-  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
+  const [botToken, setBotToken] = useState("");
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
+    let active = true;
     checkAiStatus()
-      .then((res) => setAiConfigured(res.configured))
-      .catch(() => setAiConfigured(false));
+      .then((res) => {
+        if (active) setGatewayStatus(res);
+      })
+      .catch(() => {
+        if (active) setGatewayStatus(null);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const showToast = (msg: string) => {
@@ -193,21 +160,37 @@ export function YoutubeTitleGenerator() {
     setTimeout(() => setToast(null), 2400);
   };
 
-  const handleCopyTitle = (text: string, idx: number) => {
-    navigator.clipboard.writeText(text);
-    setCopiedTitleIdx(idx);
-    showToast(`Copied Title #${idx + 1}!`);
-    setTimeout(() => setCopiedTitleIdx(null), 1800);
+  const handleCopyTitle = async (text: string, idx: number) => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API unavailable");
+      }
+      await navigator.clipboard.writeText(text);
+      setCopiedTitleIdx(idx);
+      showToast(`Copied Title #${idx + 1}!`);
+      setTimeout(() => setCopiedTitleIdx(null), 1800);
+    } catch {
+      setErr("Could not copy title to clipboard. Please copy it manually.");
+    }
   };
 
-  const handleCopyDesc = () => {
-    navigator.clipboard.writeText(description);
-    setCopiedDesc(true);
-    showToast("Copied Description to clipboard!");
-    setTimeout(() => setCopiedDesc(false), 1800);
+  const handleCopyDesc = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API unavailable");
+      }
+      await navigator.clipboard.writeText(description);
+      setCopiedDesc(true);
+      showToast("Copied Description to clipboard!");
+      setTimeout(() => setCopiedDesc(false), 1800);
+    } catch {
+      setErr("Could not copy description to clipboard. Please copy it manually.");
+    }
   };
 
   const loadSampleData = () => {
+    reqSeqRef.current += 1;
+    setBusy(false);
     setTopic(SAMPLE_YT_DATA.topic);
     setKeyword(SAMPLE_YT_DATA.keyword);
     setTone(SAMPLE_YT_DATA.tone);
@@ -219,12 +202,17 @@ export function YoutubeTitleGenerator() {
   };
 
   const handleGenerate = async () => {
-    const trimmed = topic.trim();
-    if (!trimmed) {
-      setErr("Please enter a video topic or rough notes first.");
+    const validation = validateYoutubeInput({
+      source: topic,
+      keyword,
+      inputMode: "auto",
+    });
+    if (!validation.ok) {
+      setErr(validation.error);
       return;
     }
 
+    const seq = ++reqSeqRef.current;
     setBusy(true);
     setErr(null);
 
@@ -245,15 +233,47 @@ ${trimmed.slice(0, 1500)}`;
         throw new Error(
           "AI returned incomplete output. Please try generating again.",
         );
+      const input = buildYoutubePromptInput({
+        format,
+        keyword: validation.keyword,
+        tone,
+        source: validation.source,
+        inputMode: validation.inputMode,
+      });
+
+      const res = await runAiTool({
+        data: {
+          tool: "youtube-title-generator",
+          input,
+          ...(botToken ? { botToken } : {}),
+        },
+      });
+      if (seq !== reqSeqRef.current) return;
+
+      if (!res.ok) {
+        setErr(formatGatewayError(res.error));
+        return;
       }
 
-      setTitles(parsed.titles);
-      setDescription(parsed.description);
+      const parsed = parseYoutubeOutput(res.data.text);
+      const checked = validateParsedYoutubeOutput(parsed);
+      if (!checked.ok) {
+        setErr(checked.error);
+        return;
+      }
+
+      setTitles(checked.titles);
+      setDescription(checked.description);
       setIsSample(false);
     } catch (e) {
-      setErr(errMsg(e));
+      if (seq === reqSeqRef.current) {
+        setErr(errMsg(e));
+      }
+    } finally {
+      if (seq === reqSeqRef.current) {
+        setBusy(false);
+      }
     }
-    setBusy(false);
   };
 
   return (
@@ -288,14 +308,13 @@ ${trimmed.slice(0, 1500)}`;
         </button>
       </div>
 
-      {aiConfigured === false && (
-        <div className="flex items-start gap-3 rounded-2xl border border-[#7895B2]/30 bg-[#7895B2]/10 p-4 text-xs text-[#1F2937]">
-          <AlertCircle className="h-4 w-4 text-[#7895B2] shrink-0 mt-0.5" />
-          <div>
-            <span className="font-bold">Live AI Setup: </span>
-            To generate custom results, configure <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">OPENAI_API_KEY</code> (from OpenRouter, or <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">LOVABLE_API_KEY</code>) in your <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">.env.local</code>. Click &ldquo;Load Example&rdquo; above to preview the formatted output instantly.
-          </div>
-        </div>
+      <AiStatusBanner status={gatewayStatus} />
+
+      {gatewayStatus?.botProtectionRequired && gatewayStatus.turnstileSiteKey && (
+        <TurnstileWidget
+          siteKey={gatewayStatus.turnstileSiteKey}
+          onToken={setBotToken}
+        />
       )}
 
       {/* 2-Column Responsive Layout */}
@@ -378,7 +397,7 @@ ${trimmed.slice(0, 1500)}`;
 
           {/* Submit CTA */}
           <div>
-            <Btn onClick={handleGenerate} busy={busy} disabled={busy || !topic.trim()}>
+            <Btn onClick={handleGenerate} busy={busy} disabled={busy}>
               <Sparkles className="h-4 w-4 text-[#7895B2]" />
               <span>{busy ? "Generating High-CTR Assets…" : "Generate Titles & Description"}</span>
             </Btn>
@@ -397,7 +416,7 @@ ${trimmed.slice(0, 1500)}`;
                   <Youtube className="h-3 w-3 text-[#7895B2]" />
                 </span>
                 <span className="text-xs font-bold uppercase tracking-wider text-[#000000]">
-                  5 High-CTR Title Options
+                  {titles.length} High-CTR Title Option{titles.length === 1 ? "" : "s"}
                 </span>
               </div>
               {isSample && (
@@ -742,6 +761,7 @@ export function SubtitleGenerator() {
       const b64 = await fileToBase64(fileForUpload);
       if (seq !== reqSeqRef.current) return;
 
+      const b64 = await fileToBase64(f);
       const res = await runTranscribe({
         data: {
           audio: b64,
@@ -750,6 +770,10 @@ export function SubtitleGenerator() {
           ...(botToken ? { botToken } : {}),
         },
       });
+      if (!res.ok) {
+        throw new Error(res.error.message);
+      }
+      const { text } = res.data;
 
       if (seq !== reqSeqRef.current) return;
       if (!res.ok) {

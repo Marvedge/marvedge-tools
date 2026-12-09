@@ -63,7 +63,8 @@ export function buildGoHtmlCsp(nonce: string, isProd: boolean): string {
     "object-src 'none'",
     "base-uri 'none'",
     "frame-ancestors 'none'",
-    "form-action 'self'",
+    // Allow 302 form-submission redirects from /go/[code] to validated http/https destinations in Chromium
+    "form-action 'self' https: http:",
     ...(isProd ? ["upgrade-insecure-requests"] : []),
     "report-uri /api/security/csp-report",
   ];
