@@ -10,7 +10,21 @@ import {
 import { hashPassword } from "@/lib/links/password";
 import { generateCreatorToken } from "@/lib/links/token";
 
-// In-memory fake database harness
+function toPrismaLinkRow(row: any) {
+  if (!row) return null;
+  return {
+    ...row,
+    passwordHash: row.passwordHash ?? row.password_hash ?? null,
+    expiresAt: row.expiresAt ?? row.expires_at ?? null,
+    targetHost: row.targetHost ?? row.target_host ?? null,
+    creatorTokenHash: row.creatorTokenHash ?? row.creator_token_hash ?? null,
+    createdAt: row.createdAt ?? row.created_at ?? new Date().toISOString(),
+    updatedAt: row.updatedAt ?? row.updated_at ?? new Date().toISOString(),
+    lastClickedAt: row.lastClickedAt ?? row.last_clicked_at ?? null,
+  };
+}
+
+// In-memory fake database harness (Prisma-compatible)
 function createMockDb() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const shortLinks = new Map<string, any>();
@@ -28,97 +42,97 @@ function createMockDb() {
       registeredClicks = [];
     },
 
-    from: (table: string) => {
-      if (table === "short_links") {
-        let selectedFields: string | null = null;
-        let filterCode: string | null = null;
-
-        const query = {
-          select: (fields: string) => {
-            selectedFields = fields;
-            return query;
-          },
-          eq: (col: string, val: string) => {
-            if (col === "code") filterCode = val;
-            return query;
-          },
-          maybeSingle: async () => {
-            if (!filterCode || !shortLinks.has(filterCode)) {
-              return { data: null, error: null };
-            }
-            const row = { ...shortLinks.get(filterCode) };
-            return { data: row, error: null };
-          },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          insert: async (row: any) => {
-            if (shortLinks.has(row.code)) {
-              return { error: { code: "23505", message: "unique violation" } };
-            }
-            shortLinks.set(row.code, {
-              ...row,
-              clicks: 0,
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-              last_clicked_at: null,
-            });
-            return { error: null };
-          },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          update: (updates: any) => {
-            return {
-              eq: async (col: string, val: string) => {
-                if (col === "code" && shortLinks.has(val)) {
-                  const existing = shortLinks.get(val);
-                  shortLinks.set(val, { ...existing, ...updates });
-                  return { error: null };
-                }
-                return { error: null };
-              },
-            };
-          },
+    shortLink: {
+      findUnique: async ({ where }: { where: { code: string } }) => {
+        if (!shortLinks.has(where.code)) return null;
+        return toPrismaLinkRow(shortLinks.get(where.code));
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      create: async ({ data }: { data: any }) => {
+        if (shortLinks.has(data.code)) {
+          throw Object.assign(new Error("unique violation"), { code: "P2002" });
+        }
+        const expiresIso =
+          data.expiresAt instanceof Date
+            ? data.expiresAt.toISOString()
+            : (data.expiresAt ?? null);
+        const stored = {
+          ...data,
+          password_hash: data.passwordHash ?? null,
+          expires_at: expiresIso,
+          target_host: data.targetHost ?? null,
+          creator_token_hash: data.creatorTokenHash ?? null,
+          clicks: 0,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          last_clicked_at: null,
         };
-        return query;
-      }
-
-      if (table === "blocked_domains") {
-        return {
-          select: async () => {
-            return {
-              data: Array.from(blockedDomains).map((domain) => ({ domain })),
-              error: null,
-            };
-          },
-        };
-      }
-
-      throw new Error(`Unexpected table: ${table}`);
+        shortLinks.set(data.code, stored);
+        return toPrismaLinkRow(stored);
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      update: async ({ where, data }: { where: { code: string }; data: any }) => {
+        if (shortLinks.has(where.code)) {
+          const existing = shortLinks.get(where.code);
+          const patch: Record<string, unknown> = { ...data };
+          if ("passwordHash" in data) patch.password_hash = data.passwordHash;
+          if ("expiresAt" in data) {
+            patch.expires_at =
+              data.expiresAt instanceof Date ? data.expiresAt.toISOString() : data.expiresAt;
+          }
+          if ("updatedAt" in data) {
+            patch.updated_at =
+              data.updatedAt instanceof Date ? data.updatedAt.toISOString() : data.updatedAt;
+          }
+          const next = { ...existing, ...patch };
+          shortLinks.set(where.code, next);
+          return toPrismaLinkRow(next);
+        }
+        return null;
+      },
     },
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    rpc: async (fn: string, params: any) => {
-      if (fn === "register_click") {
-        registeredClicks.push(params.p_code);
-        const row = shortLinks.get(params.p_code);
+    blockedDomain: {
+      findMany: async () => Array.from(blockedDomains).map((domain) => ({ domain })),
+    },
+
+    auditLog: {
+      create: async () => ({}),
+    },
+
+    $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join(" ");
+      if (sql.includes("register_click")) {
+        const code = String(values[0]);
+        registeredClicks.push(code);
+        const row = shortLinks.get(code);
         if (row && (row.status === "active" || row.status === "pending_review")) {
           row.clicks = (row.clicks || 0) + 1;
           row.last_clicked_at = new Date().toISOString();
         }
-        return { data: null, error: null };
       }
+      return 1;
+    },
 
-      if (fn === "submit_link_report") {
-        const { p_code, p_reason, p_details, p_reporter_hash } = params;
+    $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join(" ");
+      if (sql.includes("submit_link_report")) {
+        const [p_code, p_reason, p_details, p_reporter_hash] = values as [
+          string,
+          string,
+          string | null,
+          string,
+        ];
         const link = shortLinks.get(p_code);
         if (!link) {
-          return { data: [{ ok: false, already_reported: false, escalated: false }], error: null };
+          return [{ ok: false, already_reported: false, escalated: false }];
         }
 
-        // Deduplication
         const exists = linkReports.some(
           (r) => r.code === p_code && r.reporter_hash === p_reporter_hash,
         );
         if (exists) {
-          return { data: [{ ok: true, already_reported: true, escalated: false }], error: null };
+          return [{ ok: true, already_reported: true, escalated: false }];
         }
 
         linkReports.push({
@@ -129,7 +143,6 @@ function createMockDb() {
           status: "open",
         });
 
-        // Threshold check: 3 verified reports
         const openVerified = linkReports.filter(
           (r) =>
             r.code === p_code && r.status === "open" && !r.reporter_hash.startsWith("unverified:"),
@@ -141,13 +154,9 @@ function createMockDb() {
           escalated = true;
         }
 
-        return {
-          data: [{ ok: true, already_reported: false, escalated }],
-          error: null,
-        };
+        return [{ ok: true, already_reported: false, escalated }];
       }
-
-      throw new Error(`Unexpected RPC: ${fn}`);
+      return [];
     },
   };
 
@@ -267,13 +276,10 @@ describe("links.service: core server functions", () => {
     it("fails closed when blocked_domains query errors", async () => {
       const failingDb = {
         ...mockDb,
-        from: (table: string) => {
-          if (table === "blocked_domains") {
-            return {
-              select: () => Promise.resolve({ data: null, error: { message: "db_down" } }),
-            };
-          }
-          return mockDb.from(table);
+        blockedDomain: {
+          findMany: async () => {
+            throw new Error("db_down");
+          },
         },
       };
       const res = await createShortLinkService(

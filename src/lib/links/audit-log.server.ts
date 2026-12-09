@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHmac, randomUUID } from "node:crypto";
-import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { getPrismaClient } from "@/lib/db/prisma.server";
 import { verifyCronAuth } from "./blocklist-sync.server";
 
 export type LogLevel = "info" | "warn" | "error";
@@ -183,15 +183,17 @@ export async function recordAuditEvent(
   );
 
   try {
-    const client = db ?? getSupabaseAdmin();
-    await client.from("audit_log").insert({
-      actor_type: input.actorType,
-      actor_id_hash: input.actorIdHash ? sanitizeLogString(input.actorIdHash).slice(0, 128) : null,
-      event_type: sanitizeLogString(input.eventType).slice(0, 100),
-      link_id: input.linkId ? sanitizeLogString(input.linkId).slice(0, 40) : null,
-      request_id: sanitizeLogString(requestId).slice(0, 128),
-      ip_hash: input.ipHash ? sanitizeLogString(input.ipHash).slice(0, 128) : null,
-      metadata: safeMeta,
+    const client = db ?? getPrismaClient();
+    await client.auditLog.create({
+      data: {
+        actorType: input.actorType,
+        actorIdHash: input.actorIdHash ? sanitizeLogString(input.actorIdHash).slice(0, 128) : null,
+        eventType: sanitizeLogString(input.eventType).slice(0, 100),
+        linkId: input.linkId ? sanitizeLogString(input.linkId).slice(0, 40) : null,
+        requestId: sanitizeLogString(requestId).slice(0, 128),
+        ipHash: input.ipHash ? sanitizeLogString(input.ipHash).slice(0, 128) : null,
+        metadata: safeMeta,
+      },
     });
   } catch {
     // Never break request path or leak DB errors
@@ -216,45 +218,45 @@ export async function runRetentionCleanupService(opts?: {
   retentionDays?: number;
   batchSize?: number;
 }): Promise<RetentionCleanupResult> {
-  const db = opts?.db ?? getSupabaseAdmin();
+  const db = opts?.db ?? getPrismaClient();
   const retentionDays =
     opts?.retentionDays ??
     Math.max(7, parseInt(process.env["AUDIT_RETENTION_DAYS"] || "90", 10) || 90);
   const batchSize = opts?.batchSize ?? 1000;
-  const cutoffIso = new Date(Date.now() - retentionDays * 86_400_000).toISOString();
+  const cutoffDate = new Date(Date.now() - retentionDays * 86_400_000);
 
   let rateLimitsDeleted = 0;
   try {
-    const { data } = await db.rpc("cleanup_rate_limits_batch", {
-      p_batch_size: batchSize,
-      p_retention_hours: 2,
-    });
-    if (typeof data === "number") rateLimitsDeleted = data;
+    const rows = (await db.$queryRaw`
+      SELECT public.cleanup_rate_limits_batch(${batchSize}::int, 2::int) AS deleted
+    `) as Array<{ deleted: number | bigint }> | undefined;
+    const deleted = Number(rows?.[0]?.deleted ?? 0);
+    if (Number.isFinite(deleted)) rateLimitsDeleted = deleted;
   } catch {
     // Non-fatal
   }
 
   let reportsPurged = 0;
   try {
-    const { data: purged } = await db
-      .from("abuse_reports")
-      .delete()
-      .in("status", ["actioned", "rejected", "duplicate"])
-      .lt("created_at", cutoffIso)
-      .select("id");
-    if (Array.isArray(purged)) reportsPurged = purged.length;
+    const purged = await db.abuseReport.deleteMany({
+      where: {
+        status: { in: ["actioned", "rejected", "duplicate"] },
+        createdAt: { lt: cutoffDate },
+      },
+    });
+    if (typeof purged?.count === "number") reportsPurged = purged.count;
   } catch {
     // Non-fatal
   }
 
   let syncRunsPurged = 0;
   try {
-    const { data: purgedRuns } = await db
-      .from("blocklist_sync_runs")
-      .delete()
-      .lt("started_at", cutoffIso)
-      .select("id");
-    if (Array.isArray(purgedRuns)) syncRunsPurged = purgedRuns.length;
+    const purgedRuns = await db.blocklistSyncRun.deleteMany({
+      where: {
+        startedAt: { lt: cutoffDate },
+      },
+    });
+    if (typeof purgedRuns?.count === "number") syncRunsPurged = purgedRuns.count;
   } catch {
     // Non-fatal
   }

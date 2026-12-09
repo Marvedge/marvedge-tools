@@ -115,41 +115,19 @@ describe("audit-log: redaction, log injection, IP hashing, and retention", () =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const insertedAudit: any[] = [];
     const mockDb = {
-      rpc: async (fn: string) => {
-        if (fn === "cleanup_rate_limits_batch") return { data: 42, error: null };
-        return { data: null, error: null };
+      $queryRaw: async () => [{ deleted: 42 }],
+      abuseReport: {
+        deleteMany: async () => ({ count: 2 }),
       },
-      from: (table: string) => {
-        if (table === "abuse_reports") {
-          return {
-            delete: () => ({
-              in: () => ({
-                lt: () => ({
-                  select: async () => ({ data: [{ id: "r1" }, { id: "r2" }], error: null }),
-                }),
-              }),
-            }),
-          };
-        }
-        if (table === "blocklist_sync_runs") {
-          return {
-            delete: () => ({
-              lt: () => ({
-                select: async () => ({ data: [{ id: "s1" }], error: null }),
-              }),
-            }),
-          };
-        }
-        if (table === "audit_log") {
-          return {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            insert: async (row: any) => {
-              insertedAudit.push(row);
-              return { error: null };
-            },
-          };
-        }
-        throw new Error(`Unexpected table: ${table}`);
+      blocklistSyncRun: {
+        deleteMany: async () => ({ count: 1 }),
+      },
+      auditLog: {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        create: async ({ data }: { data: any }) => {
+          insertedAudit.push(data);
+          return data;
+        },
       },
     };
 
@@ -162,6 +140,6 @@ describe("audit-log: redaction, log injection, IP hashing, and retention", () =>
       retentionDays: 90,
     });
     expect(insertedAudit).toHaveLength(1);
-    expect(insertedAudit[0].event_type).toBe("retention.cleanup");
+    expect(insertedAudit[0].eventType).toBe("retention.cleanup");
   });
 });
