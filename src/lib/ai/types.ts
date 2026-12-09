@@ -4,6 +4,21 @@
 
 export type AiOperation = "text" | "transcription" | "speech";
 
+export type TranscriptionTimingSource = "provider" | "estimated";
+
+export interface TranscriptionSegment {
+  start: number;
+  end: number;
+  text: string;
+  speaker?: string;
+}
+
+export interface AiTranscriptionResult {
+  text: string;
+  timingSource: TranscriptionTimingSource;
+  segments?: TranscriptionSegment[];
+}
+
 export type AiProviderName = "openai" | "lovable" | "gemini" | "mock";
 
 export type AiOutcome =
@@ -109,6 +124,8 @@ export interface AdapterTranscriptionResponse {
   text: string;
   model: string;
   usage: AiUsageMetrics;
+  timingSource?: TranscriptionTimingSource;
+  segments?: TranscriptionSegment[];
   isMock?: boolean;
 }
 

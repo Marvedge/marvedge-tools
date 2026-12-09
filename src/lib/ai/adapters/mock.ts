@@ -148,6 +148,7 @@ Marvedge Tools Preview`;
       return {
         text,
         model: MOCK_MODEL_ID,
+        timingSource: "estimated",
         isMock: true,
         usage: {
           audioSeconds: Math.max(1, Math.round(req.audioBytes.byteLength / 16_000)),
