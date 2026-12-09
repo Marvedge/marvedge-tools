@@ -386,7 +386,7 @@ function CreatorLinkCard({
   return (
     <article
       aria-label={`Short link ${item.code}`}
-      className="rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-5 shadow-xs transition-shadow hover:shadow-md"
+      className="min-w-0 rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-4 shadow-xs transition-shadow hover:shadow-md sm:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
@@ -395,7 +395,7 @@ function CreatorLinkCard({
               href={shortUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-mono text-sm font-semibold text-[#000000] underline decoration-[#D6CCB5] underline-offset-4 hover:decoration-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+              className="inline-flex items-center gap-1 break-all font-mono text-sm font-semibold text-[#000000] underline decoration-[#D6CCB5] underline-offset-4 hover:decoration-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
             >
               /go/{item.code}
               <ExternalLink className="h-3 w-3 text-[#537190]" aria-hidden="true" />

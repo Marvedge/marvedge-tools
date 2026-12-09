@@ -203,7 +203,7 @@ export function ErrorNote({ msg }: { msg: string | null }) {
 
 export function Panel({ children }: { children: ReactNode }) {
   return (
-    <div className="grid gap-6 rounded-3xl border border-[#D6CCB5] bg-[#FFFFFF] p-6 shadow-[0_18px_40px_-28px_rgba(0,0,0,0.18)] md:p-8">
+    <div className="grid min-w-0 grid-cols-1 gap-6 rounded-3xl border border-[#D6CCB5] bg-[#FFFFFF] p-4 shadow-[0_18px_40px_-28px_rgba(0,0,0,0.18)] sm:p-6 md:p-8">
       {children}
     </div>
   );
