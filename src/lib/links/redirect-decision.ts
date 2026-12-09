@@ -108,7 +108,15 @@ export function decideRedirect(ctx: RedirectDecisionContext): RedirectDecision {
 export function validatePostOrigin(req: Request, publicSiteUrl?: string): boolean {
   const origin = req.headers.get("origin");
   const host = req.headers.get("host");
+  const forwardedHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
   const secFetchSite = req.headers.get("sec-fetch-site");
+
+  let reqUrlHost: string | null = null;
+  try {
+    reqUrlHost = new URL(req.url).host.toLowerCase();
+  } catch {
+    reqUrlHost = null;
+  }
 
   let publicHost: string | null = null;
   if (publicSiteUrl) {
@@ -119,16 +127,22 @@ export function validatePostOrigin(req: Request, publicSiteUrl?: string): boolea
     }
   }
 
-  // 1. Check Origin header
-  if (origin) {
+  // 1. Check Origin header (skipping literal "null" so Sec-Fetch-Site: same-origin can verify)
+  if (origin && origin !== "null") {
     try {
       const originHost = new URL(origin).host.toLowerCase();
       if (host && originHost === host.toLowerCase()) return true;
+      if (forwardedHost && originHost === forwardedHost.toLowerCase()) return true;
+      if (reqUrlHost && originHost === reqUrlHost) return true;
       if (publicHost && originHost === publicHost) return true;
       return false;
     } catch {
       return false;
     }
+  }
+
+  if (origin === "null") {
+    return secFetchSite === "same-origin";
   }
 
   // 2. Fall back to Sec-Fetch-Site
