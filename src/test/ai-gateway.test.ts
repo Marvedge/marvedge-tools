@@ -6,6 +6,13 @@ import { GET as aiGetRoute, POST as aiPostRoute } from "../../app/api/ai/route";
 import { createGeminiAdapter } from "@/lib/ai/adapters/gemini";
 import { createMockAiAdapter } from "@/lib/ai/adapters/mock";
 import { createOpenAiCompatibleAdapter } from "@/lib/ai/adapters/openai-compatible";
+import {
+  checkAndEmitSpendAlerts,
+  createSpendAlertDeduper,
+  evaluateSpendAlertStatus,
+  resetSpendAlertDedupeForTests,
+  type SpendAlertEvent,
+} from "@/lib/ai/alerts.server";
 import { sanitizeErrorMessage } from "@/lib/ai/errors";
 import {
   executeAiSpeech,
@@ -70,7 +77,9 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
     delete process.env["AI_MOCK_MODE"];
     delete process.env["AI_GATEWAY_MODE"];
     delete process.env["AI_PROVIDER"];
+    delete process.env["AI_SPEND_ALERT_WARNING_PCT"];
     process.env["IP_HASH_SALT"] = "test_salt_32_characters_minimum_length_ok";
+    resetSpendAlertDedupeForTests();
   });
 
   afterEach(() => {
@@ -1365,6 +1374,7 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
         "NEXT_PUBLIC_TURNSTILE_SITE_KEY",
         "TURNSTILE_SITE_KEY",
         "AI_DAILY_SPEND_CAP_USD",
+        "AI_SPEND_ALERT_WARNING_PCT",
         "AI_RATE_LIMIT_VISITOR_PER_MIN",
         "AI_RATE_LIMIT_VISITOR_PER_HOUR",
         "AI_RATE_LIMIT_IP_PER_MIN",
@@ -1408,6 +1418,636 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       const prodReady = evaluateEnvKeys(keys, "production");
       expect(prodReady.ok).toBe(true);
       expect(prodReady.missingProductionRequirements).toEqual([]);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 9. Task 5 Phase 3 — Abuse & Spam Regression Suite
+  // -------------------------------------------------------------------------
+  describe("Abuse & spam hardening regressions", () => {
+    it("rejects malformed JSON, non-object bodies, unsupported operations, and oversized text via POST /api/ai", async () => {
+      process.env["AI_MOCK_MODE"] = "true";
+
+      const badJsonReq = new Request("https://tools.marvedge.com/api/ai", {
+        method: "POST",
+        headers: {
+          host: "tools.marvedge.com",
+          origin: "https://tools.marvedge.com",
+          "content-type": "application/json",
+        },
+        body: "{not-valid-json",
+      });
+      const badJsonRes = await aiPostRoute(badJsonReq);
+      expect(badJsonRes.status).toBe(400);
+      expect((await badJsonRes.json()).error.code).toBe("validation_error");
+
+      const nonObjectReq = new Request("https://tools.marvedge.com/api/ai", {
+        method: "POST",
+        headers: {
+          host: "tools.marvedge.com",
+          origin: "https://tools.marvedge.com",
+        },
+        body: "null",
+      });
+      expect((await aiPostRoute(nonObjectReq)).status).toBe(400);
+
+      const unsupportedOpRes = await aiPostRoute(
+        makeReq({ "x-nf-client-connection-ip": "203.0.113.150" }, { operation: "image_gen" }),
+      );
+      expect(unsupportedOpRes.status).toBe(400);
+      expect((await unsupportedOpRes.json()).error.code).toBe("unsupported_operation");
+
+      const oversizedRes = await aiPostRoute(
+        makeReq(
+          { "x-nf-client-connection-ip": "203.0.113.151" },
+          {
+            operation: "text",
+            tool: "youtube-title-generator",
+            input: "x".repeat(40_005),
+          },
+        ),
+      );
+      expect(oversizedRes.status).toBe(413);
+      expect((await oversizedRes.json()).error.code).toBe("payload_too_large");
+    });
+
+    it("handles Turnstile network failures and timeouts by failing closed with 403", async () => {
+      process.env["AI_MOCK_MODE"] = "true";
+      process.env["TURNSTILE_SECRET_KEY"] = "turnstile-secret-test";
+      const store = createInMemoryAccountingStore();
+
+      const errorFetch = vi.fn().mockRejectedValue(new Error("Turnstile upstream socket hang up"));
+      const req1 = makeReq({ "x-nf-client-connection-ip": "203.0.113.152" });
+      const res1 = await executeAiText(
+        { tool: "youtube-title-generator", input: "Turnstile net fail", botToken: "tok-1" },
+        { req: req1, store, fetchFn: errorFetch as unknown as typeof fetch },
+      );
+      expect(res1.response.ok).toBe(false);
+      if (!res1.response.ok) {
+        expect(res1.response.error.code).toBe("bot_blocked");
+        expect(res1.response.error.status).toBe(403);
+      }
+
+      const http502Fetch = vi.fn().mockResolvedValue(new Response("Bad Gateway", { status: 502 }));
+      const req2 = makeReq({ "x-nf-client-connection-ip": "203.0.113.153" });
+      const res2 = await executeAiText(
+        { tool: "youtube-title-generator", input: "Turnstile 502 fail", botToken: "tok-2" },
+        { req: req2, store, fetchFn: http502Fetch as unknown as typeof fetch },
+      );
+      expect(res2.response.ok).toBe(false);
+      if (!res2.response.ok) {
+        expect(res2.response.error.code).toBe("bot_blocked");
+        expect(res2.response.error.status).toBe(403);
+      }
+    });
+
+    it("enforces concurrent rate-limit bursts with Retry-After headers without double-billing", async () => {
+      process.env["OPENAI_API_KEY"] = "sk-live-test";
+      process.env["AI_RATE_LIMIT_VISITOR_PER_MIN"] = "2";
+      process.env["AI_RATE_LIMIT_IP_PER_MIN"] = "20";
+      process.env["AI_RATE_LIMIT_COOKIELESS_PER_MIN"] = "20";
+      const store = createInMemoryAccountingStore();
+      const issued = issueVisitorCookie();
+      const cookie = issued.setCookieHeader.split(";")[0]!;
+
+      const okAdapter = {
+        provider: "openai" as const,
+        supports: () => true,
+        generateText: vi.fn().mockResolvedValue({
+          text: "ok",
+          model: "gpt-4o-mini",
+          usage: { inputTokens: 100, outputTokens: 100, usageSource: "provider_reported" as const },
+        }),
+        transcribeAudio: vi.fn(),
+        generateSpeech: vi.fn(),
+      };
+
+      const burstResults = await Promise.all(
+        Array.from({ length: 5 }, (_, idx) =>
+          executeAiText(
+            { tool: "youtube-title-generator", input: `Burst test prompt ${idx}` },
+            {
+              req: makeReq({ "x-nf-client-connection-ip": "203.0.113.154", cookie }),
+              store,
+              adapter: okAdapter,
+            },
+          ),
+        ),
+      );
+
+      const allowed = burstResults.filter((r) => r.response.ok);
+      const blocked = burstResults.filter((r) => !r.response.ok);
+      expect(allowed).toHaveLength(2);
+      expect(blocked).toHaveLength(3);
+      expect(okAdapter.generateText).toHaveBeenCalledTimes(2);
+      for (const b of blocked) {
+        if (!b.response.ok) {
+          expect(b.response.error.code).toBe("rate_limited");
+          expect(b.response.error.status).toBe(429);
+          expect(b.response.error.retryAfter).toBeGreaterThan(0);
+        }
+      }
+
+      // Check HTTP /api/ai propagates Retry-After header when rate-limited
+      process.env["AI_MOCK_MODE"] = "true";
+      process.env["AI_RATE_LIMIT_COOKIELESS_PER_MIN"] = "1";
+      const httpIp = "203.0.113.155";
+      const firstHttp = await aiPostRoute(
+        makeReq(
+          { "x-nf-client-connection-ip": httpIp },
+          { operation: "text", tool: "youtube-title-generator", input: "First HTTP test request" },
+        ),
+      );
+      expect(firstHttp.status).toBe(200);
+      const secondHttp = await aiPostRoute(
+        makeReq(
+          { "x-nf-client-connection-ip": httpIp },
+          { operation: "text", tool: "youtube-title-generator", input: "Second HTTP test request" },
+        ),
+      );
+      expect(secondHttp.status).toBe(429);
+      expect(Number(secondHttp.headers.get("retry-after"))).toBeGreaterThan(0);
+    });
+
+    it("rejects tampered cookies, repeated automation UAs, and invalid hourly bursts in strict prod", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      process.env["OPENAI_API_KEY"] = "sk-prod-test";
+      process.env["DATABASE_URL"] = "postgresql://user:pass@ep-host.neon.tech/neondb?sslmode=require";
+      process.env["PUBLIC_SITE_URL"] = "https://tools.marvedge.com";
+
+      const issued = issueVisitorCookie();
+      const tamperedCookie = `${issued.cookieValue.slice(0, -4)}dead`;
+      expect(verifyVisitorCookieValue(tamperedCookie)).toBeNull();
+
+      // Headless automation UA in origin-only production mode
+      const botRes = await executeAiText(
+        { tool: "youtube-title-generator", input: "Scraper request" },
+        {
+          req: makeReq({
+            "x-nf-client-connection-ip": "203.0.113.156",
+            "user-agent": "python-requests/2.31.0",
+          }),
+          store: createInMemoryAccountingStore(),
+        },
+      );
+      expect(botRes.response.ok).toBe(false);
+      if (!botRes.response.ok) {
+        expect(botRes.response.error.code).toBe("bot_blocked");
+        expect(botRes.response.error.status).toBe(403);
+      }
+
+      // Hourly visitor limit boundary with non-strict mode reset
+      vi.stubEnv("NODE_ENV", "test");
+      process.env["AI_MOCK_MODE"] = "true";
+      process.env["AI_RATE_LIMIT_VISITOR_PER_MIN"] = "50";
+      process.env["AI_RATE_LIMIT_VISITOR_PER_HOUR"] = "2";
+      const store = createInMemoryAccountingStore();
+      const cookie = issued.setCookieHeader.split(";")[0]!;
+      const hourlyReq = () => makeReq({ "x-nf-client-connection-ip": "203.0.113.157", cookie });
+
+      expect(
+        (await executeAiText({ tool: "youtube-title-generator", input: "h1 note" }, { req: hourlyReq(), store }))
+          .response.ok,
+      ).toBe(true);
+      expect(
+        (await executeAiText({ tool: "youtube-title-generator", input: "h2 note" }, { req: hourlyReq(), store }))
+          .response.ok,
+      ).toBe(true);
+      const third = await executeAiText(
+        { tool: "youtube-title-generator", input: "h3 note" },
+        { req: hourlyReq(), store },
+      );
+      expect(third.response.ok).toBe(false);
+      if (!third.response.ok) {
+        expect(third.response.error.code).toBe("rate_limited");
+        expect(third.response.error.message).toContain("Hourly visitor AI limit");
+      }
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 10. Task 5 Phase 4 — Spend Alerts & UTC-Day Deduplication
+  // -------------------------------------------------------------------------
+  describe("Spend alerts, threshold boundaries, and UTC-day deduplication", () => {
+    it("evaluates ok/warning/critical levels accurately at threshold boundaries without leaking PII", () => {
+      process.env["AI_SPEND_ALERT_WARNING_PCT"] = "80";
+
+      const below = evaluateSpendAlertStatus({
+        day: "2026-12-08",
+        spentMicrousd: 3_999_999,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+      });
+      expect(below.level).toBe("ok");
+      expect(below.triggeredThresholdsPct).toEqual([]);
+
+      const exact80 = evaluateSpendAlertStatus({
+        day: "2026-12-08",
+        spentMicrousd: 4_000_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+      });
+      expect(exact80.level).toBe("warning");
+      expect(exact80.triggeredThresholdsPct).toEqual([80]);
+
+      const exact100 = evaluateSpendAlertStatus({
+        day: "2026-12-08",
+        spentMicrousd: 5_000_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+      });
+      expect(exact100.level).toBe("critical");
+
+      const deduper = createSpendAlertDeduper();
+      const alerts: SpendAlertEvent[] = [];
+      checkAndEmitSpendAlerts({
+        day: "2026-12-08",
+        spentMicrousd: 4_100_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+        deduper,
+        onAlert: (ev) => alerts.push(ev),
+      });
+      // Repeated check on same UTC day must deduplicate
+      checkAndEmitSpendAlerts({
+        day: "2026-12-08",
+        spentMicrousd: 4_200_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+        deduper,
+        onAlert: (ev) => alerts.push(ev),
+      });
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]?.severity).toBe("warning");
+      expect(alerts[0]?.thresholdPct).toBe(80);
+
+      // New UTC day emits cleanly again
+      checkAndEmitSpendAlerts({
+        day: "2026-12-09",
+        spentMicrousd: 4_100_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+        deduper,
+        onAlert: (ev) => alerts.push(ev),
+      });
+      expect(alerts).toHaveLength(2);
+      expect(alerts[1]?.day).toBe("2026-12-09");
+      expect(JSON.stringify(alerts)).not.toMatch(/visitorHash|ipHash|prompt|apiKey/i);
+    });
+
+    it("emits deduplicated warning and critical cap alerts through concurrent live gateway calls", async () => {
+      process.env["OPENAI_API_KEY"] = "sk-live-test";
+      process.env["AI_DAILY_SPEND_CAP_USD"] = "0.0020"; // 2000 microusd
+      process.env["AI_SPEND_ALERT_WARNING_PCT"] = "50";
+      process.env["AI_RATE_LIMIT_VISITOR_PER_MIN"] = "50";
+      process.env["AI_RATE_LIMIT_IP_PER_MIN"] = "50";
+      process.env["AI_RATE_LIMIT_COOKIELESS_PER_MIN"] = "50";
+
+      const store = createInMemoryAccountingStore();
+      const deduper = createSpendAlertDeduper();
+      const emittedAlerts: SpendAlertEvent[] = [];
+
+      // Each request settles 1050 microusd (1000 input + 1500 output = 150 + 900 = 1050)
+      // Req 1: 1050 / 2000 (52.5% -> warning 50%)
+      // Req 2: 1050 + 1050 > 2000 -> reserveBudget rejected -> critical budget_exceeded
+      const adapter = {
+        provider: "openai" as const,
+        supports: () => true,
+        generateText: vi.fn().mockResolvedValue({
+          text: "Alert trigger test response",
+          model: "gpt-4o-mini",
+          usage: { inputTokens: 1000, outputTokens: 1500, usageSource: "provider_reported" as const },
+        }),
+        transcribeAudio: vi.fn(),
+        generateSpeech: vi.fn(),
+      };
+
+      const fixedDayNow = () => new Date("2026-12-08T10:00:00.000Z");
+      await Promise.all(
+        Array.from({ length: 4 }, (_, idx) =>
+          executeAiText(
+            { tool: "youtube-title-generator", input: `Spend alert req ${idx}` },
+            {
+              req: makeReq({ "x-nf-client-connection-ip": `203.0.113.${170 + idx}` }),
+              store,
+              adapter,
+              now: fixedDayNow,
+              alertDeduper: deduper,
+              onSpendAlert: (ev) => emittedAlerts.push(ev),
+            },
+          ),
+        ),
+      );
+
+      const warnings = emittedAlerts.filter((e) => e.severity === "warning");
+      const criticals = emittedAlerts.filter((e) => e.severity === "critical");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.thresholdPct).toBe(50);
+      expect(criticals).toHaveLength(1);
+      expect(criticals[0]?.reason).toBe("budget_exceeded");
+    });
+
+    it("handles zero cap without spurious warnings, alerts on reservation, and stays best-effort on alert throws", async () => {
+      // 1. Zero cap with budgetExceeded emits critical only (no warning threshold_approaching for $0 spent)
+      const zeroAlerts: SpendAlertEvent[] = [];
+      const zeroOut = checkAndEmitSpendAlerts({
+        day: "2026-12-08",
+        spentMicrousd: 0,
+        reservedMicrousd: 0,
+        capMicrousd: 0,
+        budgetExceeded: true,
+        deduper: createSpendAlertDeduper(),
+        onAlert: (ev) => zeroAlerts.push(ev),
+      });
+      expect(zeroOut.status.level).toBe("critical");
+      expect(zeroOut.status.triggeredThresholdsPct).toEqual([]);
+      expect(zeroAlerts).toHaveLength(1);
+      expect(zeroAlerts[0]?.severity).toBe("critical");
+      expect(zeroAlerts[0]?.reason).toBe("budget_exceeded");
+
+      // 2. Reservation crosses 80% before provider returns, and alert callback throws never break AI response
+      process.env["OPENAI_API_KEY"] = "sk-live-test";
+      process.env["AI_DAILY_SPEND_CAP_USD"] = "0.0015"; // 1500 microusd (reservation 1254 >= 80%)
+      process.env["AI_SPEND_ALERT_WARNING_PCT"] = "80";
+
+      const store = createInMemoryAccountingStore();
+      const deduper = createSpendAlertDeduper();
+      const phases: string[] = [];
+      let alertedDuringCall = false;
+
+      const slowAdapter = {
+        provider: "openai" as const,
+        supports: () => true,
+        generateText: vi.fn().mockImplementation(async () => {
+          phases.push(`provider_called:alerted=${alertedDuringCall}`);
+          return {
+            text: "Primary AI output preserved",
+            model: "gpt-4o-mini",
+            usage: { inputTokens: 100, outputTokens: 100, usageSource: "provider_reported" as const },
+          };
+        }),
+        transcribeAudio: vi.fn(),
+        generateSpeech: vi.fn(),
+      };
+
+      const res = await executeAiText(
+        { tool: "youtube-title-generator", input: "Reservation alert test" },
+        {
+          req: makeReq({ "x-nf-client-connection-ip": "203.0.113.178" }),
+          store,
+          adapter: slowAdapter,
+          alertDeduper: deduper,
+          onSpendAlert: (ev) => {
+            if (ev.severity === "warning") {
+              alertedDuringCall = true;
+              throw new Error("Simulated alert webhook failure");
+            }
+          },
+        },
+      );
+
+      expect(res.response.ok).toBe(true);
+      expect(phases).toEqual(["provider_called:alerted=true"]);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 11. Task 5 Phase 5 — Provider Failure Handling Matrix
+  // -------------------------------------------------------------------------
+  describe("Provider failure handling & accounting safety", () => {
+    it("sanitizes OpenAI & Gemini HTTP 429, 5xx, and network errors and releases reservation to $0", async () => {
+      process.env["OPENAI_API_KEY"] = "sk-secret-never-leak-key";
+      const store = createInMemoryAccountingStore();
+
+      // OpenAI HTTP 429 with Retry-After
+      const openai429 = createOpenAiCompatibleAdapter({
+        provider: "openai",
+        apiKey: "sk-secret-never-leak-key",
+        baseUrl: "https://api.openai.com/v1",
+        textModel: "gpt-4o-mini",
+        transcriptionModel: "whisper-1",
+        speechModel: "gpt-4o-mini-tts",
+        fetchFn: vi.fn().mockResolvedValue(
+          new Response(JSON.stringify({ error: { message: "Bearer sk-secret-never-leak-key limit" } }), {
+            status: 429,
+            headers: { "retry-after": "45" },
+          }),
+        ) as unknown as typeof fetch,
+      });
+
+      const res429 = await executeAiText(
+        { tool: "youtube-title-generator", input: "429 test input" },
+        { req: makeReq({ "x-nf-client-connection-ip": "203.0.113.180" }), store, adapter: openai429 },
+      );
+      expect(res429.response.ok).toBe(false);
+      if (!res429.response.ok) {
+        expect(res429.response.error.code).toBe("rate_limited");
+        expect(res429.response.error.status).toBe(429);
+        expect(res429.response.error.retryAfter).toBe(45);
+        expect(res429.response.error.message).not.toContain("sk-secret");
+      }
+
+      // Gemini HTTP 503 with secret-like error body -> redacted, 502 provider_error
+      const gemini503 = createGeminiAdapter({
+        apiKey: "AIzaSecretLeakValue123456",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+        textModel: "gemini-2.5-flash",
+        transcriptionModel: "gemini-2.5-flash",
+        speechModel: "gemini-3.8-flash-tts",
+        fetchFn: vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              error: { message: "Upstream error with AIzaSecretLeakValue123456 token" },
+            }),
+            { status: 503 },
+          ),
+        ) as unknown as typeof fetch,
+      });
+
+      const res503 = await executeAiText(
+        { tool: "youtube-title-generator", input: "Gemini 503 test" },
+        { req: makeReq({ "x-nf-client-connection-ip": "203.0.113.181" }), store, adapter: gemini503 },
+      );
+      expect(res503.response.ok).toBe(false);
+      if (!res503.response.ok) {
+        expect(res503.response.error.code).toBe("provider_error");
+        expect(res503.response.error.status).toBe(502);
+        expect(res503.response.error.message).not.toContain("AIzaSecretLeakValue123456");
+        expect(res503.response.error.message).toContain("[REDACTED]");
+      }
+
+      // Network failure before response (billedUncertain = false -> $0 settled)
+      const netFail = createOpenAiCompatibleAdapter({
+        provider: "openai",
+        apiKey: "sk-secret-never-leak-key",
+        baseUrl: "https://api.openai.com/v1",
+        textModel: "gpt-4o-mini",
+        transcriptionModel: "whisper-1",
+        speechModel: "gpt-4o-mini-tts",
+        fetchFn: vi.fn().mockRejectedValue(new TypeError("ECONNREFUSED")) as unknown as typeof fetch,
+      });
+
+      const resNet = await executeAiText(
+        { tool: "youtube-title-generator", input: "Network fail test" },
+        { req: makeReq({ "x-nf-client-connection-ip": "203.0.113.182" }), store, adapter: netFail },
+      );
+      expect(resNet.response.ok).toBe(false);
+      const today = new Date().toISOString().slice(0, 10);
+      expect(store._budgets.get(today)?.spent).toBe(0);
+      expect(store._budgets.get(today)?.reserved).toBe(0);
+    });
+
+    it("preserves primary provider error when both settlement AND logUsage fail, and never double-releases", async () => {
+      process.env["OPENAI_API_KEY"] = "sk-live-test";
+      const settleSpy = vi.fn().mockRejectedValue(new Error("settle db offline"));
+      const logSpy = vi.fn().mockResolvedValue({ ok: false });
+
+      const store = {
+        kind: "memory" as const,
+        checkRateLimit: vi.fn().mockResolvedValue({ allowed: true, remaining: 5, retryAfter: 0 }),
+        reserveBudget: vi.fn().mockResolvedValue({
+          allowed: true,
+          remainingMicrousd: 4_985_000,
+          spentMicrousd: 0,
+          reservedMicrousd: 15_000,
+        }),
+        settleBudget: settleSpy,
+        logUsage: logSpy,
+      };
+
+      const failingAdapter = {
+        provider: "openai" as const,
+        supports: () => true,
+        generateText: vi
+          .fn()
+          .mockRejectedValue(
+            new (await import("@/lib/ai/errors")).AiGatewayError(
+              "provider_error",
+              "Upstream OpenAI outage.",
+              { status: 502 },
+            ),
+          ),
+        transcribeAudio: vi.fn(),
+        generateSpeech: vi.fn(),
+      };
+
+      const res = await executeAiText(
+        { tool: "youtube-title-generator", input: "Settlement + log failure test" },
+        { req: makeReq({ "x-nf-client-connection-ip": "203.0.113.183" }), store, adapter: failingAdapter },
+      );
+
+      expect(res.response.ok).toBe(false);
+      if (!res.response.ok) {
+        expect(res.response.error.code).toBe("provider_error");
+        expect(res.response.error.message).toBe("Upstream OpenAI outage.");
+        expect(res.response.error.requestId).toBeTruthy();
+      }
+      // Bounded settle retry (2 attempts max, never infinite or duplicate release)
+      expect(settleSpy).toHaveBeenCalledTimes(2);
+      expect(logSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("handles unknown model pricing conservatively and handles missing usage metadata safely", async () => {
+      process.env["OPENAI_API_KEY"] = "sk-live-test";
+      const store = createInMemoryAccountingStore();
+
+      const customModelAdapter = {
+        provider: "openai" as const,
+        supports: () => true,
+        generateText: vi.fn().mockResolvedValue({
+          text: "Output from unlisted model",
+          model: "custom-unlisted-model-v9",
+          usage: { usageSource: "estimated" as const },
+        }),
+        transcribeAudio: vi.fn(),
+        generateSpeech: vi.fn(),
+      };
+
+      const res = await executeAiText(
+        { tool: "youtube-title-generator", input: "Unknown model test" },
+        {
+          req: makeReq({ "x-nf-client-connection-ip": "203.0.113.184" }),
+          store,
+          adapter: customModelAdapter,
+        },
+      );
+
+      expect(res.response.ok).toBe(true);
+      if (res.response.ok) {
+        expect(res.response.meta.cost.costStatus).toBe("unknown_pricing");
+        expect(res.response.meta.cost.estimatedCostMicrousd).toBeGreaterThan(0);
+      }
+    });
+
+    it("evaluates spend alerts when uncertain timeout settlement fails and reservation remains held", async () => {
+      process.env["OPENAI_API_KEY"] = "sk-live-test";
+      process.env["AI_DAILY_SPEND_CAP_USD"] = "0.0015"; // 1500 microusd
+      process.env["AI_SPEND_ALERT_WARNING_PCT"] = "80";
+
+      const { AiGatewayError } = await import("@/lib/ai/errors");
+      const emitted: SpendAlertEvent[] = [];
+      const deduper = createSpendAlertDeduper();
+
+      const store = {
+        kind: "memory" as const,
+        checkRateLimit: vi.fn().mockResolvedValue({ allowed: true, remaining: 5, retryAfter: 0 }),
+        reserveBudget: vi.fn().mockResolvedValue({
+          allowed: true,
+          remainingMicrousd: 246,
+          spentMicrousd: 0,
+          reservedMicrousd: 1254,
+        }),
+        settleBudget: vi.fn().mockImplementation(async () => {
+          // Simulate threshold not yet deduplicated prior to failed settlement check
+          deduper.clear();
+          return { ok: false };
+        }),
+        getBudgetSnapshot: vi.fn().mockResolvedValue({
+          spentMicrousd: 0,
+          reservedMicrousd: 1254,
+          requestCount: 0,
+        }),
+        logUsage: vi.fn().mockResolvedValue({ ok: true }),
+      };
+
+      const timeoutAdapter = {
+        provider: "openai" as const,
+        supports: () => true,
+        generateText: vi
+          .fn()
+          .mockRejectedValue(
+            new AiGatewayError("timeout", "Provider timed out.", {
+              status: 504,
+              billedUncertain: true,
+            }),
+          ),
+        transcribeAudio: vi.fn(),
+        generateSpeech: vi.fn(),
+      };
+
+      const res = await executeAiText(
+        { tool: "youtube-title-generator", input: "Uncertain failed settle test" },
+        {
+          req: makeReq({ "x-nf-client-connection-ip": "203.0.113.185" }),
+          store,
+          adapter: timeoutAdapter,
+          alertDeduper: deduper,
+          onSpendAlert: (ev) => {
+            emitted.push(ev);
+          },
+        },
+      );
+
+      expect(res.response.ok).toBe(false);
+      if (!res.response.ok) {
+        expect(res.response.error.code).toBe("timeout");
+        expect(res.response.error.status).toBe(504);
+      }
+      expect(store.settleBudget).toHaveBeenCalledTimes(2);
+      expect(store.getBudgetSnapshot).toHaveBeenCalledTimes(2);
+      expect(emitted).toHaveLength(2);
+      expect(emitted[1]?.severity).toBe("warning");
+      expect(emitted[1]?.reservedMicrousd).toBe(1254);
     });
   });
 });

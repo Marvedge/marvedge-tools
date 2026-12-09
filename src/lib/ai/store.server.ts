@@ -51,6 +51,12 @@ export interface SettlementResult {
   duplicate?: boolean;
 }
 
+export interface BudgetSnapshot {
+  spentMicrousd: number;
+  reservedMicrousd: number;
+  requestCount: number;
+}
+
 export interface AiAccountingStore {
   readonly kind: "postgres" | "memory";
   checkRateLimit(key: string, windowSeconds: number, limit: number): Promise<RateLimitResult>;
@@ -67,6 +73,7 @@ export interface AiAccountingStore {
     incrementRequests?: boolean,
   ): Promise<SettlementResult>;
   logUsage(record: AiUsageLogRecord): Promise<{ ok: boolean }>;
+  getBudgetSnapshot?(day: string): Promise<BudgetSnapshot | null>;
 }
 
 const UTC_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -298,6 +305,30 @@ export function createPostgresAccountingStore(dbOverride?: unknown): AiAccountin
         return { ok: false };
       }
     },
+
+    async getBudgetSnapshot(day: string): Promise<BudgetSnapshot | null> {
+      if (!UTC_DAY_RE.test(day)) return null;
+      try {
+        const db = getDb();
+        if (typeof db?.aiDailyBudget?.findUnique === "function") {
+          const row = await db.aiDailyBudget.findUnique({
+            where: { day: new Date(`${day}T00:00:00.000Z`) },
+            select: { spentMicrousd: true, reservedMicrousd: true, requestCount: true },
+          });
+          if (!row) {
+            return { spentMicrousd: 0, reservedMicrousd: 0, requestCount: 0 };
+          }
+          return {
+            spentMicrousd: Number(row.spentMicrousd ?? 0),
+            reservedMicrousd: Number(row.reservedMicrousd ?? 0),
+            requestCount: Number(row.requestCount ?? 0),
+          };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
   };
 }
 
@@ -382,6 +413,18 @@ export function createInMemoryAccountingStore(): AiAccountingStore & {
       logs.push(record);
       emitStructuredLog(record);
       return { ok: true };
+    },
+
+    async getBudgetSnapshot(day: string): Promise<BudgetSnapshot | null> {
+      const current = budgets.get(day);
+      if (!current) {
+        return { spentMicrousd: 0, reservedMicrousd: 0, requestCount: 0 };
+      }
+      return {
+        spentMicrousd: current.spent,
+        reservedMicrousd: current.reserved,
+        requestCount: current.count,
+      };
     },
   };
 }
