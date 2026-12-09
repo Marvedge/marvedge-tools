@@ -118,9 +118,35 @@ export async function rateLimit(
         retryAfter: Number.isFinite(retryAfterNum) ? retryAfterNum : 0,
       };
     }
-    return failClosed
-      ? { allowed: false, remaining: 0, retryAfter: windowSec }
-      : { allowed: true, remaining: 1, retryAfter: 0 };
+
+    if (typeof db?.rpc === "function") {
+      const { data, error } = await db.rpc("rate_limit_hit", {
+        p_key: normalizedKey,
+        p_window_seconds: windowSec,
+        p_limit: maxLimit,
+      });
+
+      if (error || !data || data.length === 0) {
+        if (failClosed) {
+          return { allowed: false, remaining: 0, retryAfter: windowSec };
+        }
+        return { allowed: true, remaining: 1, retryAfter: 0 };
+      }
+
+      const row = data[0] as RateLimitRow;
+      const remainingNum = Number(row.remaining ?? 0);
+      const retryAfterNum = Number(row.retry_after ?? 0);
+      return {
+        allowed: Boolean(row.allowed),
+        remaining: Number.isFinite(remainingNum) ? remainingNum : 0,
+        retryAfter: Number.isFinite(retryAfterNum) ? retryAfterNum : 0,
+      };
+    }
+
+    if (failClosed) {
+      return { allowed: false, remaining: 0, retryAfter: windowSec };
+    }
+    return { allowed: true, remaining: 1, retryAfter: 0 };
   } catch (err) {
     void err;
     if (failClosed) {

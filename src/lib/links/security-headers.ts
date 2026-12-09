@@ -24,7 +24,7 @@ export function buildAppCsp(nonce: string, isProd: boolean): string {
     ? `'self' 'nonce-${nonce}' 'strict-dynamic'`
     : `'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval'`;
 
-  const connectSources = ["'self'", "https://*.supabase.co"];
+  const connectSources = ["'self'"];
   if (process.env["ENABLE_TURNSTILE_REPORTING"] === "true") {
     connectSources.push("https://challenges.cloudflare.com");
   }
