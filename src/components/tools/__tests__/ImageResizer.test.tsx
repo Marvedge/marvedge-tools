@@ -375,4 +375,352 @@ describe("InteractiveCropper & ImageResizer UI regression tests", () => {
 
     vi.useRealTimers();
   });
+
+  it("handles all 10 Reset Crop and aspect-ratio switching scenarios without stale crop state", async () => {
+    vi.useFakeTimers();
+
+    await act(async () => {
+      root.render(<ImageResizer />);
+    });
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const validFile = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "landscape.jpg", {
+      type: "image/jpeg",
+    });
+
+    await act(async () => {
+      Object.defineProperty(input, "files", { value: [validFile], configurable: true });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+
+    const cropContainer = container.querySelector('[data-testid="interactive-crop-container"]') as HTMLElement;
+    cropContainer.getBoundingClientRect = () =>
+      ({ width: 800, height: 600, top: 0, left: 0, right: 800, bottom: 600, x: 0, y: 0, toJSON: () => {} }) as DOMRect;
+
+    // Trigger resize measurement inside InteractiveCropper
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    const getAspectBtn = (label: string) =>
+      Array.from(container.querySelectorAll('[role="group"][aria-label="Crop aspect ratio"] button')).find(
+        (b) => b.textContent?.trim() === label
+      ) as HTMLButtonElement;
+
+    const getResetBtn = () =>
+      Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Reset crop")
+      ) as HTMLButtonElement;
+
+    const getCropText = () =>
+      Array.from(container.querySelectorAll("span")).find((s) =>
+        s.textContent?.includes("Interactive Crop (")
+      )?.textContent || "";
+
+    const dragSeInward = async (dx = -150, dy = -150) => {
+      const seHandle = container.querySelector('[data-testid="crop-handle-se"]') as HTMLElement;
+      await act(async () => {
+        seHandle.dispatchEvent(createPointerEvent("pointerdown", 600, 500));
+      });
+      await act(async () => {
+        cropContainer.dispatchEvent(createPointerEvent("pointermove", 600 + dx, 500 + dy));
+      });
+      await act(async () => {
+        cropContainer.dispatchEvent(createPointerEvent("pointerup", 600 + dx, 500 + dy));
+      });
+    };
+
+    const ratios: Array<{ label: string; expectedDims: string; w: string; h: string }> = [
+      { label: "Free", expectedDims: "800 × 600 px", w: "800", h: "600" },
+      { label: "1:1", expectedDims: "600 × 600 px", w: "600", h: "600" },
+      { label: "4:3", expectedDims: "800 × 600 px", w: "800", h: "600" },
+      { label: "16:9", expectedDims: "800 × 450 px", w: "800", h: "450" },
+      { label: "3:2", expectedDims: "800 × 533 px", w: "800", h: "533" },
+      { label: "35:45", expectedDims: "467 × 600 px", w: "467", h: "600" },
+    ];
+
+    // Scenarios 1-6: Select each ratio -> adjust crop via handle -> Reset Crop
+    for (const r of ratios) {
+      await act(async () => {
+        getAspectBtn(r.label).click();
+      });
+      expect(getAspectBtn(r.label).getAttribute("aria-pressed")).toBe("true");
+      expect(getCropText()).toContain(r.expectedDims);
+
+      await dragSeInward(-160, -120);
+      expect(getCropText()).not.toContain(r.expectedDims);
+
+      await act(async () => {
+        getResetBtn().click();
+      });
+      expect(getAspectBtn(r.label).getAttribute("aria-pressed")).toBe("true");
+      expect(getCropText()).toContain(r.expectedDims);
+
+      const numInputs = container.querySelectorAll('input[type="number"]');
+      expect((numInputs[0] as HTMLInputElement).value).toBe(r.w);
+      expect((numInputs[1] as HTMLInputElement).value).toBe(r.h);
+    }
+
+    // Scenario 7: Switch between several ratios -> adjust crop -> Reset
+    await act(async () => {
+      getAspectBtn("1:1").click();
+      getAspectBtn("16:9").click();
+      getAspectBtn("3:2").click();
+    });
+    await dragSeInward(-120, -100);
+    await act(async () => {
+      getResetBtn().click();
+    });
+    expect(getAspectBtn("3:2").getAttribute("aria-pressed")).toBe("true");
+    expect(getCropText()).toContain("800 × 533 px");
+
+    // Scenario 8: Change ratios repeatedly without manual adjustment
+    await act(async () => {
+      getAspectBtn("35:45").click();
+      getAspectBtn("1:1").click();
+      getAspectBtn("Free").click();
+      getAspectBtn("16:9").click();
+    });
+    expect(getCropText()).toContain("800 × 450 px");
+
+    // Scenario 9: Reset twice consecutively produces identical state
+    await dragSeInward(-100, -80);
+    await act(async () => {
+      getResetBtn().click();
+    });
+    const firstResetCrop = getCropText();
+    await act(async () => {
+      getResetBtn().click();
+    });
+    expect(getCropText()).toBe(firstResetCrop);
+    expect(getAspectBtn("16:9").getAttribute("aria-pressed")).toBe("true");
+
+    // Scenario 10: Change ratio after resetting
+    await act(async () => {
+      getAspectBtn("1:1").click();
+    });
+    expect(getAspectBtn("1:1").getAttribute("aria-pressed")).toBe("true");
+    expect(getCropText()).toContain("600 × 600 px");
+
+    vi.useRealTimers();
+  });
+
+  it("enforces integer dimension validation (>= 1) in UI and blocks export of invalid values", async () => {
+    vi.useFakeTimers();
+
+    await act(async () => {
+      root.render(<ImageResizer />);
+    });
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const validFile = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "photo.jpg", {
+      type: "image/jpeg",
+    });
+
+    await act(async () => {
+      Object.defineProperty(input, "files", { value: [validFile], configurable: true });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+
+    const numInputs = container.querySelectorAll('input[type="number"]');
+    const wInput = numInputs[0] as HTMLInputElement;
+    const hInput = numInputs[1] as HTMLInputElement;
+    expect(wInput.getAttribute("min")).toBe("1");
+    expect(wInput.getAttribute("step")).toBe("1");
+    expect(hInput.getAttribute("min")).toBe("1");
+    expect(hInput.getAttribute("step")).toBe("1");
+
+    // Unlock aspect ratio so independent width/height invalid combinations can be tested
+    const lockCheckbox = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    await act(async () => {
+      lockCheckbox.click();
+    });
+
+    const getDownloadBtn = () =>
+      Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Download")
+      ) as HTMLButtonElement;
+
+    for (const invalidVal of ["0", "-10", "0.34", "1.5", ""]) {
+      await act(async () => {
+        setInputValue(wInput, invalidVal);
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+      });
+      const alertEl = container.querySelector('[role="alert"]');
+      expect(alertEl?.textContent).toBe("Please enter a whole number greater than or equal to 1.");
+      expect(getDownloadBtn().disabled).toBe(true);
+    }
+
+    // Editing height to valid integer while width is still decimal ("1.5") must preserve error
+    await act(async () => {
+      setInputValue(wInput, "1.5");
+    });
+    await act(async () => {
+      setInputValue(hInput, "576");
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Please enter a whole number greater than or equal to 1."
+    );
+    expect(getDownloadBtn().disabled).toBe(true);
+
+    // Extremely large dimensions (> 16384)
+    await act(async () => {
+      setInputValue(wInput, "20000");
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("16384px");
+    expect(getDownloadBtn().disabled).toBe(true);
+
+    // Valid integer inputs ("1024", "576", and "1") clear errors and enable export
+    await act(async () => {
+      setInputValue(wInput, "1024");
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(getDownloadBtn().disabled).toBe(false);
+
+    await act(async () => {
+      setInputValue(wInput, "1");
+    });
+    await act(async () => {
+      setInputValue(hInput, "1");
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(getDownloadBtn().disabled).toBe(false);
+
+    vi.useRealTimers();
+  });
+
+  it("displays accurate output info popover on hover, focus, and touch without stale data or redundant exports", async () => {
+    vi.useFakeTimers();
+
+    const mockToBlob = vi.fn().mockImplementation((cb: BlobCallback, type?: string) => {
+      const bytes = type === "image/png" ? 4096 : 2048;
+      cb(new Blob([new Uint8Array(bytes)], { type: type || "image/jpeg" }));
+    });
+    HTMLCanvasElement.prototype.toBlob = mockToBlob as unknown as typeof HTMLCanvasElement.prototype.toBlob;
+
+    await act(async () => {
+      root.render(<ImageResizer />);
+    });
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const validFile = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "portrait.jpg", {
+      type: "image/jpeg",
+    });
+
+    await act(async () => {
+      Object.defineProperty(input, "files", { value: [validFile], configurable: true });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+
+    // Hidden by default
+    expect(container.querySelector('[data-testid="download-info-popover"]')).toBeNull();
+
+    const wrapper = container.querySelector('[data-testid="download-preview-wrapper"]') as HTMLElement;
+    const downloadBtn = Array.from(wrapper.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Download")
+    ) as HTMLButtonElement;
+    const infoBtn = wrapper.querySelector('button[aria-label="Toggle output details"]') as HTMLButtonElement;
+    expect(wrapper).not.toBeNull();
+
+    const toBlobCountBeforeHover = mockToBlob.mock.calls.length;
+
+    // Hover opens popover with accurate data
+    await act(async () => {
+      downloadBtn.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    const popover = container.querySelector('[data-testid="download-info-popover"]') as HTMLElement;
+    expect(popover).not.toBeNull();
+    expect(popover.textContent).toContain("800 × 600 px");
+    expect(popover.textContent).toContain("JPG");
+    expect(popover.textContent).toContain("2.0 KB");
+    expect(popover.textContent).toContain("No target set");
+    expect(popover.textContent).toContain("92%");
+
+    // Hover did NOT trigger unnecessary re-export
+    expect(mockToBlob.mock.calls.length).toBe(toBlobCountBeforeHover);
+
+    // Moving pointer into popover keeps it visible
+    await act(async () => {
+      downloadBtn.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: popover }));
+      popover.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: downloadBtn }));
+    });
+    expect(container.querySelector('[data-testid="download-info-popover"]')).not.toBeNull();
+
+    // Moving pointer outside wrapper hides it
+    await act(async () => {
+      wrapper.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+    });
+    expect(container.querySelector('[data-testid="download-info-popover"]')).toBeNull();
+
+    // Keyboard focus reveals popover and Escape hides it
+    await act(async () => {
+      downloadBtn.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="download-info-popover"]')).not.toBeNull();
+    await act(async () => {
+      wrapper.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="download-info-popover"]')).toBeNull();
+
+    // Touch tap toggles open and closed
+    await act(async () => {
+      infoBtn.click();
+    });
+    expect(container.querySelector('[data-testid="download-info-popover"]')).not.toBeNull();
+    await act(async () => {
+      infoBtn.click();
+    });
+    expect(container.querySelector('[data-testid="download-info-popover"]')).toBeNull();
+
+    // Tapping outside closes touch-opened popover
+    await act(async () => {
+      infoBtn.click();
+    });
+    expect(container.querySelector('[data-testid="download-info-popover"]')).not.toBeNull();
+    await act(async () => {
+      document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="download-info-popover"]')).toBeNull();
+
+    // Changing format invalidates stale file size immediately, then updates once regenerated
+    const formatSelect = container.querySelectorAll("select")[1] as HTMLSelectElement;
+    await act(async () => {
+      formatSelect.value = "image/png";
+      formatSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    await act(async () => {
+      downloadBtn.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    const pendingPopover = container.querySelector('[data-testid="download-info-popover"]')!;
+    expect(pendingPopover.textContent).toContain("PNG");
+    expect(pendingPopover.textContent).not.toContain("2.0 KB");
+
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    const updatedPopover = container.querySelector('[data-testid="download-info-popover"]')!;
+    expect(updatedPopover.textContent).toContain("PNG");
+    expect(updatedPopover.textContent).toContain("4.0 KB");
+    expect(updatedPopover.textContent).toContain("Lossless (PNG)");
+
+    vi.useRealTimers();
+  });
 });
