@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHash, timingSafeEqual } from "node:crypto";
-import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { getPrismaClient } from "@/lib/db/prisma.server";
 import {
   computeUrlHash,
   normalizeDomain,
@@ -261,7 +261,7 @@ export async function syncSingleFeed(
   feed: BlocklistFeedConfig,
   deps?: SyncDeps,
 ): Promise<SyncRunSummary> {
-  const db = deps?.db ?? getSupabaseAdmin();
+  const db = deps?.db ?? getPrismaClient();
   const fetchFn = deps?.fetchFn ?? fetch;
   const maxBytes = deps?.maxBytes ?? DEFAULT_MAX_BYTES;
   const timeoutMs = deps?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -307,29 +307,27 @@ export async function syncSingleFeed(
 
   // Load last successful ETag / Last-Modified
   try {
-    const { data: prevRun } = await db
-      .from("blocklist_sync_runs")
-      .select("etag, last_modified")
-      .eq("source", feed.id)
-      .in("status", ["success", "not_modified"])
-      .order("started_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const prevRun = await db.blocklistSyncRun.findFirst({
+      where: {
+        source: feed.id,
+        status: { in: ["success", "not_modified"] },
+      },
+      orderBy: { startedAt: "desc" },
+      select: { etag: true, lastModified: true },
+    });
 
     if (prevRun?.etag) requestHeaders["If-None-Match"] = prevRun.etag;
-    if (prevRun?.last_modified) requestHeaders["If-Modified-Since"] = prevRun.last_modified;
+    if (prevRun?.lastModified) requestHeaders["If-Modified-Since"] = prevRun.lastModified;
   } catch {
     // Proceed without conditional headers
   }
 
-  const startedAt = new Date().toISOString();
   let runId: string | null = null;
   try {
-    const { data: runRow } = await db
-      .from("blocklist_sync_runs")
-      .insert({ source: feed.id, started_at: startedAt, status: "running" })
-      .select("id")
-      .single();
+    const runRow = await db.blocklistSyncRun.create({
+      data: { source: feed.id, startedAt: new Date(), status: "running" },
+      select: { id: true },
+    });
     runId = runRow?.id ?? null;
   } catch {
     // Non-fatal if run row insert fails
@@ -337,10 +335,10 @@ export async function syncSingleFeed(
 
   const finishRun = async (summary: SyncRunSummary, etag?: string | null, lastModified?: string | null) => {
     if (runId) {
-      await db
-        .from("blocklist_sync_runs")
-        .update({
-          finished_at: new Date().toISOString(),
+      await db.blocklistSyncRun.update({
+        where: { id: runId },
+        data: {
+          finishedAt: new Date(),
           status: summary.status,
           fetched: summary.fetched,
           inserted: summary.inserted,
@@ -348,9 +346,9 @@ export async function syncSingleFeed(
           removed: summary.removed,
           error: summary.error ?? null,
           ...(etag ? { etag } : {}),
-          ...(lastModified ? { last_modified: lastModified } : {}),
-        })
-        .eq("id", runId);
+          ...(lastModified ? { lastModified } : {}),
+        },
+      });
     }
     return summary;
   };
@@ -392,13 +390,22 @@ export async function syncSingleFeed(
     let upserted = 0;
     const BATCH_SIZE = 1000;
     const CONCURRENCY = 2;
-    const batches: Array<Array<Record<string, unknown>>> = [];
+    type UpsertRow = {
+      entryType: string;
+      valueNormalized: string;
+      valueHash: string;
+      source: string;
+      category: string;
+      severity: string;
+      active: boolean;
+    };
+    const batches: UpsertRow[][] = [];
     for (let i = 0; i < parsedItems.length; i += BATCH_SIZE) {
       batches.push(
         parsedItems.slice(i, i + BATCH_SIZE).map((item) => ({
-          entry_type: item.entry_type,
-          value_normalized: item.value_normalized,
-          value_hash: item.value_hash,
+          entryType: item.entry_type,
+          valueNormalized: item.value_normalized,
+          valueHash: item.value_hash,
           source: feed.id,
           category: feed.category,
           severity: feed.severity,
@@ -407,15 +414,39 @@ export async function syncSingleFeed(
       );
     }
 
-    const upsertBatchWithRetry = async (batch: Array<Record<string, unknown>>) => {
+    const upsertBatchWithRetry = async (batch: UpsertRow[]) => {
       let lastDetail = "";
+      const entryTypes = batch.map((r) => r.entryType);
+      const valuesNormalized = batch.map((r) => r.valueNormalized);
+      const valueHashes = batch.map((r) => r.valueHash);
+      const sources = batch.map((r) => r.source);
+      const categories = batch.map((r) => r.category);
+      const severities = batch.map((r) => r.severity);
+      const actives = batch.map((r) => r.active);
+
       for (let attempt = 0; attempt <= 2; attempt++) {
         try {
-          const { error: upsertErr } = await db
-            .from("blocklist_entries")
-            .upsert(batch, { onConflict: "entry_type,value_normalized,source" });
-          if (!upsertErr) return;
-          lastDetail = [upsertErr.code, upsertErr.message].filter(Boolean).join(":");
+          await db.$executeRaw`
+            INSERT INTO public.blocklist_entries (
+              entry_type, value_normalized, value_hash, source, category, severity, active
+            )
+            SELECT * FROM unnest(
+              ${entryTypes}::text[],
+              ${valuesNormalized}::text[],
+              ${valueHashes}::text[],
+              ${sources}::text[],
+              ${categories}::text[],
+              ${severities}::text[],
+              ${actives}::boolean[]
+            )
+            ON CONFLICT (entry_type, value_normalized, source)
+            DO UPDATE SET
+              value_hash = EXCLUDED.value_hash,
+              category = EXCLUDED.category,
+              severity = EXCLUDED.severity,
+              active = true
+          `;
+          return;
         } catch (err) {
           lastDetail = err instanceof Error ? err.message : String(err);
         }
@@ -438,37 +469,32 @@ export async function syncSingleFeed(
     let removed = 0;
     try {
       const activeSet = new Set(parsedItems.map((p) => `${p.entry_type}:${p.value_normalized}`));
-      const existingRows: Array<{ id: string; entry_type: string; value_normalized: string }> = [];
+      const existingRows: Array<{ id: string; entryType: string; valueNormalized: string }> = [];
       const PAGE_SIZE = 1000;
       for (let offset = 0; ; offset += PAGE_SIZE) {
-        const query = db
-          .from("blocklist_entries")
-          .select("id, entry_type, value_normalized")
-          .eq("source", feed.id)
-          .eq("active", true);
-        const { data: pageRows } =
-          typeof query.range === "function"
-            ? await query.range(offset, offset + PAGE_SIZE - 1)
-            : await query;
-        const rows = (pageRows ?? []) as Array<{
-          id: string;
-          entry_type: string;
-          value_normalized: string;
-        }>;
+        const rows = (await db.blocklistEntry.findMany({
+          where: { source: feed.id, active: true },
+          select: { id: true, entryType: true, valueNormalized: true },
+          skip: offset,
+          take: PAGE_SIZE,
+        })) as Array<{ id: string; entryType: string; valueNormalized: string }>;
         existingRows.push(...rows);
-        if (typeof query.range !== "function" || rows.length < PAGE_SIZE) {
+        if (rows.length < PAGE_SIZE) {
           break;
         }
       }
 
       const staleIds = existingRows
-        .filter((r) => !activeSet.has(`${r.entry_type}:${r.value_normalized}`))
+        .filter((r) => !activeSet.has(`${r.entryType}:${r.valueNormalized}`))
         .map((r) => r.id);
 
       const DEACTIVATE_CHUNK = 200;
       for (let i = 0; i < staleIds.length; i += DEACTIVATE_CHUNK) {
         const chunk = staleIds.slice(i, i + DEACTIVATE_CHUNK);
-        await db.from("blocklist_entries").update({ active: false }).in("id", chunk);
+        await db.blocklistEntry.updateMany({
+          where: { id: { in: chunk } },
+          data: { active: false },
+        });
       }
       removed = staleIds.length;
     } catch {

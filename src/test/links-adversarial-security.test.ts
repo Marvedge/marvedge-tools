@@ -70,23 +70,19 @@ describe("Stage 10 Adversarial Security Regression Suite (T-00040)", () => {
     const rowA = {
       code: "link-a",
       url: "https://example.com/a",
-      target_host: "example.com",
+      targetHost: "example.com",
       status: "active",
-      creator_token_hash: tokA.hash,
+      creatorTokenHash: tokA.hash,
       clicks: 0,
-      created_at: new Date().toISOString(),
-      expires_at: null,
-      password_hash: null,
-      last_clicked_at: null,
+      createdAt: new Date().toISOString(),
+      expiresAt: null,
+      passwordHash: null,
+      lastClickedAt: null,
     };
     const db = {
-      from: () => ({
-        select: () => ({
-          eq: () => ({
-            maybeSingle: async () => ({ data: rowA, error: null }),
-          }),
-        }),
-      }),
+      shortLink: {
+        findUnique: async () => rowA,
+      },
     };
     const rlOk = async () => ({ allowed: true, remaining: 50, retryAfter: 0 });
 
@@ -114,32 +110,21 @@ describe("Stage 10 Adversarial Security Regression Suite (T-00040)", () => {
   it("locks out password brute-force via fail-closed rate limiter", async () => {
     const pwHash = await hashPassword("correct-pw");
     const db = {
-      from: (table: string) => {
-        if (table === "short_links") {
-          return {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({
-                  data: {
-                    code: "pw1",
-                    url: "https://example.com/secret",
-                    target_host: "example.com",
-                    status: "active",
-                    expires_at: null,
-                    password_hash: pwHash,
-                  },
-                  error: null,
-                }),
-              }),
-            }),
-          };
-        }
-        return {
-          select: () => ({
-            eq: () => Promise.resolve({ data: [], error: null }),
-            then: (r: (v: unknown) => void) => r({ data: [], error: null }),
-          }),
-        };
+      shortLink: {
+        findUnique: async () => ({
+          code: "pw1",
+          url: "https://example.com/secret",
+          targetHost: "example.com",
+          status: "active",
+          expiresAt: null,
+          passwordHash: pwHash,
+        }),
+      },
+      blockedDomain: {
+        findMany: async () => [],
+      },
+      auditLog: {
+        create: async () => ({}),
       },
     };
 

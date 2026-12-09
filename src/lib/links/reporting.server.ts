@@ -1,7 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
-import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { getPrismaClient, isUniqueConstraintError } from "@/lib/db/prisma.server";
 import { getOrCreateRequestId, recordAuditEvent } from "./audit-log.server";
 import { getReporterIdentity, type ReporterIdentity } from "./ip.server";
 import { LIMITS, rateLimit, type RateLimitResult } from "./ratelimit.server";
@@ -166,7 +166,7 @@ export async function handlePublicReportPost(
     return reportJson({ ok: false, error: "unverified_client" }, 403);
   }
 
-  const db = deps?.db ?? getSupabaseAdmin();
+  const db = deps?.db ?? getPrismaClient();
   const rl = deps?.rateLimitFn ?? rateLimit;
 
   const actorKey =
@@ -205,11 +205,10 @@ export async function handlePublicReportPost(
   }
 
   // 6. Look up link (no enumeration oracle: always return 202 whether missing or present)
-  const { data: linkRow } = await db
-    .from("short_links")
-    .select("code, status, report_count")
-    .eq("code", code)
-    .maybeSingle();
+  const linkRow = await db.shortLink.findUnique({
+    where: { code },
+    select: { code: true, status: true, reportCount: true },
+  });
 
   if (!linkRow) {
     return reportJson({ ok: true, message: UNIFORM_ACCEPTED_MESSAGE }, 202);
@@ -219,18 +218,20 @@ export async function handlePublicReportPost(
   const details = parsed.data.details ? parsed.data.details.slice(0, 1000) : null;
   const contact = parsed.data.contact && parsed.data.contact.length > 0 ? parsed.data.contact : null;
 
-  const { error: insertErr } = await db.from("abuse_reports").insert({
-    link_id: code,
-    reason: parsed.data.reason,
-    details,
-    reporter_contact: contact,
-    reporter_ip_hash: actorKey,
-    status: "open",
-  });
-
-  if (insertErr) {
+  try {
+    await db.abuseReport.create({
+      data: {
+        linkId: code,
+        reason: parsed.data.reason,
+        details,
+        reporterContact: contact,
+        reporterIpHash: actorKey,
+        status: "open",
+      },
+    });
+  } catch (err) {
     // Duplicate report for this day -> return uniform 202 without oracle
-    if (insertErr.code === "23505") {
+    if (isUniqueConstraintError(err)) {
       return reportJson({ ok: true, message: UNIFORM_ACCEPTED_MESSAGE }, 202);
     }
     return reportJson({ ok: false, error: "server_error" }, 500);
@@ -244,15 +245,14 @@ export async function handlePublicReportPost(
   let escalated = false;
   if (identity.kind === "ip") {
     try {
-      const { data: openReports } = await db
-        .from("abuse_reports")
-        .select("reporter_ip_hash")
-        .eq("link_id", code)
-        .eq("status", "open");
+      const openReports = await db.abuseReport.findMany({
+        where: { linkId: code, status: "open" },
+        select: { reporterIpHash: true },
+      });
 
       const distinctVerified = new Set(
         (openReports ?? [])
-          .map((r: { reporter_ip_hash: string }) => r.reporter_ip_hash)
+          .map((r: { reporterIpHash: string }) => r.reporterIpHash)
           .filter((h: string) => !h.startsWith("unverified:")),
       ).size;
 
@@ -262,13 +262,13 @@ export async function handlePublicReportPost(
           : linkRow.status;
       escalated = nextStatus === "pending_review" && linkRow.status === "active";
 
-      await db
-        .from("short_links")
-        .update({
-          report_count: (linkRow.report_count ?? 0) + 1,
-          ...(escalated ? { status: "pending_review", updated_at: new Date().toISOString() } : {}),
-        })
-        .eq("code", code);
+      await db.shortLink.update({
+        where: { code },
+        data: {
+          reportCount: (linkRow.reportCount ?? 0) + 1,
+          ...(escalated ? { status: "pending_review", updatedAt: new Date() } : {}),
+        },
+      });
     } catch {
       // Non-fatal if escalation count update fails
     }

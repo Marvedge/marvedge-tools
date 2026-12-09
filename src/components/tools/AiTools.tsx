@@ -217,22 +217,6 @@ export function YoutubeTitleGenerator() {
     setErr(null);
 
     try {
-      const input = `Format: ${format === "long" ? "Long Video (16:9)" : "YouTube Shorts (9:16)"}
-Target Keyword: ${keyword.trim() || "(infer relevant SEO keywords from topic)"}
-Tone: ${tone}
-Video Topic & Rough Notes:
-${trimmed.slice(0, 1500)}`;
-
-      const res = await runAiTool({ data: { tool: "youtube-title-generator", input } });
-      if (!res.ok) {
-        throw new Error(res.error.message);
-      }
-      const parsed = parseYoutubeOutput(res.data.text);
-
-      if (parsed.titles.length !== 5 || !parsed.description.trim()) {
-        throw new Error(
-          "AI returned incomplete output. Please try generating again.",
-        );
       const input = buildYoutubePromptInput({
         format,
         keyword: validation.keyword,
@@ -761,7 +745,6 @@ export function SubtitleGenerator() {
       const b64 = await fileToBase64(fileForUpload);
       if (seq !== reqSeqRef.current) return;
 
-      const b64 = await fileToBase64(f);
       const res = await runTranscribe({
         data: {
           audio: b64,
@@ -770,10 +753,6 @@ export function SubtitleGenerator() {
           ...(botToken ? { botToken } : {}),
         },
       });
-      if (!res.ok) {
-        throw new Error(res.error.message);
-      }
-      const { text } = res.data;
 
       if (seq !== reqSeqRef.current) return;
       if (!res.ok) {

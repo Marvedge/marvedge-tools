@@ -1,4 +1,4 @@
-import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { getPrismaClient, isUniqueConstraintError } from "@/lib/db/prisma.server";
 /**
  * Administrative moderation service logic for short links.
  * DESIGN.md §7.2
@@ -14,7 +14,12 @@ export interface AdminServiceDeps extends AdminAuthDeps {
 
 async function getAdminDb(deps?: AdminServiceDeps) {
   if (deps?.db) return deps.db;
-  return getSupabaseAdmin();
+  return getPrismaClient();
+}
+
+function toIsoOrNull(val: Date | string | null | undefined): string | null {
+  if (!val) return null;
+  return val instanceof Date ? val.toISOString() : val;
 }
 
 // ---------------------------------------------------------------------------
@@ -50,30 +55,48 @@ export async function listReportsService(req: Request, deps?: AdminServiceDeps):
 
   const db = await getAdminDb(deps);
 
-  let query = db
-    .from("link_reports")
-    .select("*", { count: "exact" })
-    .order("created_at", { ascending: false })
-    .range(offset, offset + limit - 1);
+  try {
+    const where = statusFilter ? { status: statusFilter } : {};
+    const [rows, count] = await Promise.all([
+      db.linkReport.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: offset,
+        take: limit,
+      }),
+      db.linkReport.count({ where }),
+    ]);
 
-  if (statusFilter) {
-    query = query.eq("status", statusFilter);
-  }
+    const data = (rows ?? []).map((r: {
+      id: string;
+      code: string;
+      reason: string;
+      details: string | null;
+      reporterHash: string;
+      status: string;
+      createdAt: Date | string;
+    }) => ({
+      id: r.id,
+      code: r.code,
+      reason: r.reason,
+      details: r.details,
+      reporter_hash: r.reporterHash,
+      status: r.status,
+      created_at: toIsoOrNull(r.createdAt),
+    }));
 
-  const { data, count, error } = await query;
-  if (error) {
+    return jsonResponse({
+      data,
+      count: typeof count === "number" ? count : data.length,
+      limit,
+      offset,
+    });
+  } catch {
     return jsonResponse(
       { error: { code: "database_error", message: "Failed to query reports" } },
       500,
     );
   }
-
-  return jsonResponse({
-    data: data ?? [],
-    count: count ?? (data ? data.length : 0),
-    limit,
-    offset,
-  });
 }
 
 export async function updateReportService(
@@ -109,14 +132,12 @@ export async function updateReportService(
   const { reportId, status } = parsed.data;
   const db = await getAdminDb(deps);
 
-  const { error } = await db
-    .from("link_reports")
-    .update({
-      status,
-    })
-    .eq("id", reportId);
-
-  if (error) {
+  try {
+    await db.linkReport.update({
+      where: { id: reportId },
+      data: { status },
+    });
+  } catch {
     return jsonResponse(
       { error: { code: "database_error", message: "Failed to update report status" } },
       500,
@@ -181,7 +202,9 @@ export async function updateLinkStatusService(
   const now = deps?.now ? deps.now() : new Date();
 
   // 1. Fetch short link row
-  const { data: row } = await db.from("short_links").select("*").eq("code", code).maybeSingle();
+  const row = await db.shortLink.findUnique({
+    where: { code },
+  });
 
   if (!row) {
     return jsonResponse({ error: { code: "not_found", message: "Short link not found" } }, 404);
@@ -190,27 +213,26 @@ export async function updateLinkStatusService(
   // 2. Restore flow: active from pending_review or blocked
   if (newStatus === "active" && (row.status === "pending_review" || row.status === "blocked")) {
     try {
-      await db.rpc("admin_restore_link", { p_code: code });
+      await db.$executeRaw`SELECT public.admin_restore_link(${code}::text)`;
     } catch {
       // Fallback update if RPC is missing
-      await db
-        .from("short_links")
-        .update({ status: "active", updated_at: now.toISOString() })
-        .eq("code", code);
-      await db
-        .from("link_reports")
-        .update({ status: "reviewed" })
-        .eq("code", code)
-        .eq("status", "open");
+      await db.shortLink.update({
+        where: { code },
+        data: { status: "active", updatedAt: now },
+      });
+      await db.linkReport.updateMany({
+        where: { code, status: "open" },
+        data: { status: "reviewed" },
+      });
     }
   } else {
     // Normal status transition
-    const { error: updateErr } = await db
-      .from("short_links")
-      .update({ status: newStatus, updated_at: now.toISOString() })
-      .eq("code", code);
-
-    if (updateErr) {
+    try {
+      await db.shortLink.update({
+        where: { code },
+        data: { status: newStatus, updatedAt: now },
+      });
+    } catch {
       return jsonResponse(
         { error: { code: "database_error", message: "Failed to update link status" } },
         500,
@@ -219,11 +241,13 @@ export async function updateLinkStatusService(
   }
 
   // 3. Blocked + addDomain: inserts target_host into blocked_domains with source 'admin'
-  if (newStatus === "blocked" && addDomain && row.target_host) {
+  if (newStatus === "blocked" && addDomain && row.targetHost) {
     try {
-      await db.from("blocked_domains").insert({
-        domain: row.target_host.toLowerCase().trim().replace(/\.+$/, ""),
-        source: "admin",
+      await db.blockedDomain.create({
+        data: {
+          domain: row.targetHost.toLowerCase().trim().replace(/\.+$/, ""),
+          source: "admin",
+        },
       });
       sharedBlocklistCache.invalidate();
     } catch {
@@ -313,16 +337,20 @@ export async function addBlockedDomainService(
   const db = await getAdminDb(deps);
   const source = parsed.data.source?.trim() || "admin";
 
-  const { error } = await db.from("blocked_domains").insert({
-    domain: normalized,
-    source,
-  });
-
-  if (error && error.code !== "23505") {
-    return jsonResponse(
-      { error: { code: "database_error", message: "Failed to add blocked domain" } },
-      500,
-    );
+  try {
+    await db.blockedDomain.create({
+      data: {
+        domain: normalized,
+        source,
+      },
+    });
+  } catch (err) {
+    if (!isUniqueConstraintError(err)) {
+      return jsonResponse(
+        { error: { code: "database_error", message: "Failed to add blocked domain" } },
+        500,
+      );
+    }
   }
   sharedBlocklistCache.invalidate();
 
@@ -369,9 +397,11 @@ export async function removeBlockedDomainService(
   const normalized = normalizeDomain(domain);
   const db = await getAdminDb(deps);
 
-  const { error } = await db.from("blocked_domains").delete().eq("domain", normalized);
-
-  if (error) {
+  try {
+    await db.blockedDomain.deleteMany({
+      where: { domain: normalized },
+    });
+  } catch {
     return jsonResponse(
       { error: { code: "database_error", message: "Failed to remove blocked domain" } },
       500,
@@ -398,19 +428,24 @@ export async function listBlockedDomainsService(
   if (!auth.ok) return auth.response;
 
   const db = await getAdminDb(deps);
-  const { data, error } = await db
-    .from("blocked_domains")
-    .select("*")
-    .order("added_at", { ascending: false });
+  try {
+    const rows = (await db.blockedDomain.findMany({
+      orderBy: { addedAt: "desc" },
+    })) as Array<{ domain: string; source: string; addedAt: Date | string }>;
 
-  if (error) {
+    const data = (rows ?? []).map((r) => ({
+      domain: r.domain,
+      source: r.source,
+      added_at: toIsoOrNull(r.addedAt),
+    }));
+
+    return jsonResponse({ data });
+  } catch {
     return jsonResponse(
       { error: { code: "database_error", message: "Failed to list blocked domains" } },
       500,
     );
   }
-
-  return jsonResponse({ data: data ?? [] });
 }
 
 // ---------------------------------------------------------------------------
@@ -434,45 +469,77 @@ export async function getReportDetailService(
   }
 
   const db = await getAdminDb(deps);
-  const { data: report, error } = await db
-    .from("abuse_reports")
-    .select(
-      "id, link_id, reason, details, reporter_contact, reporter_ip_hash, status, resolution_note, created_at, resolved_at, resolved_by",
-    )
-    .eq("id", reportId)
-    .maybeSingle();
-
-  if (error) {
+  let reportRow;
+  try {
+    reportRow = await db.abuseReport.findUnique({
+      where: { id: reportId },
+      select: {
+        id: true,
+        linkId: true,
+        reason: true,
+        details: true,
+        reporterContact: true,
+        reporterIpHash: true,
+        status: true,
+        resolutionNote: true,
+        createdAt: true,
+        resolvedAt: true,
+        resolvedBy: true,
+      },
+    });
+  } catch {
     return jsonResponse(
       { error: { code: "database_error", message: "Failed to fetch report" } },
       500,
     );
   }
-  if (!report) {
+  if (!reportRow) {
     return jsonResponse({ error: { code: "not_found", message: "Report not found" } }, 404);
   }
 
+  const report = {
+    id: reportRow.id,
+    link_id: reportRow.linkId,
+    reason: reportRow.reason,
+    details: reportRow.details,
+    reporter_contact: reportRow.reporterContact,
+    reporter_ip_hash: reportRow.reporterIpHash,
+    status: reportRow.status,
+    resolution_note: reportRow.resolutionNote,
+    created_at: toIsoOrNull(reportRow.createdAt),
+    resolved_at: toIsoOrNull(reportRow.resolvedAt),
+    resolved_by: reportRow.resolvedBy,
+  };
+
   // Fetch safe link metadata (never return password_hash or creator_token_hash)
-  const { data: linkRow } = await db
-    .from("short_links")
-    .select(
-      "code, url, target_host, status, clicks, report_count, blocked_reason, blocked_at, created_at, expires_at",
-    )
-    .eq("code", report.link_id)
-    .maybeSingle();
+  const linkRow = await db.shortLink.findUnique({
+    where: { code: reportRow.linkId },
+    select: {
+      code: true,
+      url: true,
+      targetHost: true,
+      status: true,
+      clicks: true,
+      reportCount: true,
+      blockedReason: true,
+      blockedAt: true,
+      createdAt: true,
+      expiresAt: true,
+    },
+  });
 
   const safeLink = linkRow
     ? {
         code: linkRow.code,
         url: linkRow.url,
-        target_host: linkRow.target_host ?? null,
+        target_host: linkRow.targetHost ?? null,
         status: linkRow.status,
         clicks: linkRow.clicks ?? 0,
-        report_count: linkRow.report_count ?? 0,
-        blocked_reason: linkRow.blocked_reason ?? null,
-        blocked_at: linkRow.blocked_at ?? null,
-        created_at: linkRow.created_at ?? null,
-        expires_at: linkRow.expires_at ?? null,
+        report_count: linkRow.reportCount ?? 0,
+        blocked_reason: linkRow.blockedReason ?? null,
+        blocked_at: toIsoOrNull(linkRow.blockedAt),
+        created_at: toIsoOrNull(linkRow.createdAt),
+        expires_at: toIsoOrNull(linkRow.expiresAt),
       }
     : null;
 
@@ -525,13 +592,12 @@ export async function moderateLinkService(
 
   const { code, action, reason, reportId } = parsed.data;
   const db = await getAdminDb(deps);
-  const nowIso = (deps?.now ? deps.now() : new Date()).toISOString();
+  const nowDate = deps?.now ? deps.now() : new Date();
 
-  const { data: linkRow } = await db
-    .from("short_links")
-    .select("code, status, target_host")
-    .eq("code", code)
-    .maybeSingle();
+  const linkRow = await db.shortLink.findUnique({
+    where: { code },
+    select: { code: true, status: true, targetHost: true },
+  });
 
   if (!linkRow) {
     return jsonResponse({ error: { code: "not_found", message: "Short link not found" } }, 404);
@@ -545,11 +611,10 @@ export async function moderateLinkService(
         400,
       );
     }
-    const { data: repRow } = await db
-      .from("abuse_reports")
-      .select("id, status")
-      .eq("id", reportId)
-      .maybeSingle();
+    const repRow = await db.abuseReport.findUnique({
+      where: { id: reportId },
+      select: { id: true, status: true },
+    });
     if (!repRow) {
       return jsonResponse({ error: { code: "not_found", message: "Report not found" } }, 404);
     }
@@ -563,15 +628,15 @@ export async function moderateLinkService(
         409,
       );
     }
-    await db
-      .from("abuse_reports")
-      .update({
+    await db.abuseReport.update({
+      where: { id: reportId },
+      data: {
         status: "rejected",
-        resolution_note: reason,
-        resolved_at: nowIso,
-        resolved_by: `admin:${auth.ipHash.slice(0, 12)}`,
-      })
-      .eq("id", reportId);
+        resolutionNote: reason,
+        resolvedAt: nowDate,
+        resolvedBy: `admin:${auth.ipHash.slice(0, 12)}`,
+      },
+    });
 
     return jsonResponse({ ok: true, idempotent: false, code, action, reportId });
   }
@@ -584,7 +649,7 @@ export async function moderateLinkService(
         : "active";
 
   // Idempotent check when link is already in the desired target state
-  let idempotent = linkRow.status === targetStatus;
+  const idempotent = linkRow.status === targetStatus;
   if (!idempotent) {
     const allowedTargets = ALLOWED_LINK_TRANSITIONS[linkRow.status];
     if (!allowedTargets || !allowedTargets.has(targetStatus)) {
@@ -599,23 +664,29 @@ export async function moderateLinkService(
       );
     }
 
-    const updatePayload: Record<string, unknown> = {
+    const updatePayload: {
+      status: string;
+      updatedAt: Date;
+      blockedReason?: string | null;
+      blockedAt?: Date | null;
+    } = {
       status: targetStatus,
-      updated_at: nowIso,
+      updatedAt: nowDate,
     };
     if (targetStatus === "blocked") {
-      updatePayload.blocked_reason = reason;
-      updatePayload.blocked_at = nowIso;
+      updatePayload.blockedReason = reason;
+      updatePayload.blockedAt = nowDate;
     } else if (targetStatus === "active") {
-      updatePayload.blocked_reason = null;
-      updatePayload.blocked_at = null;
+      updatePayload.blockedReason = null;
+      updatePayload.blockedAt = null;
     }
 
-    const { error: updErr } = await db
-      .from("short_links")
-      .update(updatePayload)
-      .eq("code", code);
-    if (updErr) {
+    try {
+      await db.shortLink.update({
+        where: { code },
+        data: updatePayload,
+      });
+    } catch {
       return jsonResponse(
         { error: { code: "database_error", message: "Failed to update link status" } },
         500,
@@ -625,44 +696,59 @@ export async function moderateLinkService(
 
   // block_domain: add to blocklist_entries (source=manual) + blocked_domains, and retroactively block all existing active/pending_review links to that host
   let retroactivelyBlocked = 0;
-  if (action === "block_domain" && linkRow.target_host) {
-    const host = normalizeDomain(linkRow.target_host);
+  if (action === "block_domain" && linkRow.targetHost) {
+    const host = normalizeDomain(linkRow.targetHost);
     try {
-      await db.from("blocked_domains").upsert({ domain: host, source: "manual" }, { onConflict: "domain" });
+      await db.blockedDomain.upsert({
+        where: { domain: host },
+        create: { domain: host, source: "manual" },
+        update: { source: "manual" },
+      });
     } catch {
       // Non-fatal
     }
     try {
-      await db.from("blocklist_entries").upsert(
-        {
-          entry_type: "domain_suffix",
-          value_normalized: host,
-          value_hash: computeUrlHash(host),
+      await db.blocklistEntry.upsert({
+        where: {
+          entryType_valueNormalized_source: {
+            entryType: "domain_suffix",
+            valueNormalized: host,
+            source: "manual",
+          },
+        },
+        create: {
+          entryType: "domain_suffix",
+          valueNormalized: host,
+          valueHash: computeUrlHash(host),
           source: "manual",
           category: "manual",
           severity: "high",
           active: true,
         },
-        { onConflict: "entry_type,value_normalized,source" },
-      );
+        update: {
+          valueHash: computeUrlHash(host),
+          active: true,
+        },
+      });
     } catch {
       // Non-fatal
     }
     sharedBlocklistCache.invalidate();
 
     try {
-      const { data: affected } = await db
-        .from("short_links")
-        .update({
+      const affected = await db.shortLink.updateMany({
+        where: {
+          targetHost: host,
+          status: { in: ["active", "pending_review"] },
+        },
+        data: {
           status: "blocked",
-          blocked_reason: reason,
-          blocked_at: nowIso,
-          updated_at: nowIso,
-        })
-        .eq("target_host", host)
-        .in("status", ["active", "pending_review"])
-        .select("code");
-      retroactivelyBlocked = Array.isArray(affected) ? affected.length : 0;
+          blockedReason: reason,
+          blockedAt: nowDate,
+          updatedAt: nowDate,
+        },
+      });
+      retroactivelyBlocked = typeof affected?.count === "number" ? affected.count : 0;
     } catch {
       // Non-fatal
     }
@@ -670,15 +756,15 @@ export async function moderateLinkService(
 
   if (reportId) {
     try {
-      await db
-        .from("abuse_reports")
-        .update({
+      await db.abuseReport.update({
+        where: { id: reportId },
+        data: {
           status: "actioned",
-          resolution_note: reason,
-          resolved_at: nowIso,
-          resolved_by: `admin:${auth.ipHash.slice(0, 12)}`,
-        })
-        .eq("id", reportId);
+          resolutionNote: reason,
+          resolvedAt: nowDate,
+          resolvedBy: `admin:${auth.ipHash.slice(0, 12)}`,
+        },
+      });
     } catch {
       // Non-fatal
     }
@@ -686,36 +772,40 @@ export async function moderateLinkService(
 
   // Record moderation_actions + audit_log (best-effort if mock DB omits them)
   try {
-    await db.from("moderation_actions").insert({
-      link_id: code,
-      action:
-        action === "disable_link"
-          ? "disable"
-          : action === "block_domain"
-            ? "block_domain"
-            : action === "block_link"
-              ? "block_link"
-              : "restore",
-      reason,
-      actor: `admin:${auth.ipHash.slice(0, 12)}`,
-      report_id: reportId ?? null,
+    await db.moderationAction.create({
+      data: {
+        linkId: code,
+        action:
+          action === "disable_link"
+            ? "disable"
+            : action === "block_domain"
+              ? "block_domain"
+              : action === "block_link"
+                ? "block_link"
+                : "restore",
+        reason,
+        actor: `admin:${auth.ipHash.slice(0, 12)}`,
+        reportId: reportId ?? null,
+      },
     });
   } catch {
     // Non-fatal in minimal mocks
   }
 
   try {
-    await db.from("audit_log").insert({
-      actor_type: "admin",
-      actor_id_hash: auth.ipHash,
-      event_type: `moderation.${action}`,
-      link_id: code,
-      ip_hash: auth.ipHash,
-      metadata: {
-        from_status: linkRow.status,
-        to_status: targetStatus,
-        idempotent,
-        retroactively_blocked: retroactivelyBlocked,
+    await db.auditLog.create({
+      data: {
+        actorType: "admin",
+        actorIdHash: auth.ipHash,
+        eventType: `moderation.${action}`,
+        linkId: code,
+        ipHash: auth.ipHash,
+        metadata: {
+          from_status: linkRow.status,
+          to_status: targetStatus,
+          idempotent,
+          retroactively_blocked: retroactivelyBlocked,
+        },
       },
     });
   } catch {

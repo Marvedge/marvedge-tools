@@ -1,4 +1,4 @@
-import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { getPrismaClient, isUniqueConstraintError } from "@/lib/db/prisma.server";
 /**
  * Core business and database service logic for short links.
  * DESIGN.md §7.1 & openapi.yaml
@@ -49,7 +49,7 @@ export interface ServiceDeps {
 
 async function getAdminDb(deps?: ServiceDeps) {
   if (deps?.db) return deps.db;
-  return getSupabaseAdmin();
+  return getPrismaClient();
 }
 
 async function resolveRequest(deps?: ServiceDeps): Promise<Request | undefined> {
@@ -93,6 +93,33 @@ function isSafeRedirectUrl(url: string): boolean {
   }
 }
 
+function toIsoOrNull(val: Date | string | null | undefined): string | null {
+  if (!val) return null;
+  return val instanceof Date ? val.toISOString() : val;
+}
+
+function mapPrismaBlocklistEntry(row: {
+  entryType: string;
+  valueNormalized: string;
+  valueHash: string;
+  source: string;
+  category: string;
+  severity: string;
+  active: boolean;
+  expiresAt: Date | string | null;
+}): BlocklistEntry {
+  return {
+    entry_type: row.entryType as BlocklistEntry["entry_type"],
+    value_normalized: row.valueNormalized,
+    value_hash: row.valueHash,
+    source: row.source,
+    category: row.category as BlocklistEntry["category"],
+    severity: row.severity as BlocklistEntry["severity"],
+    active: row.active,
+    expires_at: toIsoOrNull(row.expiresAt),
+  };
+}
+
 async function checkTargetBlocklist(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   db: any,
@@ -100,79 +127,66 @@ async function checkTargetBlocklist(
   deps?: ServiceDeps,
 ): Promise<{ ok: true; blocked: boolean } | { ok: false }> {
   try {
-    const { data: blockedRows, error: domainErr } = await db
-      .from("blocked_domains")
-      .select("domain");
-    if (domainErr) {
-      return { ok: false };
-    }
-    const blockedList = (blockedRows ?? []).map((r: { domain: string }) => r.domain);
+    const blockedRows = (await db.blockedDomain.findMany({
+      select: { domain: true },
+    })) as Array<{ domain: string }>;
+    const blockedList = (blockedRows ?? []).map((r) => r.domain);
     if (isBlockedHost(target.host, blockedList)) {
       return { ok: true, blocked: true };
     }
 
-    // Check structured blocklist_entries.
-    // In production (!deps?.db), query indexed candidates directly so large threat feeds
-    // (100k+ rows) are never truncated by PostgREST's 1,000-row default page limit.
-    let entries: BlocklistEntry[] | null = null;
-    if (!deps?.db) {
+    let entries: BlocklistEntry[] = [];
+    const entrySelect = {
+      entryType: true,
+      valueNormalized: true,
+      valueHash: true,
+      source: true,
+      category: true,
+      severity: true,
+      active: true,
+      expiresAt: true,
+    } as const;
+
+    if (!deps?.db && db.blocklistEntry) {
       const domainCandidates = getDomainCandidates(target.host);
       const { hash: urlHash } = normalizeTargetForBlocklist(target.url);
-      const selectCols =
-        "entry_type, value_normalized, value_hash, source, category, severity, active, expires_at";
 
-      const [domainRes, urlHashRes, otherRes] = await Promise.all([
+      const [domainRows, urlHashRows, otherRows] = await Promise.all([
         domainCandidates.length > 0
-          ? db
-              .from("blocklist_entries")
-              .select(selectCols)
-              .eq("active", true)
-              .in("entry_type", ["domain", "domain_suffix"])
-              .in("value_normalized", domainCandidates)
-          : Promise.resolve({ data: [], error: null }),
-        db
-          .from("blocklist_entries")
-          .select(selectCols)
-          .eq("active", true)
-          .eq("value_hash", urlHash)
-          .in("entry_type", ["url_exact", "url_hash"]),
-        db
-          .from("blocklist_entries")
-          .select(selectCols)
-          .eq("active", true)
-          .in("entry_type", ["url_prefix", "ip", "cidr"])
-          .limit(1000),
+          ? db.blocklistEntry.findMany({
+              where: {
+                active: true,
+                entryType: { in: ["domain", "domain_suffix"] },
+                valueNormalized: { in: domainCandidates },
+              },
+              select: entrySelect,
+            })
+          : Promise.resolve([]),
+        db.blocklistEntry.findMany({
+          where: {
+            active: true,
+            valueHash: urlHash,
+            entryType: { in: ["url_exact", "url_hash"] },
+          },
+          select: entrySelect,
+        }),
+        db.blocklistEntry.findMany({
+          where: {
+            active: true,
+            entryType: { in: ["url_prefix", "ip", "cidr"] },
+          },
+          select: entrySelect,
+          take: 1000,
+        }),
       ]);
 
-      if (domainRes.error || urlHashRes.error || otherRes.error) {
-        return { ok: false };
-      }
-
-      entries = [
-        ...(domainRes.data ?? []),
-        ...(urlHashRes.data ?? []),
-        ...(otherRes.data ?? []),
-      ] as BlocklistEntry[];
-    } else {
-      try {
-        const { data: entryRows, error: entriesErr } = await db
-          .from("blocklist_entries")
-          .select("entry_type, value_normalized, value_hash, source, category, severity, active, expires_at")
-          .eq("active", true);
-        if (entriesErr) {
-          // Real DB error on blocklist_entries -> fail closed
-          return { ok: false };
-        }
-        entries = (entryRows ?? []) as BlocklistEntry[];
-      } catch (err) {
-        // Unit-test mock DBs that only implement blocked_domains throw "Unexpected table"
-        const msg = err instanceof Error ? err.message : "";
-        if (msg.includes("Unexpected table")) {
-          entries = [];
-        } else {
-          return { ok: false };
-        }
-      }
+      entries = [...domainRows, ...urlHashRows, ...otherRows].map(mapPrismaBlocklistEntry);
+    } else if (db.blocklistEntry?.findMany) {
+      const entryRows = await db.blocklistEntry.findMany({
+        where: { active: true },
+        select: entrySelect,
+      });
+      entries = (entryRows ?? []).map(mapPrismaBlocklistEntry);
     }
 
     const match = matchBlocklist(target, entries);
@@ -298,12 +312,11 @@ export async function createShortLinkService(
   } else {
     try {
       finalCode = await generateUniqueSlug(async (candidate) => {
-        const { data } = await db
-          .from("short_links")
-          .select("code")
-          .eq("code", candidate)
-          .maybeSingle();
-        return Boolean(data);
+        const existing = await db.shortLink.findUnique({
+          where: { code: candidate },
+          select: { code: true },
+        });
+        return Boolean(existing);
       });
     } catch {
       return { ok: false, error: "server_error" };
@@ -316,32 +329,35 @@ export async function createShortLinkService(
     pwHash = await hashPassword(input.password);
   }
 
-  let expiresAtIso: string | null = null;
+  let expDateOrNull: Date | null = null;
   if (input.expiresAt) {
     const expDate = new Date(input.expiresAt);
     if (isNaN(expDate.getTime()) || expDate <= now) {
       return { ok: false, error: "invalid_url" };
     }
-    expiresAtIso = expDate.toISOString();
+    expDateOrNull = expDate;
   }
+  const expiresAtIso = expDateOrNull ? expDateOrNull.toISOString() : null;
 
   // 6. Creator token & status
   const { token: creatorToken, hash: creatorTokenHash } = generateCreatorToken();
   const status = valRes.flagPendingReview ? "pending_review" : "active";
 
   // 7. Insert row
-  const { error } = await db.from("short_links").insert({
-    code: finalCode,
-    url: valRes.url,
-    password_hash: pwHash,
-    expires_at: expiresAtIso,
-    target_host: valRes.host,
-    creator_token_hash: creatorTokenHash,
-    status,
-  });
-
-  if (error) {
-    if (error.code === "23505") {
+  try {
+    await db.shortLink.create({
+      data: {
+        code: finalCode,
+        url: valRes.url,
+        passwordHash: pwHash,
+        expiresAt: expDateOrNull,
+        targetHost: valRes.host,
+        creatorTokenHash,
+        status,
+      },
+    });
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
       return { ok: false, error: "taken" };
     }
     return { ok: false, error: "server_error" };
@@ -416,11 +432,9 @@ export async function resolveShortLinkService(
   }
 
   // 2. Fetch short link row
-  const { data: row } = await db
-    .from("short_links")
-    .select("*")
-    .eq("code", input.code)
-    .maybeSingle();
+  const row = await db.shortLink.findUnique({
+    where: { code: input.code },
+  });
 
   if (!row) {
     await trySetResponseStatus(404, deps);
@@ -444,7 +458,7 @@ export async function resolveShortLinkService(
   }
 
   // 4. Dynamic expiry check
-  if (row.expires_at && new Date(row.expires_at) <= now) {
+  if (row.expiresAt && new Date(row.expiresAt) <= now) {
     await trySetResponseStatus(410, deps);
     await trySetResponseHeader("Cache-Control", "no-store", deps);
     await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
@@ -452,10 +466,10 @@ export async function resolveShortLinkService(
   }
 
   // 5. Dynamic domain/URL blocklist re-check (FR-11 & T-00040: fail closed on DB error)
-  if (row.target_host || row.url) {
+  if (row.targetHost || row.url) {
     const blRes = await checkTargetBlocklist(
       db,
-      { url: row.url, host: row.target_host ?? "" },
+      { url: row.url, host: row.targetHost ?? "" },
       deps,
     );
     if (!blRes.ok) {
@@ -465,7 +479,10 @@ export async function resolveShortLinkService(
       return { status: "blocked" };
     }
     if (blRes.blocked) {
-      await db.from("short_links").update({ status: "blocked" }).eq("code", input.code);
+      await db.shortLink.update({
+        where: { code: input.code },
+        data: { status: "blocked" },
+      });
       await recordAuditEvent(
         {
           actorType: "system",
@@ -474,7 +491,7 @@ export async function resolveShortLinkService(
           requestId: getOrCreateRequestId(req),
           ipHash,
           level: "warn",
-          metadata: { target_host: row.target_host },
+          metadata: { target_host: row.targetHost },
         },
         db,
       );
@@ -486,7 +503,7 @@ export async function resolveShortLinkService(
   }
 
   // 6. Password handling
-  if (row.password_hash) {
+  if (row.passwordHash) {
     if (!input.password) {
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
       if (row.status === "pending_review") {
@@ -521,7 +538,7 @@ export async function resolveShortLinkService(
       return { status: "rate_limited", retryAfter: rlPw.retryAfter };
     }
 
-    const pwRes = await verifyPassword(input.password, row.password_hash);
+    const pwRes = await verifyPassword(input.password, row.passwordHash);
     if (!pwRes.ok) {
       await recordAuditEvent(
         {
@@ -542,7 +559,10 @@ export async function resolveShortLinkService(
     if (pwRes.needsUpgrade) {
       hashPassword(input.password)
         .then((upgradedHash) =>
-          db.from("short_links").update({ password_hash: upgradedHash }).eq("code", input.code),
+          db.shortLink.update({
+            where: { code: input.code },
+            data: { passwordHash: upgradedHash },
+          }),
         )
         .catch(() => {});
     }
@@ -564,7 +584,7 @@ export async function resolveShortLinkService(
 
   // Durably register click for active links
   try {
-    await db.rpc("register_click", { p_code: input.code });
+    await db.$executeRaw`SELECT public.register_click(${input.code}::text)`;
   } catch {
     // Non-fatal if click counting fails
   }
@@ -614,7 +634,9 @@ export async function handleGoPostService(
       });
     }
 
-    const { data: row } = await db.from("short_links").select("*").eq("code", code).maybeSingle();
+    const row = await db.shortLink.findUnique({
+      where: { code },
+    });
 
     if (!row) {
       return new Response("Link not found", {
@@ -630,22 +652,25 @@ export async function handleGoPostService(
       });
     }
 
-    if (row.expires_at && new Date(row.expires_at) <= now) {
+    if (row.expiresAt && new Date(row.expiresAt) <= now) {
       return new Response("This link has expired", {
         status: 410,
         headers: { "X-Robots-Tag": "noindex" },
       });
     }
 
-    if (row.target_host || row.url) {
+    if (row.targetHost || row.url) {
       const blRes = await checkTargetBlocklist(
         db,
-        { url: row.url, host: row.target_host ?? "" },
+        { url: row.url, host: row.targetHost ?? "" },
         deps,
       );
       if (!blRes.ok || blRes.blocked) {
         if (blRes.ok && blRes.blocked) {
-          await db.from("short_links").update({ status: "blocked" }).eq("code", code);
+          await db.shortLink.update({
+            where: { code },
+            data: { status: "blocked" },
+          });
         }
         return new Response("This link has been blocked", {
           status: 410,
@@ -662,7 +687,7 @@ export async function handleGoPostService(
     }
 
     try {
-      await db.rpc("register_click", { p_code: code });
+      await db.$executeRaw`SELECT public.register_click(${code}::text)`;
     } catch {
       // Non-fatal
     }
@@ -788,17 +813,15 @@ export async function getLinkInfoService(
     return { ok: false, error: "rate_limited" };
   }
 
-  const { data: row } = await db
-    .from("short_links")
-    .select("*")
-    .eq("code", input.code)
-    .maybeSingle();
+  const row = await db.shortLink.findUnique({
+    where: { code: input.code },
+  });
 
   if (!row) {
     return { ok: false, error: "not_found" };
   }
 
-  if (!verifyCreatorToken(input.creatorToken, row.creator_token_hash)) {
+  if (!verifyCreatorToken(input.creatorToken, row.creatorTokenHash)) {
     return { ok: false, error: "unauthorized" };
   }
 
@@ -809,10 +832,10 @@ export async function getLinkInfoService(
       url: row.url,
       status: row.status,
       clicks: row.clicks,
-      createdAt: row.created_at,
-      expiresAt: row.expires_at,
-      hasPassword: Boolean(row.password_hash),
-      lastClickedAt: row.last_clicked_at,
+      createdAt: toIsoOrNull(row.createdAt) ?? "",
+      expiresAt: toIsoOrNull(row.expiresAt),
+      hasPassword: Boolean(row.passwordHash),
+      lastClickedAt: toIsoOrNull(row.lastClickedAt),
     },
   };
 }
@@ -871,17 +894,15 @@ export async function updateLinkService(
     return { ok: false, error: "rate_limited" };
   }
 
-  const { data: row } = await db
-    .from("short_links")
-    .select("*")
-    .eq("code", input.code)
-    .maybeSingle();
+  const row = await db.shortLink.findUnique({
+    where: { code: input.code },
+  });
 
   if (!row) {
     return { ok: false, error: "not_found" };
   }
 
-  if (!verifyCreatorToken(input.creatorToken, row.creator_token_hash)) {
+  if (!verifyCreatorToken(input.creatorToken, row.creatorTokenHash)) {
     return { ok: false, error: "unauthorized" };
   }
 
@@ -898,13 +919,13 @@ export async function updateLinkService(
 
   interface ShortLinkUpdates {
     status?: "active" | "disabled";
-    expires_at?: string | null;
-    password_hash?: string | null;
-    updated_at: string;
+    expiresAt?: Date | null;
+    passwordHash?: string | null;
+    updatedAt: Date;
   }
 
   const updates: ShortLinkUpdates = {
-    updated_at: now.toISOString(),
+    updatedAt: now,
   };
 
   if (input.status) {
@@ -913,19 +934,19 @@ export async function updateLinkService(
 
   if (input.expiresAt !== undefined) {
     if (input.expiresAt === null) {
-      updates.expires_at = null;
+      updates.expiresAt = null;
     } else {
       const expDate = new Date(input.expiresAt);
       if (isNaN(expDate.getTime()) || expDate <= now) {
         return { ok: false, error: "invalid_request" };
       }
-      updates.expires_at = expDate.toISOString();
+      updates.expiresAt = expDate;
     }
   }
 
   if (input.password !== undefined) {
     if (input.password === null) {
-      updates.password_hash = null;
+      updates.passwordHash = null;
     } else {
       if (
         typeof input.password !== "string" ||
@@ -934,12 +955,16 @@ export async function updateLinkService(
       ) {
         return { ok: false, error: "invalid_request" };
       }
-      updates.password_hash = await hashPassword(input.password);
+      updates.passwordHash = await hashPassword(input.password);
     }
   }
 
-  const { error } = await db.from("short_links").update(updates).eq("code", input.code);
-  if (error) {
+  try {
+    await db.shortLink.update({
+      where: { code: input.code },
+      data: updates,
+    });
+  } catch {
     return { ok: false, error: "invalid_request" };
   }
 
@@ -948,11 +973,14 @@ export async function updateLinkService(
     link: {
       code: row.code,
       status: updates.status ?? row.status,
-      expiresAt: updates.expires_at !== undefined ? updates.expires_at : row.expires_at,
+      expiresAt:
+        updates.expiresAt !== undefined
+          ? toIsoOrNull(updates.expiresAt)
+          : toIsoOrNull(row.expiresAt),
       hasPassword:
-        updates.password_hash !== undefined
-          ? Boolean(updates.password_hash)
-          : Boolean(row.password_hash),
+        updates.passwordHash !== undefined
+          ? Boolean(updates.passwordHash)
+          : Boolean(row.passwordHash),
     },
   };
 }
@@ -1029,18 +1057,21 @@ export async function reportLinkService(
   const details = input.details ? input.details.slice(0, 1000) : null;
 
   try {
-    const { data, error } = await db.rpc("submit_link_report", {
-      p_code: input.code,
-      p_reason: input.reason,
-      p_details: details,
-      p_reporter_hash: reporterHash,
-    });
+    const rows = (await db.$queryRaw`
+      SELECT ok, already_reported, escalated
+      FROM public.submit_link_report(
+        ${input.code}::text,
+        ${input.reason}::text,
+        ${details}::text,
+        ${reporterHash}::text
+      )
+    `) as Array<{ ok: boolean; already_reported: boolean; escalated: boolean }> | undefined;
 
-    if (error || !data || data.length === 0) {
+    if (!rows || rows.length === 0) {
       return { ok: false, error: "server_error" };
     }
 
-    const row = data[0];
+    const row = rows[0]!;
     if (!row.ok) {
       return { ok: false, error: "link_not_found" };
     }

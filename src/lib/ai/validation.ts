@@ -32,7 +32,6 @@ import {
   REPURPOSER_MIN_ALNUM_CHARS,
   REPURPOSER_MIN_SOURCE_CHARS,
 } from "./repurposer";
-import { hasControlOrMalformedChars, countAlnumChars } from "./youtube";
 
 export const MAX_TEXT_INPUT_CHARS = 40_000;
 export const MIN_TEXT_INPUT_CHARS = 3;

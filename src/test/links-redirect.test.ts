@@ -187,54 +187,45 @@ describe("handleGoPostService (Native POST handler on /go/:code)", () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const createMockDb = (initialLinks: Record<string, any> = {}) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const links = new Map<string, any>(Object.entries(initialLinks));
+    const links = new Map<string, any>(
+      Object.entries(initialLinks).map(([k, v]) => [
+        k,
+        {
+          ...v,
+          targetHost: v.targetHost ?? v.target_host ?? null,
+          expiresAt: v.expiresAt ?? v.expires_at ?? null,
+          passwordHash: v.passwordHash ?? v.password_hash ?? null,
+          creatorTokenHash: v.creatorTokenHash ?? v.creator_token_hash ?? null,
+        },
+      ]),
+    );
     const clicks: string[] = [];
 
     const db = {
       clicks,
-      from: (table: string) => {
-        if (table === "short_links") {
-          let filterCode: string | null = null;
-          const query = {
-            select: () => query,
-            eq: (_col: string, val: string) => {
-              filterCode = val;
-              return query;
-            },
-            maybeSingle: async () => {
-              if (!filterCode || !links.has(filterCode)) {
-                return { data: null, error: null };
-              }
-              return { data: { ...links.get(filterCode) }, error: null };
-            },
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            update: (patch: any) => ({
-              eq: async (_col: string, val: string) => {
-                if (links.has(val)) {
-                  links.set(val, { ...links.get(val), ...patch });
-                }
-                return { error: null };
-              },
-            }),
-          };
-          return query;
-        }
-        if (table === "blocked_domains") {
-          return {
-            select: () => ({
-              data: [{ domain: "malware.com" }],
-              error: null,
-            }),
-          };
-        }
-        throw new Error(`Unexpected table ${table}`);
+      shortLink: {
+        findUnique: async ({ where }: { where: { code: string } }) =>
+          links.has(where.code) ? { ...links.get(where.code) } : null,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        update: async ({ where, data }: { where: { code: string }; data: any }) => {
+          if (links.has(where.code)) {
+            links.set(where.code, { ...links.get(where.code), ...data });
+          }
+          return links.get(where.code);
+        },
       },
-      rpc: async (fn: string, args: { p_code: string }) => {
-        if (fn === "register_click") {
-          clicks.push(args.p_code);
-          return { data: null, error: null };
+      blockedDomain: {
+        findMany: async () => [{ domain: "malware.com" }],
+      },
+      auditLog: {
+        create: async () => ({}),
+      },
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join(" ");
+        if (sql.includes("register_click")) {
+          clicks.push(String(values[0]));
         }
-        return { data: null, error: null };
+        return 1;
       },
     };
     return db;
@@ -457,13 +448,10 @@ describe("handleGoPostService (Native POST handler on /go/:code)", () => {
     });
     const failingDb = {
       ...db,
-      from: (table: string) => {
-        if (table === "blocked_domains") {
-          return {
-            select: async () => ({ data: null, error: { message: "db_error" } }),
-          };
-        }
-        return db.from(table);
+      blockedDomain: {
+        findMany: async () => {
+          throw new Error("db_error");
+        },
       },
     };
 

@@ -15,10 +15,15 @@ model ShortLink {
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz
   status           String       @default("active")
   creatorTokenHash String?      @map("creator_token_hash")
-  updatedAt        DateTime?    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
-  lastClickedAt    DateTime?    @map("last_clicked_at") @db.Timestamptz
-  targetHost       String?      @map("target_host")
+  updatedAt        DateTime?          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  lastClickedAt    DateTime?          @map("last_clicked_at") @db.Timestamptz
+  targetHost       String?            @map("target_host")
+  blockedReason    String?            @map("blocked_reason")
+  blockedAt        DateTime?          @map("blocked_at") @db.Timestamptz
+  reportCount      Int                @default(0) @map("report_count")
   reports          LinkReport[]
+  abuseReports     AbuseReport[]
+  moderationActions ModerationAction[]
 
   @@index([status], map: "short_links_status_idx")
   @@index([expiresAt], map: "short_links_expires_at_idx")
@@ -56,6 +61,98 @@ model RateLimit {
 
   @@id([key, windowStart])
   @@map("rate_limits")
+}
+
+model BlocklistEntry {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entryType       String    @map("entry_type")
+  valueNormalized String    @map("value_normalized")
+  valueHash       String    @map("value_hash")
+  source          String
+  category        String    @default("other")
+  severity        String    @default("high")
+  addedAt         DateTime  @default(now()) @map("added_at") @db.Timestamptz
+  expiresAt       DateTime? @map("expires_at") @db.Timestamptz
+  active          Boolean   @default(true)
+
+  @@unique([entryType, valueNormalized, source], map: "blocklist_entries_type_val_source_unique")
+  @@index([active, entryType, valueNormalized], map: "blocklist_entries_active_lookup_idx")
+  @@index([active, valueHash], map: "blocklist_entries_hash_lookup_idx")
+  @@index([expiresAt], map: "blocklist_entries_expires_idx")
+  @@index([source], map: "blocklist_entries_source_idx")
+  @@map("blocklist_entries")
+}
+
+model BlocklistSyncRun {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  source       String
+  startedAt    DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt   DateTime? @map("finished_at") @db.Timestamptz
+  status       String    @default("running")
+  fetched      Int       @default(0)
+  inserted     Int       @default(0)
+  updated      Int       @default(0)
+  removed      Int       @default(0)
+  error        String?
+  etag         String?
+  lastModified String?   @map("last_modified")
+
+  @@index([source, startedAt(sort: Desc)], map: "blocklist_sync_runs_source_started_idx")
+  @@map("blocklist_sync_runs")
+}
+
+model AbuseReport {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  linkId            String             @map("link_id")
+  reason            String
+  details           String?
+  reporterContact   String?            @map("reporter_contact")
+  reporterIpHash    String             @map("reporter_ip_hash")
+  status            String             @default("open")
+  resolutionNote    String?            @map("resolution_note")
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  createdDay        DateTime           @default(dbgenerated("((now() AT TIME ZONE 'UTC')::date)")) @map("created_day") @db.Date
+  resolvedAt        DateTime?          @map("resolved_at") @db.Timestamptz
+  resolvedBy        String?            @map("resolved_by")
+  shortLink         ShortLink          @relation(fields: [linkId], references: [code], onDelete: Cascade)
+  moderationActions ModerationAction[]
+
+  @@unique([linkId, reporterIpHash, createdDay], map: "abuse_reports_dedupe_day_unique")
+  @@index([linkId, status], map: "abuse_reports_link_status_idx")
+  @@index([status, createdAt(sort: Desc)], map: "abuse_reports_status_created_idx")
+  @@map("abuse_reports")
+}
+
+model ModerationAction {
+  id        String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  linkId    String       @map("link_id")
+  action    String
+  reason    String
+  actor     String
+  reportId  String?      @map("report_id") @db.Uuid
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  shortLink ShortLink    @relation(fields: [linkId], references: [code], onDelete: Cascade)
+  report    AbuseReport? @relation(fields: [reportId], references: [id], onDelete: SetNull)
+
+  @@index([linkId, createdAt(sort: Desc)], map: "moderation_actions_link_created_idx")
+  @@map("moderation_actions")
+}
+
+model AuditLog {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorType   String   @map("actor_type")
+  actorIdHash String?  @map("actor_id_hash")
+  eventType   String   @map("event_type")
+  linkId      String?  @map("link_id")
+  requestId   String?  @map("request_id")
+  ipHash      String?  @map("ip_hash")
+  metadata    Json     @default("{}") @db.JsonB
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([createdAt(sort: Desc)], map: "audit_log_created_at_idx")
+  @@index([eventType, createdAt(sort: Desc)], map: "audit_log_event_created_idx")
+  @@index([linkId, createdAt(sort: Desc)], map: "audit_log_link_created_idx")
+  @@map("audit_log")
 }
 
 model AiDailyBudget {
