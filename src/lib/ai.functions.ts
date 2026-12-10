@@ -53,6 +53,8 @@ export async function runAiTool({
   data: {
     tool: string;
     input: string;
+    temperature?: number;
+    maxTokens?: number;
     botToken?: string;
     honeypot?: string;
   };

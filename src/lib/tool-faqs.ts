@@ -480,43 +480,43 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
   "video-summarizer": [
     {
       q: "How does the AI Video and Media Summarizer work?",
-      a: "Our neural model analyzes video and media audio, transcripts, or spoken dialogue, isolates primary thesis arguments, filters out conversational filler, and formats key takeaways into structured, scannable bullet points.",
+      a: "Paste a video transcript, import a .txt/.srt/.vtt/.md file, or upload an audio/video recording (up to 24 MiB direct, or up to 250 MiB with optional in-browser 16 kHz mono WAV extraction). The server AI gateway extracts a two-sentence TL;DR, 5–8 key points, grounded chapters when timestamps exist, and action items when present.",
     },
     {
       q: "Can I paste a transcript from YouTube, Zoom, or Google Meet?",
-      a: "Yes. You can paste raw transcripts with or without timestamps from YouTube, Loom, Zoom cloud recordings, Otter.ai, or Microsoft Teams.",
+      a: "Yes. You can paste raw transcripts with or without timestamps from YouTube's Show transcript panel, Zoom, Loom, Google Meet, or Microsoft Teams, or import .srt and .vtt subtitle files directly.",
     },
     {
       q: "How does chapter and timestamp generation work?",
-      a: "The AI detects semantic shifts in the subject matter and generates clean timestamped chapters (e.g. `02:15 - Pricing Architecture`) ready to copy directly into YouTube descriptions or meeting notes.",
+      a: "Chapters are strictly anchored to verified timestamps present in your pasted/imported transcript or returned as provider segments (such as OpenAI Whisper verbose_json). When timestamps are absent or a transcription provider returns untimed text, Marvedge omits the Chapters section rather than inventing times.",
     },
     {
       q: "What languages can the summarizer process?",
-      a: "The AI natively processes over 40 languages, including English, Spanish, German, French, Japanese, Mandarin, and Hindi, with automatic language detection.",
+      a: "Multilingual transcripts and audio supported by your configured AI gateway provider (such as OpenAI or Gemini) can be transcribed and summarized in their source language.",
     },
     {
       q: "Does it identify actionable decisions and tasks?",
-      a: "Yes. The summary includes a dedicated 'Action Items & Decisions' section highlighting who committed to what during the session.",
+      a: "Yes. When decisions, owners, or follow-up tasks appear in the transcript (especially in Meeting Action Items mode), the summary includes a dedicated Action Items & Decisions list.",
     },
     {
-      q: "Can I choose between an executive brief and detailed notes?",
-      a: "Yes. Pick Short, Medium, or Detailed summary length, plus a Chapters breakdown whenever timestamps appear in your source transcript.",
+      q: "What output formats and presets are available?",
+      a: "Choose among General Summary, Executive Brief, Lecture Notes, Meeting Action Items, or Clips & Show Notes, plus an optional Separate Speaker attribution toggle.",
     },
     {
-      q: "Is my transcript data used to train public AI models?",
-      a: "No. All API calls use private zero-retention enterprise inference endpoints. Your internal company transcripts are never stored or used for model training.",
+      q: "How is transcript and media privacy handled?",
+      a: "Media validation and optional WAV extraction happen in your browser, while transcription and summarization run server-side through the Marvedge AI Gateway without storing transcript text or audio inside gateway usage logs. Data handling by the upstream model depends on the configured provider (OpenAI, Gemini, or Lovable Gateway).",
     },
     {
       q: "What is the maximum transcript length supported?",
-      a: "The engine easily processes long-form content up to 100,000 tokens (approximately 2.5 hours of continuous spoken conversation) in a single request.",
+      a: "Up to 120,000 characters total. Transcripts up to 36,000 characters summarize in a single pass; transcripts from 36,001 to 120,000 characters are split cleanly on line/sentence boundaries and processed via sequential map-reduce (up to 4 chunks plus 1 consolidation call) with partial-failure retry recovery.",
     },
     {
-      q: "Can I copy the summary directly to Notion or Slack?",
-      a: "Yes. Output is formatted with clean GitHub-flavored Markdown headers, bold highlights, and bullet lists ready for instant copy-pasting.",
+      q: "Can I copy the summary directly to Notion or export Markdown?",
+      a: "Yes. Copy formatted Markdown with one click or download a ready-to-share `video-summary.md` file.",
     },
     {
-      q: "How does this compare to watching the full recording?",
-      a: "Users report saving 80% to 90% of their time by skimming the structured AI takeaways before deciding if a specific video timestamp warrants full playback.",
+      q: "Does this tool accept raw audio or video files directly?",
+      a: "Yes. Switch to the Audio / Video Upload tab to transcribe MP3, WAV, OGG, FLAC, AAC, M4A, MP4, WebM, or MOV recordings (up to 24 MiB direct upload, or up to 250 MiB with browser audio extraction into a <= 24 MiB WAV), edit the transcript if needed, and summarize through the same shared pipeline.",
     },
   ],
 

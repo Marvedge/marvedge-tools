@@ -4,184 +4,184 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
   "video-summarizer": {
     seoTitle: "AI Video and Media Summarizer | Marvedge",
     metaDescription:
-      "Condense video recordings, audio, and transcripts into a 2-sentence TL;DR, 5-8 key bullets, action items, and verified chapters.",
+      "Summarize transcripts up to 120,000 characters or transcribe audio/video clips into a 2-sentence TL;DR, 5-8 key bullets, action items, and grounded chapters.",
     primaryKeyword: "ai video and media summarizer",
     applicationCategory: "BusinessApplication",
     definitionLead:
-      "Marvedge AI Video and Media Summarizer condenses long video, audio, podcast, and YouTube recordings into structured, scannable takeaways in seconds. Ingest media files, YouTube links, or paste transcripts up to 40,000 characters to receive a tight TL;DR, key takeaways, and timestamped chapters.",
-    lastUpdated: "November 2026",
-    lastUpdatedIso: "2026-11-12",
+      "Marvedge AI Video and Media Summarizer turns transcripts (`.txt`, `.srt`, `.vtt`, `.md`) and recorded audio/video files into a concise two-sentence TL;DR, 5–8 key points, action items, and chronological chapters anchored strictly to verified timestamps. Supports pasted scripts up to 120,000 characters via boundary-aware chunked summarization plus audio/video transcription under 24 MiB.",
+    lastUpdated: "December 2026",
+    lastUpdatedIso: "2026-12-09",
     capabilities: [
-      "2-sentence executive TL;DR",
-      "5-8 scannable key bullets",
-      "Timestamp-grounded chapters",
-      "Short, Medium & Detailed modes",
+      "Transcript paste up to 120,000 chars",
+      "Audio/video transcription (<= 24 MiB)",
+      "Verified-timestamp chapters only",
+      "5 structured output presets & .md export",
     ],
     howItWorks: {
-      heading: "How to summarize a video transcript into key notes",
+      heading: "How to summarize a video transcript or recording",
       intro:
-        "Skip re-watching 45-minute meeting replays. Paste the transcript once to pull out structure, decisions, and chapters.",
+        "Skip re-watching long meeting replays. Paste a transcript, import captions, or upload a recording to extract structured takeaways cleanly.",
       steps: [
         {
-          title: "Paste your video transcript (up to 40,000 chars)",
-          body: "Drop raw text from YouTube, Zoom, Riverside, Loom, or Descript into the Transcript box. Include timestamps like 01:41 if you want clean chapter markers generated automatically.",
+          title: "Paste transcript text or upload audio/video",
+          body: "Paste up to 120,000 characters, import a `.txt`, `.srt`, `.vtt`, or `.md` file, or switch to Audio / Video Upload to transcribe MP3, WAV, M4A, MP4, WebM, or MOV files (max 24 MiB direct).",
         },
         {
-          title: "Pick Short, Medium, or Detailed output length",
-          body: "Choose Short for Slack updates, Medium for show notes and team handoffs, or Detailed when documenting multi-topic product interviews.",
+          title: "Choose an output preset and speaker option",
+          body: "Pick General Summary, Executive Brief, Lecture Notes, Meeting Action Items, or Clips & Show Notes, and toggle Separate Speaker attribution if needed.",
         },
         {
-          title: "Generate, review, and copy structured notes",
-          body: "Click Summarize to get a tight TL;DR, bulleted Key points, and verified Chapters, then click Copy to paste into Notion, Linear, or Google Docs.",
+          title: "Generate, inspect grounded chapters, and export Markdown",
+          body: "Transcripts over 36,000 characters run sequentially in boundary-aware parts with partial-retry recovery. Copy Markdown or save `video-summary.md`.",
         },
       ],
     },
     environments: {
       heading: "Built for every async team workflow",
       intro:
-        "Most video insights get lost inside hours of unindexed recordings. Convert transcripts into reusable written artifacts.",
+        "Most video insights get lost inside hours of unindexed recordings. Convert transcripts and media into reusable written artifacts.",
       cards: [
         {
-          title: "Show Notes & Chapters",
+          title: "Show Notes & Grounded Chapters",
           steps: [
-            "Paste SRT text or timestamped transcripts to automatically extract chapter breakpoints.",
-            "Chapters appear strictly when real source timestamps exist in your input.",
-            "Paste the Key points block straight beneath embedded videos.",
+            "Import `.srt`/`.vtt` captions or paste `[MM:SS]` transcripts to generate chronological chapters.",
+            "OpenAI Whisper `verbose_json` segment timestamps flow through automatically from uploads.",
+            "Untimed transcripts omit chapters rather than inventing placeholder times.",
           ],
         },
         {
-          title: "Customer Interview Synthesis",
+          title: "Long Calls & Map-Reduce Recovery",
           steps: [
-            "Cleanly compress 30-minute discovery call transcripts before team syncs.",
-            "Preserve exact user workflows and feature requests across 5 to 8 concise bullets.",
-            "Paste key findings straight into roadmap tickets or weekly recaps.",
+            "Single-pass summarization runs up to 36,000 characters in one gateway request.",
+            "36,001–120,000 characters split on line/sentence boundaries (up to 4 parts + 1 merge).",
+            "If a transient rate limit or error interrupts part 2+, completed parts stay preserved for one-click retry.",
           ],
         },
         {
-          title: "Non-Stored API Requests",
+          title: "Audio & Video Upload Support",
           steps: [
-            "Requests run via server gateway with storage disabled (`store: false`).",
-            "Only pasted transcript text is sent; raw video files never upload here.",
-            "Click Clear example anytime to start clean.",
+            "Validates magic bytes before upload across 10 audio/video formats.",
+            "Optional in-browser extraction converts up to 250 MiB video into compact 16 kHz mono WAV (<= 24 MiB).",
+            "Edit transcribed text freely before running the shared summary engine.",
           ],
         },
       ],
-      note: "Grounded chapter timestamps with zero hallucinated times. Unlike summarizers that invent fake `04:15` timestamps on plain prose, Marvedge only writes a Chapters section when genuine timestamps exist inside your pasted transcript.",
+      note: "Grounded chapter timestamps with zero fabricated times. Chapters are strictly validated against real timestamps present in the source transcript or OpenAI Whisper `verbose_json` provider segments; untimed inputs omit chapters cleanly.",
     },
     specs: {
       heading: "Input limits and structured output sections",
       intro:
-        "Clear formatting constraints keep outputs predictable for knowledge bases and changelogs.",
+        "Explicit limits prevent silent truncation and keep gateway call budgets predictable.",
       items: [
         {
-          label: "Max input length",
-          value: "40,000 chars",
-          detail: "Holds roughly 6,000 to 7,500 spoken words (~45 to 60 minutes of speech).",
+          label: "Max transcript length",
+          value: "120,000 chars",
+          detail: "Single pass up to 36,000 chars; 36,001–120,000 chars use sequential chunking (<= 4 parts + merge).",
+        },
+        {
+          label: "Media upload limit",
+          value: "24 MiB direct",
+          detail:
+            "Supports MP3, WAV, OGG, FLAC, AAC, M4A, MP4, WebM, MOV (or <= 250 MiB source before optional browser WAV extraction).",
         },
         {
           label: "Output sections",
           value: "TL;DR + Bullets + Chapters",
-          detail: "Two-sentence summary, 5-8 `-` bullets, and verified chapters when timestamped.",
+          detail: "Two-sentence TL;DR, 5–8 key points, optional action items, and grounded chronological chapters.",
         },
         {
-          label: "Length presets",
-          value: "3 depths",
-          detail: "Switch between Short, Medium (default), and Detailed response depth.",
+          label: "Output presets",
+          value: "5 modes",
+          detail: "General Summary, Executive Brief, Lecture Notes, Meeting Action Items, and Clips & Show Notes.",
         },
         {
-          label: "Raw video needed?",
-          value: "No (text only)",
-          detail:
-            "Processes transcript text rapidly without burning bandwidth on gigabyte MP4 uploads.",
-        },
-        {
-          label: "Retention setting",
-          value: "store: false",
-          detail: "Provider requests opt out of remote conversation state storage.",
+          label: "Gateway call budget",
+          value: "1 to 6 calls",
+          detail: "Up to 4 map + 1 reduce (+1 optional transcription) inside the default 6 requests/minute visitor limit.",
         },
         {
           label: "Format compatibility",
-          value: "Plain text / Markdown",
-          detail: "Pastes cleanly into Slack, Notion, Obsidian, Jira, and YouTube descriptions.",
+          value: "Markdown (.md) / Copy",
+          detail: "One-click copy or download `video-summary.md` for Slack, Notion, Linear, or YouTube descriptions.",
         },
       ],
       callouts: [
         {
-          title: "Don't have a written transcript yet?",
-          body: "Drop your audio or video file (up to 24 MB) into Marvedge Subtitle Generator first, copy the full plain-text transcript button, and paste it straight here.",
+          title: "When do chapter timestamps appear?",
+          body: "Chapters appear when your transcript contains real timestamps (or Whisper `verbose_json` returns verified segments). Gemini/Lovable plain-text transcripts without segments are treated honestly as untimed.",
         },
         {
           title: "Preserving speaker attribution in interviews",
-          body: "Keep speaker names (`Alex:` / `Jordan:`) and timestamps (`[02:14]`) in your paste so bullets distinguish who raised an objection or insight.",
+          body: "Enable Separate Speaker and keep speaker labels (`Alice:` / `Jordan:`) in your pasted transcript so key points and action items preserve attribution.",
         },
         {
-          title: "Splitting 2-hour town halls cleanly",
-          body: "If your complete transcript exceeds 40,000 characters, run the first 45 minutes and second 45 minutes in two clean passes by agenda topic.",
+          title: "Handling transcripts over 120,000 characters",
+          body: "Inputs above 120,000 characters are explicitly rejected instead of clipped so important context is never silently dropped.",
         },
       ],
     },
     compatibility: {
-      heading: "Transcript source compatibility",
+      heading: "Transcript & media source compatibility",
       intro:
-        "Works smoothly with raw exports from common video recorders, caption files, and conference tools.",
-      columns: ["Transcript source", "Supported", "Formatting tip"],
+        "Supports both direct text/caption workflows and audio/video transcription through Marvedge's AI gateway.",
+      columns: ["Source input", "Supported", "Behavior notes"],
       rows: [
         {
-          target: "Zoom, Meet, Teams & Loom transcripts",
+          target: "Pasted transcripts (Zoom, Meet, Teams, YouTube)",
           status: "Yes",
-          detail: "Paste complete copied VTT/TXT transcripts including timestamps cleanly.",
+          detail: "Preserves inline `00:24` / `[01:02:15]` timestamps cleanly up to 120,000 characters.",
         },
         {
-          target: "YouTube 'Show transcript' copy-paste",
+          target: "Imported `.txt`, `.srt`, `.vtt`, `.md` files",
           status: "Yes",
-          detail: "Maintains inline `0:24` timestamps so accurate Chapters build automatically.",
+          detail: "Parses SRT/WebVTT cue timestamps into `[MM:SS]` anchors directly in the browser.",
         },
         {
-          target: "SRT or VTT subtitle text",
+          target: "Audio & video files (`<= 24 MiB`)",
           status: "Yes",
-          detail: "Handles cue numbers and timecodes smoothly while extracting clean themes.",
+          detail: "Magic-byte validated and transcribed via `/api/ai` / Server Action (`runTranscribe`).",
         },
         {
-          target: "Raw `.mp4` / `.mov` files without text",
-          status: "Partial",
+          target: "Large video files (`<= 250 MiB`)",
+          status: "Conditional",
           detail:
-            "Transcribe the media file in Subtitle Generator first, then summarize the output text.",
+            "Optional in-browser 16 kHz mono WAV extraction succeeds whenever extracted WAV fits under 24 MiB.",
         },
         {
-          target: "Pasted text over 40,000 characters",
-          status: "No",
+          target: "Untimed transcripts or > 120,000 chars",
+          status: "Explicit rule",
           detail:
-            "Trim introductions or run 40k-character halves per session to stay within validator caps.",
+            "Untimed transcripts omit chapters instead of guessing times; >120k chars is explicitly rejected without truncation.",
         },
       ],
     },
     troubleshooting: {
       heading: "Troubleshooting transcript summaries",
-      intro: "Resolve validation or formatting issues quickly.",
+      intro: "Resolve validation, timestamp, or chunk-limit issues cleanly.",
       items: [
         {
           issue: "Chapters section did not appear in result",
-          fix: "Chapters only generate when explicit timestamps (`00:24`, `[1:02]`, `00:04:10`) exist in your pasted transcript so zero times get fabricated. Paste a timestamped transcript if chapters are required.",
+          fix: "Chapters only generate when verified timestamps (`00:24`, `[1:02]`, `00:04:10`, or Whisper `verbose_json` segments) exist. Untimed plain text omits chapters so zero times are fabricated.",
         },
         {
-          issue: "Submit fails on unusually long webinar transcripts",
-          fix: "Check character count against the 40,000-character limit. Split multi-hour events into discrete half-hour blocks.",
+          issue: "Transcript exceeds the 120,000-character limit",
+          fix: "Split multi-hour transcripts into separate <=120,000-character parts to avoid silent truncation.",
         },
         {
-          issue: "Temporary rate limit error (429)",
-          fix: "Wait 10 to 15 seconds between burst requests and retry once traffic clears.",
+          issue: "Long-transcript part hit a rate limit (429)",
+          fix: "Wait for the Retry-After cooldown (typically up to 60s on the 6 requests/minute visitor limit) and click the Retry Part button, since earlier completed parts stay preserved.",
         },
         {
-          issue: "Summary sounds slightly too brief on technical talks",
-          fix: "Change Summary length from Short or Medium to Detailed and click Summarize again.",
+          issue: "Extracted WAV still exceeds 24 MiB",
+          fix: "Trim recordings longer than ~12 minutes or upload compressed MP3/M4A audio under 24 MiB.",
         },
       ],
     },
     privacy: {
-      heading: "Zero retention mode on submitted transcripts",
+      heading: "Server gateway handling",
       paragraphs: [
-        "Text payloads pass securely via server inference with storage turned off at request time. Summarize calls and articles straight away without binding notes to a user dashboard.",
-        "Always proofread names, dates, and product terminology against the original call before sharing externally.",
+        "Media validation, .srt/.vtt parsing, and optional browser audio extraction run locally before upload. Transcription and summarization requests go exclusively through the server-side AI gateway with usage metadata logged separately from prompt/transcript content.",
+        "Always verify names, dates, and quoted decisions against the source recording before publishing.",
       ],
     },
   },

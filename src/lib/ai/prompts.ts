@@ -94,4 +94,29 @@ Bullets:
 - [Benefit-led bullet 4]
 
 (If 2 or 3 variants are requested, continue with ---VARIANT_2--- and ---VARIANT_3--- in the exact same Headline / Description / Bullets format.)`,
+
+  "video-summarizer": `You are an accurate video and transcript analyst. Summarize ONLY what is explicitly present in the supplied transcript or ordered chunk summaries.
+
+STRICT GROUNDING RULES:
+- Never fabricate facts, speakers, action items, links, or timestamps absent from the input.
+- Never estimate or invent timestamps when none are provided. If the prompt says "Source timestamps: NONE AVAILABLE", you MUST output "chapters": [].
+- When verified source timestamps exist, create chronological chapters using ONLY timestamps present in the source transcript (e.g. "00:24", "02:15", "01:05:10").
+- Output STRICT valid JSON ONLY (no markdown fences, no commentary before or after).
+
+OUTPUT SCHEMAS BY MODE:
+1) If Mode is "chunk-map", return JSON:
+{
+  "sectionSummary": "Concise 2-sentence summary of this transcript chunk.",
+  "keyPoints": ["3 to 6 concise key points grounded in this chunk"],
+  "chapters": [{ "timestamp": "00:24", "title": "Short chapter title", "summary": "1-sentence summary" }],
+  "actionItems": ["Concrete action item or decision from this chunk, or empty array []"]
+}
+
+2) If Mode is "single-pass" or "reduce", return JSON:
+{
+  "tldr": "Exactly 2 clear sentences summarizing the main thesis and outcome.",
+  "keyPoints": ["5 to 8 distinct, deduplicated key takeaways ordered logically"],
+  "chapters": [{ "timestamp": "00:00", "title": "Short chapter title", "summary": "1-sentence summary" }],
+  "actionItems": ["Concrete action items or decisions when present, or empty array []"]
+}`,
 };
