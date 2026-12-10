@@ -129,6 +129,12 @@ const textRequestSchema = z.object({
     .trim()
     .min(MIN_TEXT_INPUT_CHARS, `Input must be at least ${MIN_TEXT_INPUT_CHARS} characters.`)
     .max(MAX_TEXT_INPUT_CHARS, `Input exceeds ${MAX_TEXT_INPUT_CHARS.toLocaleString()} characters.`),
+  systemPrompt: z
+    .string()
+    .trim()
+    .min(1, "System prompt cannot be empty.")
+    .max(20_000, "System prompt exceeds 20,000 characters.")
+    .optional(),
   temperature: z.number().min(0).max(1.5).optional(),
   maxTokens: z.number().int().min(64).max(4096).optional(),
   botToken: z.string().max(4096).optional(),
@@ -158,6 +164,7 @@ const transcriptionMetaSchema = z.object({
 export interface ValidatedTextInput {
   tool: (typeof SUPPORTED_TEXT_TOOLS)[number];
   input: string;
+  systemPrompt?: string;
   temperature?: number;
   maxTokens?: number;
   botToken?: string;
@@ -193,7 +200,10 @@ export function validateTextRequest(raw: unknown): ValidatedTextInput {
   }
 
   const normalizedInput = parsed.data.input;
-  if (hasControlOrMalformedChars(normalizedInput)) {
+  if (
+    hasControlOrMalformedChars(normalizedInput) ||
+    (parsed.data.systemPrompt && hasControlOrMalformedChars(parsed.data.systemPrompt))
+  ) {
     throw new AiGatewayError(
       "validation_error",
       "Input contains unsupported control or malformed characters.",
