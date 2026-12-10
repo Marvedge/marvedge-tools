@@ -815,11 +815,41 @@ const extOf = (b: Blob) => (b.type.includes("mp4") ? "mp4" : "webm");
 /* ---------- Video Compressor (Original UI + T-00023 Presets & Bitrate Logic) ---------- */
 const COMPRESS_MAX_FILE_SIZE_MB = 100;
 const COMPRESS_AUDIO_BITRATE = 128_000;
-const COMPRESS_PRESETS = [
-  { label: "Chat / Web — 25 MB", size: 25 },
-  { label: "Standard — 50 MB", size: 50 },
-  { label: "High quality — 100 MB", size: 100 },
-] as const;
+export type CompressPreset =
+  | { id: string; label: string; kind: "percent"; fraction: number }
+  | { id: string; label: string; kind: "fixed"; sizeMb: number };
+
+// Relative presets always shrink the file. Fixed presets are only offered when they
+// are smaller than the uploaded file. A 100 MB preset is not offered because uploads
+// are limited to COMPRESS_MAX_FILE_SIZE_MB, so it could never reduce a file.
+export const COMPRESS_PRESETS: readonly CompressPreset[] = [
+  { id: "pct-75", label: "Light (75% of original)", kind: "percent", fraction: 0.75 },
+  { id: "pct-50", label: "Balanced (50% of original)", kind: "percent", fraction: 0.5 },
+  { id: "pct-25", label: "Strong (25% of original)", kind: "percent", fraction: 0.25 },
+  { id: "fixed-25", label: "Chat / Web (25 MB)", kind: "fixed", sizeMb: 25 },
+  { id: "fixed-50", label: "Standard (50 MB)", kind: "fixed", sizeMb: 50 },
+];
+export const DEFAULT_COMPRESS_PRESET_ID = "pct-50";
+
+/** Target output size in MB for a preset and a given input file size. */
+export function resolveCompressionTargetMb(preset: CompressPreset, fileSizeBytes: number): number {
+  if (preset.kind === "fixed") return preset.sizeMb;
+  if (fileSizeBytes <= 0) return 0;
+  return (fileSizeBytes * preset.fraction) / (1024 * 1024);
+}
+
+/** A preset is usable only if its target is smaller than the input file. */
+export function isCompressionPresetUsable(preset: CompressPreset, fileSizeBytes: number): boolean {
+  if (fileSizeBytes <= 0) return preset.kind === "percent";
+  return resolveCompressionTargetMb(preset, fileSizeBytes) * 1024 * 1024 < fileSizeBytes;
+}
+
+/** The selected preset if it can shrink the file, otherwise the default relative preset. */
+export function pickEffectivePreset(presetId: string, fileSizeBytes: number): CompressPreset {
+  const selected = COMPRESS_PRESETS.find((preset) => preset.id === presetId);
+  if (selected && isCompressionPresetUsable(selected, fileSizeBytes)) return selected;
+  return COMPRESS_PRESETS.find((preset) => preset.id === DEFAULT_COMPRESS_PRESET_ID)!;
+}
 const COMPRESS_RESOLUTIONS = [1080, 720, 480, 360] as const;
 
 export function getCompressionMilestoneMessage(pct: number): string {
@@ -862,7 +892,7 @@ export function computeCompressionBitrates(
 export function VideoCompressor() {
   const v = useVideo();
   const [resolution, setResolution] = useState<number>(720);
-  const [targetSize, setTargetSize] = useState<number>(25);
+  const [presetId, setPresetId] = useState<string>(DEFAULT_COMPRESS_PRESET_ID);
   const [p, setP] = useState(0);
   const [progressStatus, setProgressStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -904,11 +934,10 @@ export function VideoCompressor() {
     };
   }, []);
 
-  const compressionPlan = computeCompressionBitrates(
-    v.file?.size ?? 0,
-    v.dur,
-    targetSize,
-  );
+  const fileSizeBytes = v.file?.size ?? 0;
+  const activePreset = pickEffectivePreset(presetId, fileSizeBytes);
+  const targetSize = resolveCompressionTargetMb(activePreset, fileSizeBytes);
+  const compressionPlan = computeCompressionBitrates(fileSizeBytes, v.dur, targetSize);
   const estimatedBitrate = compressionPlan.videoBitrate;
   const estimatedOutputSize = compressionPlan.estimatedOutputBytes;
 
@@ -1176,26 +1205,38 @@ export function VideoCompressor() {
             </p>
             <Field label="Target preset">
               <div className="flex flex-wrap gap-2">
-                {COMPRESS_PRESETS.map((preset) => (
-                  <button
-                    key={preset.size}
-                    type="button"
-                    aria-pressed={targetSize === preset.size}
-                    onClick={() => setTargetSize(preset.size)}
-                    className={`cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      targetSize === preset.size
-                        ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-                        : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2]"
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
+                {COMPRESS_PRESETS.map((preset) => {
+                  const usable = isCompressionPresetUsable(preset, fileSizeBytes);
+                  const selected = activePreset.id === preset.id;
+                  const targetMb = resolveCompressionTargetMb(preset, fileSizeBytes);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={!usable || busy}
+                      title={usable ? undefined : "Larger than your file, so it cannot make it smaller"}
+                      onClick={() => setPresetId(preset.id)}
+                      className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        !usable
+                          ? "cursor-not-allowed border-[#E5DED0] bg-[#F4F1EA] text-[#A39E93] line-through"
+                          : selected
+                            ? "cursor-pointer border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                            : "cursor-pointer border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2]"
+                      }`}
+                    >
+                      {preset.label}
+                      {preset.kind === "percent" && fileSizeBytes > 0
+                        ? ` · ${fmtBytes(targetMb * 1024 * 1024)}`
+                        : ""}
+                    </button>
+                  );
+                })}
               </div>
             </Field>
             <Field
               label="Resolution"
-              hint={`Estimated output ≈ ${fmtBytes(estimatedOutputSize)} (${Math.round(estimatedBitrate / 1000)} kbps video + 128 kbps audio)`}
+              hint={`Estimated output ≈ ${fmtBytes(estimatedOutputSize)} (${Math.round(estimatedBitrate / 1000)} kbps video + ${Math.round(compressionPlan.audioBitrate / 1000)} kbps audio)`}
             >
               <select
                 className={inputCls}
