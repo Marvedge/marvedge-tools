@@ -120,12 +120,12 @@ describe("security headers, CSP nonces, and rate-limit cleanup (T-00040)", () =>
 
     let calls = 0;
     const mockDb = {
-      rpc: async () => {
+      $queryRaw: async () => {
         calls += 1;
         // First 2 batches return full batchSize=100, 3rd returns 25 -> stops cleanly
-        return { data: calls < 3 ? 100 : 25, error: null };
+        return [{ deleted: calls < 3 ? 100 : 25 }];
       },
-      from: () => ({ insert: async () => ({ error: null }) }),
+      auditLog: { create: async () => ({}) },
     };
 
     const res = await runRateLimitCleanupService({ db: mockDb, batchSize: 100, maxBatches: 10 });

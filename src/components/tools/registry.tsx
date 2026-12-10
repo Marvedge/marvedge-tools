@@ -21,7 +21,7 @@ const AiTextTool = lazy(() => import("./AiTools").then((m) => ({ default: m.AiTe
 const ScreenshotGuide = lazy(() => import("./ScreenshotGuide").then((m) => ({ default: m.ScreenshotGuide })));
 const SubtitleGenerator = lazy(() => import("./AiTools").then((m) => ({ default: m.SubtitleGenerator })));
 const VoiceoverGenerator = lazy(() => import("./VoiceoverGenerator").then((m) => ({ default: m.VoiceoverGenerator })));
-const VideoSummarizer = lazy(() => import("./AiTools").then((m) => ({ default: m.VideoSummarizer })));
+const VideoSummarizer = lazy(() => import("./VideoSummarizer").then((m) => ({ default: m.VideoSummarizer })));
 const YoutubeTitleGenerator = lazy(() => import("./AiTools").then((m) => ({ default: m.YoutubeTitleGenerator })));
 const ContentRepurposer = lazy(() => import("./ContentRepurposer").then((m) => ({ default: m.ContentRepurposer })));
 const ProductDescriptionGenerator = lazy(() =>

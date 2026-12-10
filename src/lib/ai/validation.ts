@@ -32,7 +32,6 @@ import {
   REPURPOSER_MIN_ALNUM_CHARS,
   REPURPOSER_MIN_SOURCE_CHARS,
 } from "./repurposer";
-import { hasControlOrMalformedChars, countAlnumChars } from "./youtube";
 
 export const MAX_TEXT_INPUT_CHARS = 40_000;
 export const MIN_TEXT_INPUT_CHARS = 3;
@@ -117,6 +116,12 @@ function extractWrappedTextPayload(tool: string, input: string): string | null {
   }
   if (tool === "content-repurposer" && /^Desired Voice\/Tone:/i.test(input)) {
     const match = input.match(/(?:^|\n)Source Content to Repurpose:\s*([\s\S]*)$/i);
+    return match ? (match[1] ?? "").trim() : null;
+  }
+  if (tool === "video-summarizer" && /^Mode:\s*(?:single-pass|chunk-map|reduce)/i.test(input)) {
+    const match = input.match(
+      /(?:^|\n)(?:Transcript|Transcript Chunk|Ordered Chunk Summaries \(JSON\)):\s*([\s\S]*)$/i,
+    );
     return match ? (match[1] ?? "").trim() : null;
   }
   return null;

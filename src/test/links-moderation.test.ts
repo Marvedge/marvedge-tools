@@ -4,9 +4,31 @@ import { getReportDetailService, moderateLinkService } from "@/lib/links/admin.s
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function createModerationMockDb(seed?: { links?: Record<string, any>; reports?: any[] }) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const shortLinks = new Map<string, any>(Object.entries(seed?.links ?? {}));
+  const shortLinks = new Map<string, any>(
+    Object.entries(seed?.links ?? {}).map(([k, v]) => [
+      k,
+      {
+        ...v,
+        targetHost: v.targetHost ?? v.target_host ?? null,
+        reportCount: v.reportCount ?? v.report_count ?? 0,
+        blockedReason: v.blockedReason ?? v.blocked_reason ?? null,
+        blockedAt: v.blockedAt ?? v.blocked_at ?? null,
+        createdAt: v.createdAt ?? v.created_at ?? null,
+        expiresAt: v.expiresAt ?? v.expires_at ?? null,
+      },
+    ]),
+  );
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const abuseReports: any[] = [...(seed?.reports ?? [])];
+  const abuseReports: any[] = (seed?.reports ?? []).map((r) => ({
+    ...r,
+    linkId: r.linkId ?? r.link_id,
+    reporterContact: r.reporterContact ?? r.reporter_contact ?? null,
+    reporterIpHash: r.reporterIpHash ?? r.reporter_ip_hash,
+    resolutionNote: r.resolutionNote ?? r.resolution_note ?? null,
+    createdAt: r.createdAt ?? r.created_at ?? null,
+    resolvedAt: r.resolvedAt ?? r.resolved_at ?? null,
+    resolvedBy: r.resolvedBy ?? r.resolved_by ?? null,
+  }));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const blockedDomains = new Map<string, any>();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -23,130 +45,78 @@ function createModerationMockDb(seed?: { links?: Record<string, any>; reports?: 
     _blocklistEntries: blocklistEntries,
     _moderationActions: moderationActions,
     _auditLogs: auditLogs,
-    from: (table: string) => {
-      if (table === "short_links") {
+    shortLink: {
+      findUnique: async ({ where }: { where: { code: string } }) =>
+        shortLinks.has(where.code) ? { ...shortLinks.get(where.code) } : null,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      update: async ({ where, data }: { where: { code: string }; data: any }) => {
+        const existing = shortLinks.get(where.code);
+        const next = { ...existing, ...data };
+        shortLinks.set(where.code, next);
+        return next;
+      },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: { targetHost?: string; status?: { in?: string[] } };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const filters: Record<string, any> = {};
-        let inStatuses: string[] | null = null;
-        const query = {
-          select: () => query,
-          eq: (col: string, val: string) => {
-            filters[col] = val;
-            return query;
-          },
-          in: (_col: string, vals: string[]) => {
-            inStatuses = vals;
-            return query;
-          },
-          maybeSingle: async () => {
-            const row = filters.code ? shortLinks.get(filters.code) : null;
-            return { data: row ? { ...row } : null, error: null };
-          },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          update: (patch: any) => {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const uFilters: Record<string, any> = {};
-            let uInStatuses: string[] | null = null;
-            const applyUpdates = () => {
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              const updated: any[] = [];
-              for (const [k, row] of shortLinks.entries()) {
-                if (uFilters.code && row.code !== uFilters.code) continue;
-                if (uFilters.target_host && row.target_host !== uFilters.target_host) continue;
-                if (uInStatuses && !uInStatuses.includes(row.status)) continue;
-                const next = { ...row, ...patch };
-                shortLinks.set(k, next);
-                updated.push(next);
-              }
-              return updated;
-            };
-            const uq = {
-              eq: (col: string, val: string) => {
-                uFilters[col] = val;
-                return uq;
-              },
-              in: (_col: string, vals: string[]) => {
-                uInStatuses = vals;
-                return uq;
-              },
-              select: async () => ({ data: applyUpdates(), error: null }),
-              then: (resolve: (v: unknown) => void) => {
-                applyUpdates();
-                resolve({ error: null });
-              },
-            };
-            return uq;
-          },
-        };
-        void inStatuses;
-        return query;
-      }
-
-      if (table === "abuse_reports") {
-        let idFilter = "";
-        const query = {
-          select: () => query,
-          eq: (_col: string, val: string) => {
-            idFilter = val;
-            return query;
-          },
-          maybeSingle: async () => {
-            const r = abuseReports.find((x) => x.id === idFilter);
-            return { data: r ? { ...r } : null, error: null };
-          },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          update: (patch: any) => ({
-            eq: async (_col: string, id: string) => {
-              const r = abuseReports.find((x) => x.id === id);
-              if (r) Object.assign(r, patch);
-              return { error: null };
-            },
-          }),
-        };
-        return query;
-      }
-
-      if (table === "blocked_domains") {
-        return {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          upsert: async (row: any) => {
-            blockedDomains.set(row.domain, row);
-            return { error: null };
-          },
-        };
-      }
-
-      if (table === "blocklist_entries") {
-        return {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          upsert: async (row: any) => {
-            blocklistEntries.set(`${row.entry_type}:${row.value_normalized}:${row.source}`, row);
-            return { error: null };
-          },
-        };
-      }
-
-      if (table === "moderation_actions") {
-        return {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          insert: async (row: any) => {
-            moderationActions.push(row);
-            return { error: null };
-          },
-        };
-      }
-
-      if (table === "audit_log") {
-        return {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          insert: async (row: any) => {
-            auditLogs.push(row);
-            return { error: null };
-          },
-        };
-      }
-
-      throw new Error(`Unexpected table: ${table}`);
+        data: any;
+      }) => {
+        let count = 0;
+        for (const [k, row] of shortLinks.entries()) {
+          if (where.targetHost && row.targetHost !== where.targetHost) continue;
+          if (where.status?.in && !where.status.in.includes(row.status)) continue;
+          shortLinks.set(k, { ...row, ...data });
+          count += 1;
+        }
+        return { count };
+      },
+    },
+    abuseReport: {
+      findUnique: async ({ where }: { where: { id: string } }) => {
+        const r = abuseReports.find((x) => x.id === where.id);
+        return r ? { ...r } : null;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+        const r = abuseReports.find((x) => x.id === where.id);
+        if (r) Object.assign(r, data);
+        return r ?? null;
+      },
+    },
+    blockedDomain: {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      upsert: async ({ where, create, update }: { where: { domain: string }; create: any; update: any }) => {
+        const existing = blockedDomains.get(where.domain);
+        const next = existing ? { ...existing, ...update } : { ...create };
+        blockedDomains.set(where.domain, next);
+        return next;
+      },
+    },
+    blocklistEntry: {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      upsert: async ({ create }: { create: any }) => {
+        blocklistEntries.set(
+          `${create.entryType}:${create.valueNormalized}:${create.source}`,
+          create,
+        );
+        return create;
+      },
+    },
+    moderationAction: {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      create: async ({ data }: { data: any }) => {
+        moderationActions.push(data);
+        return data;
+      },
+    },
+    auditLog: {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      create: async ({ data }: { data: any }) => {
+        auditLogs.push(data);
+        return data;
+      },
     },
   };
 }
