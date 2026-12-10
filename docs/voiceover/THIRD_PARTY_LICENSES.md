@@ -1,0 +1,81 @@
+# Voiceover Generator — Third-Party Licenses, Voice Provenance & Compliance Notice
+
+> **STATUS: INTERNAL / STAGING ONLY — PENDING LEGAL APPROVAL**
+>
+> This feature (`T-00054`) MUST remain restricted to internal/staging environments until Legal reviews and approves the `GPL-3.0-or-later` sidecar terms, third-party voice attribution notices, and deployment boundary. **Do not** ship this tool to external production users or distribute the Piper Docker container image outside the company prior to legal sign-off.
+
+---
+
+## 1. Engine, eSpeak NG & Python Runtime Components
+
+Executed strictly as an isolated HTTP CPU sidecar container ([docker/piper/Dockerfile](../../docker/piper/Dockerfile), [docker/piper/docker-compose.yml](../../docker/piper/docker-compose.yml)); never embedded or imported inside the Next.js server/client bundles.
+
+> **Important GPL Notice:** Running `piper-tts` inside a separate Docker sidecar container accessed over HTTP avoids linking GPL code directly into the Node.js/Next.js application process, **but HTTP/sidecar isolation does NOT eliminate GPL-3.0 obligations** (e.g., if the container image is distributed outside the company, or depending on counsel's view of network/service boundary interactions). Do not distribute `marvedge-piper-tts` images externally.
+
+| Component | Pinned Version / Digest | License Identifier | Upstream Source URL | Bundled vs. Installed | Required Notices / Attribution | Distribution & Unresolved Legal Questions |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Debian/Python Base Image** | `python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34` | Debian DFSG / PSF-2.0 (base OS & Python) | https://hub.docker.com/_/python | Base image (`apt`/dpkg packages inside slim image) | Retain upstream Debian copyright notices if image redistributed. | External container distribution disallowed pending legal review. |
+| **`piper-tts` (`OHF-Voice/piper1-gpl`)** | `1.9.0` (`x86_64` wheel `sha256:4be8082097089185fcdc69b7b818413a0294522119d21e90dad511f6b7ab5dc9`; `aarch64` wheel `sha256:906f77eee7695d42ce15fda6a69559ad281ce834822462d096a4061575015320`) | `GPL-3.0-or-later` | https://github.com/OHF-Voice/piper1-gpl | Installed via `pip --require-hashes` ([requirements.txt](../../docker/piper/requirements.txt)) | Retain `COPYING` (`GNU GPL v3`); make Corresponding Source available if binary/image distributed. | **Unresolved:** Legal sign-off required on internal SaaS use & strict non-distribution policy for the Docker image. |
+| **`espeak-ng` + `espeakbridge` + `espeak-ng-data`** | Pinned in `piper1-gpl` `CMakeLists.txt` at commit `724808c5a83f9ef95fdd0db886ba7ba537ff224a` (`2026-04-06`) | `GPL-3.0-or-later` | https://github.com/espeak-ng/espeak-ng | **Bundled & statically linked** (`libespeak-ng.a` compiled into `piper_tts/espeakbridge.so`, `540,696 B`, plus `espeak-ng-data/`) inside `piper-tts` wheel | Covered under `piper_tts-1.9.0.dist-info/licenses/COPYING` (GPLv3). | Same GPL-3.0-or-later source/distribution scope as `piper-tts`. |
+| **`piper_tts` g2pW license artifact** | Bundled inside `piper-tts==1.9.0` (`licenses/LICENSE.g2pW-Apache-2.0`) | `Apache-2.0` | https://github.com/OHF-Voice/piper1-gpl | Bundled inside `piper-tts` wheel metadata | Retain notice if redistributed. | Permissive (unused by English `espeak` voices). |
+| **`onnxruntime`** | `1.32.0` (`x86_64` `cp311` wheel `sha256:5a34fc4dfeb5a7b4a74c95dcba1e773d722abda720b474edf1b0c419dc6d163d`; `aarch64` `sha256:2303372a85299b6757b0e11e1cbf13e410ddf7e10c37f4b37e99d1c90e7daf7c`) | `MIT` | https://onnxruntime.ai | Installed via `pip --require-hashes` | Retain Microsoft MIT copyright notice if redistributed. | Permissive. |
+| **`pathvalidate`** | `3.3.1` (`py3-none-any` wheel `sha256:5263baab691f8e1af96092fa5137ee17df5bdfbd6cff1fcac4d6ef4bc2e1735f`) | `MIT` | https://github.com/thombashi/pathvalidate | Installed via `pip --require-hashes` | Retain MIT copyright notice if redistributed. | Permissive. |
+| **`numpy`** | `2.4.6` (`x86_64` `cp311` wheel `sha256:89cd468399cfd2504718f0ba50e410dca55a170b61a02ad92bb18c8a65186e93`; `aarch64` `sha256:0ab0a9c4ffb1a6d95ef519fe4247dba8eb6b18ad93999f76b7f657039acabd47`) | `BSD-3-Clause` | https://numpy.org | Installed via `pip --require-hashes` (runtime dep of `onnxruntime`) | Retain NumPy BSD-3-Clause notice if redistributed. | Permissive. |
+| **`protobuf`** | `7.36.2` (`x86_64` wheel `sha256:89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2`; `aarch64` `sha256:e11e1f0180583a2af89db6a2ecd9e8dc40aa6d2988ca175bfd0e6d12ea72d74e`; `py3-none-any` `sha256:bdb3a345d48db958e6ce1f18e508beb0cc981d64f24088427549c866cd039f1e`) | `BSD-3-Clause` | https://developers.google.com/protocol-buffers/ | Installed via `pip --require-hashes` (runtime dep of `onnxruntime`) | Retain Google BSD-3-Clause notice if redistributed. | Permissive. |
+| **`flatbuffers`** | `25.12.19` (`py2.py3-none-any` wheel `sha256:7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4`) | `Apache-2.0` | https://google.github.io/flatbuffers/ | Installed via `pip --require-hashes` (runtime dep of `onnxruntime`) | Retain Apache-2.0 notice if redistributed. | Permissive. |
+| **`packaging`** | `26.4` (`py3-none-any` wheel `sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2`) | `Apache-2.0 OR BSD-2-Clause` | https://packaging.pypa.io | Pinned in `requirements.txt` & verified via `--require-hashes` | Retain notice under chosen license. | Permissive. |
+
+---
+
+## 2. Verified Voice Catalogue & Provenance Table
+
+All active voices were verified on `2026-12-07` against:
+- Official Piper licensing guide: https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md
+- Official Piper commercial-use list: https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md
+- Original Hugging Face `MODEL_CARD` files preserved locally under [docs/voiceover/model-cards/](./model-cards/) and inside the container at `/models/<model_id>.MODEL_CARD` (with commit-pinned downloads and SHA-256 verification for every `.onnx`, `.onnx.json`, and `MODEL_CARD`).
+- Active UI and API routes use original Marvedge voice names (`Clara`, `Mason`, `Graham`, `Hannah`, `Grant`, `Natalie`); Gemini voice IDs (`Kore`, `Puck`, `Charon`, `Aoede`, `Fenrir`, `Leda`) are not used. Gender presentation for `Mason`, `Grant`, and `Natalie` is marked **`Awaiting human confirmation`** until human listening confirms generated audio samples (`Clara`, `Graham`, and `Hannah` explicitly document speaker gender in their `MODEL_CARD`s).
+
+| Voice ID | Display Name | Gender Status | Language | Accent | Immutable Source URL (`.onnx` Commit) | Dataset License | Base Model & Base License | Complete Training-Chain Notes | Artifact Revisions (`.onnx` / `.onnx.json` / `MODEL_CARD`) | SHA-256 Checksum (`.onnx`) | Date Verified |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `Clara` | Clara | Female (from `MODEL_CARD`) | English (`en`) | US English (`en_US`) | [en_US-ljspeech-medium](https://huggingface.co/rhasspy/piper-voices/tree/bae641dcb5a608cff81ccaf7ff018baaca1a33e1/en/en_US/ljspeech/medium) | Public Domain ([LJ Speech](https://keithito.com/LJ-Speech-Dataset/)) | None (Trained from scratch) | Trained from scratch by Bryce Beattie for 1000 epochs on medium quality using LJ Speech (LibriVox public-domain recordings, resampled to 22,050 Hz). Listed in Piper `COMMERCIAL_USE.md`. | `.onnx`: `bae641dcb5a608cff81ccaf7ff018baaca1a33e1`; `.onnx.json`: `bae641dcb5a608cff81ccaf7ff018baaca1a33e1`; `MODEL_CARD`: `bae641dcb5a608cff81ccaf7ff018baaca1a33e1` | `6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22` | `2026-12-07` |
+| `Mason` | Mason | **Awaiting human confirmation** | English (`en`) | US English (`en_US`) | [en_US-mike-medium](https://huggingface.co/rhasspy/piper-voices/tree/cf910fb59f1d79ab3b625a63993a108751c6c25d/en/en_US/mike/medium) | `CC0 1.0` ([OHF-Voice/voice-datasets](https://github.com/OHF-Voice/voice-datasets)) | `nl_BE-rdh-medium` (`CC0 1.0`, [r-dh/dutch-vl-tts](https://github.com/r-dh/dutch-vl-tts)) | `rdh` trained from scratch on CC0 Flemish recordings; `mike` (retrained Nov 2026) fine-tuned from `rdh` on CC0 US English dataset with MRD & SDP. Listed in `COMMERCIAL_USE.md` under `rdh` group. **Replaces rejected `Puck`/`bryce`.** | `.onnx`: `cf910fb59f1d79ab3b625a63993a108751c6c25d`; `.onnx.json`: `0ca208afc2a2ee102b1e961e72e0a7e4907be3d0`; `MODEL_CARD`: `cf910fb59f1d79ab3b625a63993a108751c6c25d` | `6876866e3dfadc7f044bc5e4fbac16c47b5a1e79eaec04e3bb0c2c6e9da8a857` | `2026-12-07` |
+| `Graham` | Graham | Male (from `MODEL_CARD`) | English (`en`) | US English (`en_US`) | [en_US-norman-medium](https://huggingface.co/rhasspy/piper-voices/tree/e70533d22ac02da609b7427dd1a8bd5349295e98/en/en_US/norman/medium) | Public Domain ([LibriVox](https://librivox.org)) | None (Trained from scratch) | Trained from scratch by Bryce Beattie for 1200 epochs on ~15.5 hours of single-speaker LibriVox public-domain recordings. Listed in Piper `COMMERCIAL_USE.md`. | `.onnx`: `e70533d22ac02da609b7427dd1a8bd5349295e98`; `.onnx.json`: `e70533d22ac02da609b7427dd1a8bd5349295e98`; `MODEL_CARD`: `e70533d22ac02da609b7427dd1a8bd5349295e98` | `b9739443232a80a59c7d18810dd856899bf16a7964725f5ab81ea49b1351cb71` | `2026-12-07` |
+| `Hannah` | Hannah | Female (from `MODEL_CARD`) | English (`en`) | US English (`en_US`) | [en_US-kristin-medium](https://huggingface.co/rhasspy/piper-voices/tree/bae641dcb5a608cff81ccaf7ff018baaca1a33e1/en/en_US/kristin/medium) | Public Domain ([LibriVox](https://librivox.org)) | None (Trained from scratch) | Trained from scratch by Bryce Beattie for 2000 epochs on ~11.5 hours of single-speaker LibriVox public-domain recordings. Listed in Piper `COMMERCIAL_USE.md`. | `.onnx`: `bae641dcb5a608cff81ccaf7ff018baaca1a33e1`; `.onnx.json`: `bae641dcb5a608cff81ccaf7ff018baaca1a33e1`; `MODEL_CARD`: `bae641dcb5a608cff81ccaf7ff018baaca1a33e1` | `5849957f929cbf720c258f8458692d6103fff2f0e3d3b19c8259474bb06a18d4` | `2026-12-07` |
+| `Grant` | Grant | **Awaiting human confirmation** | English (`en`) | US English (`en_US`) | [en_US-joe-medium](https://huggingface.co/rhasspy/piper-voices/tree/cf910fb59f1d79ab3b625a63993a108751c6c25d/en/en_US/joe/medium) | `CC0 1.0` ([OHF-Voice/voice-datasets](https://github.com/OHF-Voice/voice-datasets)) | `nl_BE-rdh-medium` (`CC0 1.0`, [r-dh/dutch-vl-tts](https://github.com/r-dh/dutch-vl-tts)) | `rdh` trained from scratch on CC0 recordings; `joe` (retrained Nov 2026) fine-tuned from `rdh` on CC0 US English dataset with MRD & SDP. Listed in `COMMERCIAL_USE.md` under `rdh` group. | `.onnx`: `cf910fb59f1d79ab3b625a63993a108751c6c25d`; `.onnx.json`: `0ca208afc2a2ee102b1e961e72e0a7e4907be3d0`; `MODEL_CARD`: `cf910fb59f1d79ab3b625a63993a108751c6c25d` | `abf4b998e34045cbd00eaf050de2de620f81ded6eb8b85a24b022a1c2b3f08d2` | `2026-12-07` |
+| `Natalie` | Natalie | **Awaiting human confirmation** | English (`en`) | US English (`en_US`) | [en_US-kathleen-medium](https://huggingface.co/rhasspy/piper-voices/tree/2f358b6a560e3a913ebf509b2f3344f20b367f94/en/en_US/kathleen/medium) | `CC0 1.0` ([OHF-Voice/voice-datasets](https://github.com/OHF-Voice/voice-datasets)) | `en_US-hifi_tts_92-medium` (**CC BY 4.0**, [OpenSLR 109](https://www.openslr.org/109/)) | Base `hifi_tts_92` trained from scratch on Hi-Fi TTS reader 92 (Cori Samuel, 27.3h); `kathleen` (`medium`, Nov 2026) fine-tuned on CC0 US English recordings. Note: `kathleen-low` (descends from `ryan`) is **excluded**. Requires Hi-Fi TTS CC BY 4.0 attribution. **Replaces rejected `Leda`/`john`.** | `.onnx`: `2f358b6a560e3a913ebf509b2f3344f20b367f94`; `.onnx.json`: `0ca208afc2a2ee102b1e961e72e0a7e4907be3d0`; `MODEL_CARD`: `2f358b6a560e3a913ebf509b2f3344f20b367f94` | `173115e17ff8efb7aa895a4957fb0bccf7c6d9048d82f8c5821902a68f959cc3` | `2026-12-07` |
+
+### Companion `.onnx.json` and `MODEL_CARD` SHA-256 Checksums
+- `en_US-ljspeech-medium.onnx.json` (commit `bae641dcb5a608cff81ccaf7ff018baaca1a33e1`): `141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860`
+- `en_US-ljspeech-medium.MODEL_CARD` (commit `bae641dcb5a608cff81ccaf7ff018baaca1a33e1`): `fbee1529c89d36b3fe76d7e9f3f832dce17f44900a52d76a9bda735654766b4d`
+- `en_US-mike-medium.onnx.json` (commit `0ca208afc2a2ee102b1e961e72e0a7e4907be3d0`): `8c6e040667a91624501e4b30c460ef389ad3c995164788c89dd9522151ecbc4c`
+- `en_US-mike-medium.MODEL_CARD` (commit `cf910fb59f1d79ab3b625a63993a108751c6c25d`): `ea592884aef014bdb262cd40f8dc1bbdfa34872de4c444b3c3a56c4cdaa8dcb2`
+- `en_US-norman-medium.onnx.json` (commit `e70533d22ac02da609b7427dd1a8bd5349295e98`): `6c2db7f558a4a8deb9fe822583c1c5105f6c4e834dd0f9de8ad17a888ee9fe1d`
+- `en_US-norman-medium.MODEL_CARD` (commit `e70533d22ac02da609b7427dd1a8bd5349295e98`): `60eaf4d10009d1bd4a1aa555d337dae00f60421d72fee415b9139a021e7cb5d0`
+- `en_US-kristin-medium.onnx.json` (commit `bae641dcb5a608cff81ccaf7ff018baaca1a33e1`): `5681426d4aead22195de70531eeeeddb46493cfaffc5764b2ea3db73428b651c`
+- `en_US-kristin-medium.MODEL_CARD` (commit `bae641dcb5a608cff81ccaf7ff018baaca1a33e1`): `8c181b1d5f7d8152b914faab941fcbe6b8f0495e63e5189d6f27b8c68c8393fc`
+- `en_US-joe-medium.onnx.json` (commit `0ca208afc2a2ee102b1e961e72e0a7e4907be3d0`): `9b91a652090ffa8a49e36569afa9acc8ead2b3a22a950e8e6ca11914f3e85d56`
+- `en_US-joe-medium.MODEL_CARD` (commit `cf910fb59f1d79ab3b625a63993a108751c6c25d`): `4b319248135916e8f5433ce7a9fe5271026b05cb598bab05807b22cb17fd129b`
+- `en_US-kathleen-medium.onnx.json` (commit `0ca208afc2a2ee102b1e961e72e0a7e4907be3d0`): `9cb87b28715abfe6d73a70df52283fe29849950ecce74d2c36556db91d93c124`
+- `en_US-kathleen-medium.MODEL_CARD` (commit `2f358b6a560e3a913ebf509b2f3344f20b367f94`): `d3b55579642e55fede59e8ba0c5c6463d0ce09841fbffad4f657b77db8f11320`
+- `nl_BE-rdh-medium.MODEL_CARD` (base chain for `mike`, `joe`; commit `e7229f7d33a10e145e109b886d661984201ac3c4`): `f1d4eccf1292d42057550d5261e4d39959c02a7c509d8516da9f2ffd661ab8d6`
+- `en_US-hifi_tts_92-medium.MODEL_CARD` (base chain for `kathleen`; commit `cf910fb59f1d79ab3b625a63993a108751c6c25d`): `62cafa98605100626d876aadcfd3dfa961cac263fa338b1fe17fe0989545e700`
+
+---
+
+## 3. Required Third-Party Attributions & Rejected Models
+
+### CC BY 4.0 Attribution (Required by `en_US-kathleen-medium` -> `en_US-hifi_tts_92-medium` Base Chain)
+- **Dataset**: Hi-Fi Multi-Speaker English TTS Dataset (Reader 92 — Cori Samuel), NVIDIA Corporation ([https://www.openslr.org/109/](https://www.openslr.org/109/)).
+- **Citation**: Evelina Bakhturina, Vitaly Lavrukhin, Boris Ginsburg, and Yang Zhang, *"Hi-Fi Multi-Speaker English TTS Dataset"*, Interspeech 2021 ([https://arxiv.org/abs/2104.01497](https://arxiv.org/abs/2104.01497)).
+- **License**: Creative Commons Attribution 4.0 International ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+- **Note**: Original `MODEL_CARD` files for both `en_US-kathleen-medium` and its base `en_US-hifi_tts_92-medium` (as well as `nl_BE-rdh-medium`) are preserved in [docs/voiceover/model-cards/](./model-cards/) and inside the container image.
+
+### Explicitly Rejected & Removed Voice Mappings
+- **`Puck` (`en_US-bryce-medium`) — Removed**: Listed in Piper `COMMERCIAL_USE.md` under *"Permissively licensed voices whose base is not documented"* because its `MODEL_CARD` states *"Finetuned for an additional 1000 epochs from an unreleased voice which had 2500 epochs."*
+- **`Leda` (`en_US-john-medium`) — Removed**: Female Gemini persona had been mapped to a US male voice model.
+- **All Gemini voice IDs (`Kore`, `Puck`, `Charon`, `Aoede`, `Fenrir`, `Leda`) — Removed**: Active UI and API routes use original Marvedge voice identifiers exclusively.
+
+### Unresolved Legal Questions Pending Counsel Sign-Off
+1. Confirm internal/staging use of `piper-tts` v1.9.0 (`GPL-3.0-or-later`) as an internal HTTP sidecar does not trigger source-disclosure obligations under Marvedge's hosting/service model.
+2. Confirm whether generated WAV outputs from `en_US-kathleen-medium` (fine-tuned from CC BY 4.0 `en_US-hifi_tts_92-medium`) require user-facing Hi-Fi TTS credit on public pages before any external launch.
+3. Obtain explicit legal approval before promoting Voiceover Generator from `INTERNAL / STAGING ONLY` to public production.
