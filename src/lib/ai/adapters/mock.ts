@@ -56,6 +56,82 @@ export function buildMockWavBase64(): string {
   return buf.toString("base64");
 }
 
+function buildMockVideoSummaryResponse(userPrompt: string): string {
+  const modeMatch = userPrompt.match(/^Mode:\s*(single-pass|chunk-map|reduce)/im);
+  const mode = modeMatch?.[1]?.toLowerCase() ?? "single-pass";
+
+  const hasNoneTimestamps = /Source timestamps:\s*NONE AVAILABLE/i.test(userPrompt);
+  const timestampMatches = hasNoneTimestamps
+    ? []
+    : Array.from(
+        new Set(
+          (
+            userPrompt.match(
+              /(?:^|[\s[(])(\d{1,2}:[0-5]\d:[0-5]\d|\d{1,3}:[0-5]\d)(?=$|[\s\])\-–—:,;"])/gm,
+            ) ?? []
+          )
+            .map((m) => m.replace(/^[\s[(]+/, "").trim())
+            .filter(Boolean),
+        ),
+      );
+
+  const mockChapters =
+    timestampMatches.length > 0
+      ? timestampMatches.slice(0, 4).map((ts, idx) => ({
+          timestamp: ts.length === 4 ? `0${ts}` : ts,
+          title: `Section ${idx + 1} topic milestone`,
+          summary: `[MOCK] Grounded chapter summary anchored to source timestamp ${ts}.`,
+        }))
+      : [];
+
+  if (mode === "chunk-map") {
+    const chunkMatch = userPrompt.match(/^Chunk:\s*(\d+)\s+of\s+(\d+)/im);
+    const chunkNum = chunkMatch?.[1] ?? "1";
+    const snippet = extractSnippet(userPrompt, 54);
+    return JSON.stringify({
+      sectionSummary: `[MOCK] Part ${chunkNum} covers "${snippet}" and outlines its main discussion points. No external AI provider was billed for this preview summary.`,
+      keyPoints: [
+        `[MOCK] Part ${chunkNum}: Core concept extracted from "${snippet}"`,
+        `[MOCK] Part ${chunkNum}: Key workflow details and supporting steps`,
+        `[MOCK] Part ${chunkNum}: Practical takeaway preserved in chunk order`,
+      ],
+      chapters: mockChapters,
+      actionItems: [],
+    });
+  }
+
+  if (mode === "reduce") {
+    return JSON.stringify({
+      tldr: "[MOCK] Consolidated multi-part summary synthesized sequentially across all transcript chunks without truncation. Review key takeaways and grounded chapters below.",
+      keyPoints: [
+        "[MOCK] Main thesis established at the opening of the recording",
+        "[MOCK] Key progression and supporting arguments consolidated across parts",
+        "[MOCK] Recurring action items and decisions merged without duplication",
+        "[MOCK] Grounded chapter timeline preserved exclusively from verified timestamps",
+        "[MOCK] Closing recommendations and next steps captured cleanly",
+      ],
+      chapters: mockChapters,
+      actionItems: [
+        "[MOCK] Review consolidated takeaways against the source recording",
+      ],
+    });
+  }
+
+  const snippet = extractSnippet(userPrompt, 48);
+  return JSON.stringify({
+    tldr: `[MOCK] Structured summary generated from "${snippet}" using deterministic preview mode. No external AI provider was billed for this result.`,
+    keyPoints: [
+      `[MOCK] Primary focus: "${snippet}"`,
+      "[MOCK] Supporting details organized into scannable takeaways",
+      "[MOCK] Timestamps are only included when present in the supplied transcript",
+      "[MOCK] Actionable conclusions highlighted for quick team sharing",
+      "[MOCK] Export ready in GitHub-flavored Markdown",
+    ],
+    chapters: mockChapters,
+    actionItems: [],
+  });
+}
+
 export function createMockAiAdapter(): AiProviderAdapter {
   return {
     provider: "mock",
@@ -123,6 +199,8 @@ This is a deterministic mock preview showing how your draft ("${topic}") splits 
 
 Best,
 Marvedge Tools Preview`;
+      } else if (req.tool === "video-summarizer") {
+        text = buildMockVideoSummaryResponse(req.userPrompt);
       } else {
         text = `[Simulated Mock Preview for ${req.tool}] Processed ${req.userPrompt.length} characters safely without live AI charges.`;
       }
@@ -148,6 +226,7 @@ Marvedge Tools Preview`;
       return {
         text,
         model: MOCK_MODEL_ID,
+        timingSource: "estimated",
         isMock: true,
         usage: {
           audioSeconds: Math.max(1, Math.round(req.audioBytes.byteLength / 16_000)),

@@ -27,12 +27,16 @@ export function Dropzone({
   multiple,
   onFiles,
   label,
+  hint,
+  disabled,
   sample,
 }: {
   accept: string;
   multiple?: boolean;
   onFiles: (f: File[]) => void;
   label: string;
+  hint?: string;
+  disabled?: boolean;
   sample?: Sample;
 }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -41,13 +45,15 @@ export function Dropzone({
     <div
       onDragOver={(e) => {
         e.preventDefault();
-        setOver(true);
+        if (!disabled) setOver(true);
       }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
         e.preventDefault();
         setOver(false);
-        onFiles(Array.from(e.dataTransfer.files));
+        if (!disabled) {
+          onFiles(Array.from(e.dataTransfer.files));
+        }
       }}
       className={`flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed p-7 text-center transition-colors sm:p-9 ${
         over
@@ -57,22 +63,23 @@ export function Dropzone({
     >
       <button
         type="button"
+        disabled={disabled}
         onClick={() => ref.current?.click()}
-        className="flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+        className="flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:cursor-not-allowed disabled:opacity-60"
       >
         <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#000000] text-[#FFFFFF] shadow-sm">
           <Upload className="h-5 w-5" aria-hidden="true" />
         </span>
         <span className="text-base font-semibold text-[#000000]">{label}</span>
         <span className="text-sm text-[#4A4740]">
-          Drag &amp; drop or click to choose · processed on your device
+          {hint ?? "Drag & drop or click to choose · processed on your device"}
         </span>
       </button>
       {sample && (
         <div className="flex flex-col items-center gap-1.5 pt-1">
           <button
             type="button"
-            disabled={sample.busy}
+            disabled={sample.busy || disabled}
             onClick={() => sample.onPick()}
             className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#000000] shadow-xs transition-colors hover:border-[#000000]/40 hover:bg-[#E8DFCA]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:pointer-events-none disabled:opacity-60"
           >
@@ -90,6 +97,7 @@ export function Dropzone({
         ref={ref}
         type="file"
         hidden
+        disabled={disabled}
         accept={accept}
         multiple={multiple}
         onChange={(e) => {
@@ -203,7 +211,7 @@ export function ErrorNote({ msg }: { msg: string | null }) {
 
 export function Panel({ children }: { children: ReactNode }) {
   return (
-    <div className="grid gap-6 rounded-3xl border border-[#D6CCB5] bg-[#FFFFFF] p-6 shadow-[0_18px_40px_-28px_rgba(0,0,0,0.18)] md:p-8">
+    <div className="grid min-w-0 grid-cols-1 gap-6 rounded-3xl border border-[#D6CCB5] bg-[#FFFFFF] p-4 shadow-[0_18px_40px_-28px_rgba(0,0,0,0.18)] sm:p-6 md:p-8">
       {children}
     </div>
   );

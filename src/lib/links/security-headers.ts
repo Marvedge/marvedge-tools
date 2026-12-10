@@ -24,7 +24,7 @@ export function buildAppCsp(nonce: string, isProd: boolean): string {
     ? `'self' 'nonce-${nonce}' 'strict-dynamic'`
     : `'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval'`;
 
-  const connectSources = ["'self'", "https://*.supabase.co"];
+  const connectSources = ["'self'"];
   if (process.env["ENABLE_TURNSTILE_REPORTING"] === "true") {
     connectSources.push("https://challenges.cloudflare.com");
   }
@@ -63,7 +63,8 @@ export function buildGoHtmlCsp(nonce: string, isProd: boolean): string {
     "object-src 'none'",
     "base-uri 'none'",
     "frame-ancestors 'none'",
-    "form-action 'self'",
+    // Allow 302 form-submission redirects from /go/[code] to validated http/https destinations in Chromium
+    "form-action 'self' https: http:",
     ...(isProd ? ["upgrade-insecure-requests"] : []),
     "report-uri /api/security/csp-report",
   ];

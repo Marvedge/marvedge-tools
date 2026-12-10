@@ -4,6 +4,11 @@ import { randomUUID } from "node:crypto";
 import { createGeminiAdapter } from "./adapters/gemini";
 import { createMockAiAdapter, MOCK_MODEL_ID } from "./adapters/mock";
 import { createOpenAiCompatibleAdapter } from "./adapters/openai-compatible";
+import {
+  checkAndEmitSpendAlerts,
+  type SpendAlertDeduper,
+  type SpendAlertEvent,
+} from "./alerts.server";
 import { getBotProtectionConfig, verifyBotProtection } from "./bot-protection.server";
 import { AiGatewayError, toAiErrorPayload } from "./errors";
 import {
@@ -29,7 +34,10 @@ import type {
   AiOutcome,
   AiProviderAdapter,
   AiProviderName,
+  AiTranscriptionResult,
   AiUsageMetrics,
+  TranscriptionSegment,
+  TranscriptionTimingSource,
 } from "./types";
 import {
   validateSpeechRequest,
@@ -139,6 +147,8 @@ export interface GatewayDeps {
   now?: () => Date;
   identity?: AiRequestIdentity;
   bypassBotCheckForInternalCaller?: boolean;
+  alertDeduper?: SpendAlertDeduper;
+  onSpendAlert?: (event: SpendAlertEvent) => void;
 }
 
 export interface GatewayStatus {
@@ -368,7 +378,34 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
   let identity: AiRequestIdentity | undefined = params.deps?.identity;
   let store: AiAccountingStore | undefined;
   let reservedMicrousd = 0;
+  let dailyCapMicrousd = getDailySpendCapMicrousd();
+  let lastKnownSpentMicrousd = 0;
+  let lastKnownReservedMicrousd = 0;
   let budgetSettled = false;
+
+  const evaluateSpendAlertsSafely = async (opts: {
+    budgetExceeded?: boolean;
+    fallbackSpentMicrousd: number;
+    fallbackReservedMicrousd: number;
+  }) => {
+    try {
+      const snapshot = store?.getBudgetSnapshot ? await store.getBudgetSnapshot(day) : null;
+      const spentMicrousd = snapshot ? snapshot.spentMicrousd : opts.fallbackSpentMicrousd;
+      const reservedMicrousdVal = snapshot ? snapshot.reservedMicrousd : opts.fallbackReservedMicrousd;
+      checkAndEmitSpendAlerts({
+        day,
+        spentMicrousd,
+        reservedMicrousd: reservedMicrousdVal,
+        capMicrousd: dailyCapMicrousd,
+        budgetExceeded: opts.budgetExceeded,
+        now,
+        deduper: params.deps?.alertDeduper,
+        onAlert: params.deps?.onSpendAlert,
+      });
+    } catch {
+      // Spend alert emission must never break primary AI execution or error handling
+    }
+  };
 
   const safeLog = async (logParams: {
     outcome: AiOutcome;
@@ -561,13 +598,20 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
     }
 
     // 7. Atomic daily spend cap pre-call reservation
-    const dailyCapMicrousd = getDailySpendCapMicrousd();
+    dailyCapMicrousd = getDailySpendCapMicrousd();
     const rawReserve = params.estimateReserve(validated, providerName, modelName);
     const candidateReserve = isMock ? 0 : Math.max(1, rawReserve);
 
     if (!isMock) {
       const reservation = await store.reserveBudget(day, candidateReserve, dailyCapMicrousd);
+      lastKnownSpentMicrousd = reservation.spentMicrousd;
+      lastKnownReservedMicrousd = reservation.reservedMicrousd;
       if (!reservation.allowed) {
+        await evaluateSpendAlertsSafely({
+          budgetExceeded: true,
+          fallbackSpentMicrousd: reservation.spentMicrousd,
+          fallbackReservedMicrousd: reservation.reservedMicrousd,
+        });
         throw new AiGatewayError(
           "budget_exceeded",
           "Daily AI usage budget has been reached. Please try again tomorrow.",
@@ -575,6 +619,10 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
         );
       }
       reservedMicrousd = candidateReserve;
+      await evaluateSpendAlertsSafely({
+        fallbackSpentMicrousd: reservation.spentMicrousd,
+        fallbackReservedMicrousd: reservation.reservedMicrousd,
+      });
     }
 
     // 8. Execute provider adapter with strict timeout & cancellation
@@ -624,6 +672,12 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
         actualMicrousd: cost.estimatedCostMicrousd,
         incrementRequests: true,
       });
+      if (budgetSettled) {
+        await evaluateSpendAlertsSafely({
+          fallbackSpentMicrousd: lastKnownSpentMicrousd + cost.estimatedCostMicrousd,
+          fallbackReservedMicrousd: Math.max(0, lastKnownReservedMicrousd - reservedMicrousd),
+        });
+      }
     }
 
     await safeLog({
@@ -669,6 +723,16 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
         actualMicrousd: settleAmount,
         incrementRequests: gwErr.billedUncertain,
       });
+      if (gwErr.billedUncertain) {
+        await evaluateSpendAlertsSafely({
+          fallbackSpentMicrousd: budgetSettled
+            ? lastKnownSpentMicrousd + settleAmount
+            : lastKnownSpentMicrousd,
+          fallbackReservedMicrousd: budgetSettled
+            ? Math.max(0, lastKnownReservedMicrousd - reservedMicrousd)
+            : lastKnownReservedMicrousd,
+        });
+      }
     }
 
     const outcome: AiOutcome =
@@ -764,10 +828,35 @@ export async function executeAiText(
   });
 }
 
+function normalizeTranscriptionSegments(
+  segments: TranscriptionSegment[] | undefined,
+): TranscriptionSegment[] | undefined {
+  if (!Array.isArray(segments) || segments.length === 0) {
+    return undefined;
+  }
+  const normalized = segments
+    .filter(
+      (s) =>
+        Boolean(s) &&
+        typeof s.text === "string" &&
+        s.text.trim().length > 0 &&
+        Number.isFinite(s.start) &&
+        Number.isFinite(s.end) &&
+        s.end > Math.max(0, s.start),
+    )
+    .map((s) => ({
+      start: Math.max(0, s.start),
+      end: s.end,
+      text: s.text.trim(),
+      ...(s.speaker?.trim() ? { speaker: s.speaker.trim() } : {}),
+    }));
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 export async function executeAiTranscription(
   rawInput: unknown,
   deps?: GatewayDeps,
-): Promise<{ response: AiGatewayResult<{ text: string }>; issuedCookieHeader?: string }> {
+): Promise<{ response: AiGatewayResult<AiTranscriptionResult>; issuedCookieHeader?: string }> {
   return runWithGatewayPipeline({
     operation: "transcription",
     tool: "subtitle-generator",
@@ -792,8 +881,15 @@ export async function executeAiTranscription(
         },
         signal,
       );
+      const segments = normalizeTranscriptionSegments(res.segments);
+      const timingSource: TranscriptionTimingSource =
+        segments && res.timingSource === "provider" ? "provider" : "estimated";
       return {
-        result: { text: res.text },
+        result: {
+          text: res.text,
+          timingSource,
+          ...(segments ? { segments } : {}),
+        },
         model: res.model,
         usage: res.usage,
         isMock: res.isMock,

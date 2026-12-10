@@ -1,6 +1,37 @@
 import { z } from "zod";
 import { AiGatewayError } from "./errors";
-import { hasControlOrMalformedChars, countAlnumChars } from "./youtube";
+
+const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+const ALNUM_CHAR_RE = /[\p{L}\p{N}]/gu;
+
+function hasLoneSurrogates(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) {
+        return true;
+      }
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function countAlnumChars(value: string): number {
+  return value.match(ALNUM_CHAR_RE)?.length ?? 0;
+}
+
+export function hasControlOrMalformedChars(value: string): boolean {
+  return CONTROL_CHARS_RE.test(value) || hasLoneSurrogates(value);
+}
+import {
+  REPURPOSER_MAX_SOURCE_CHARS,
+  REPURPOSER_MIN_ALNUM_CHARS,
+  REPURPOSER_MIN_SOURCE_CHARS,
+} from "./repurposer";
 
 export const MAX_TEXT_INPUT_CHARS = 40_000;
 export const MIN_TEXT_INPUT_CHARS = 3;
@@ -85,6 +116,12 @@ function extractWrappedTextPayload(tool: string, input: string): string | null {
   }
   if (tool === "content-repurposer" && /^Desired Voice\/Tone:/i.test(input)) {
     const match = input.match(/(?:^|\n)Source Content to Repurpose:\s*([\s\S]*)$/i);
+    return match ? (match[1] ?? "").trim() : null;
+  }
+  if (tool === "video-summarizer" && /^Mode:\s*(?:single-pass|chunk-map|reduce)/i.test(input)) {
+    const match = input.match(
+      /(?:^|\n)(?:Transcript|Transcript Chunk|Ordered Chunk Summaries \(JSON\)):\s*([\s\S]*)$/i,
+    );
     return match ? (match[1] ?? "").trim() : null;
   }
   return null;
@@ -178,6 +215,24 @@ export function validateTextRequest(raw: unknown): ValidatedTextInput {
       "validation_error",
       `Input must include at least ${MIN_TEXT_INPUT_CHARS} meaningful characters.`,
     );
+  }
+
+  if (parsed.data.tool === "content-repurposer") {
+    if (
+      meaningfulTarget.length < REPURPOSER_MIN_SOURCE_CHARS ||
+      countAlnumChars(meaningfulTarget) < REPURPOSER_MIN_ALNUM_CHARS
+    ) {
+      throw new AiGatewayError(
+        "validation_error",
+        `Source content must include at least ${REPURPOSER_MIN_SOURCE_CHARS} meaningful characters.`,
+      );
+    }
+    if (meaningfulTarget.length > REPURPOSER_MAX_SOURCE_CHARS) {
+      throw new AiGatewayError(
+        "payload_too_large",
+        `Source content exceeds ${REPURPOSER_MAX_SOURCE_CHARS.toLocaleString()} characters.`,
+      );
+    }
   }
 
   return parsed.data;

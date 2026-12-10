@@ -1,4 +1,9 @@
-export type ToolStatusValue = "Yes" | "Partial" | "No";
+export type ToolStatusValue =
+  | "Yes"
+  | "Partial"
+  | "No"
+  | "Conditional"
+  | "Explicit rule";
 
 export interface ToolStepItem {
   title: string;
@@ -36,7 +41,10 @@ export interface ToolSeoData {
   seoTitle: string;
   metaDescription: string;
   primaryKeyword: string;
-  applicationCategory: "MultimediaApplication" | "UtilitiesApplication" | "BusinessApplication";
+  applicationCategory:
+    | "MultimediaApplication"
+    | "UtilitiesApplication"
+    | "BusinessApplication";
   definitionLead: string;
   lastUpdated: string;
   lastUpdatedIso: string;
@@ -55,7 +63,14 @@ export interface ToolSeoData {
   specs: {
     heading: string;
     intro: string;
-    items: [ToolSpecItem, ToolSpecItem, ToolSpecItem, ToolSpecItem, ToolSpecItem, ToolSpecItem];
+    items: [
+      ToolSpecItem,
+      ToolSpecItem,
+      ToolSpecItem,
+      ToolSpecItem,
+      ToolSpecItem,
+      ToolSpecItem,
+    ];
     callouts: [ToolRuleCard, ToolRuleCard, ToolRuleCard];
   };
   compatibility: {

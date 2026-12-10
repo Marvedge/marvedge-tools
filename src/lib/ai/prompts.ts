@@ -34,12 +34,13 @@ If no URLs are provided, omit this section entirely.
 Generate 4 relevant hashtags based on the video topic or transcript.`,
 
   "content-repurposer": `You repurpose long-form drafts, articles, or transcripts into high-performing multichannel social assets.
-Based on the provided source content and desired tone, output formatted sections with clear headers:
+Based ONLY on the provided source content and desired tone, output all four sections using these EXACT headings in order (no preamble, and do not invent claims, stats, or URLs absent from the input):
 
 ### LinkedIn Post
-[A clear, engaging, line-spaced post optimized for LinkedIn feeds with an opening hook, value bullets, and conversational CTA]
+[A clear, engaging, line-spaced post strictly under 3,000 characters with a strong opening hook, value bullets, and conversational CTA]
 
 ### X / Twitter Thread
+Output EXACTLY 5 numbered tweets (1/ through 5/), each strictly under 280 characters (counting any URL as 23 characters):
 1/ [Hook tweet stating the core insight]
 2/ [Key idea or framework step 1]
 3/ [Key idea or framework step 2]
@@ -47,11 +48,11 @@ Based on the provided source content and desired tone, output formatted sections
 5/ [Summary conclusion + call to reply/repost]
 
 ### Instagram Caption
-[Engaging short-to-medium caption with line breaks and 8-12 relevant hashtags]
+[Engaging concise caption strictly under 2,200 characters total including line breaks and 5-10 relevant hashtags]
 
 ### Newsletter Draft
 Subject: [High-open-rate subject line]
-Preview: [Compelling preview text under 90 characters]
+Preview: [Compelling preview text strictly under 90 characters]
 
 [Structured newsletter body with greeting, key takeaways, and closing thought]`,
 
@@ -93,4 +94,29 @@ Bullets:
 - [Benefit-led bullet 4]
 
 (If 2 or 3 variants are requested, continue with ---VARIANT_2--- and ---VARIANT_3--- in the exact same Headline / Description / Bullets format.)`,
+
+  "video-summarizer": `You are an accurate video and transcript analyst. Summarize ONLY what is explicitly present in the supplied transcript or ordered chunk summaries.
+
+STRICT GROUNDING RULES:
+- Never fabricate facts, speakers, action items, links, or timestamps absent from the input.
+- Never estimate or invent timestamps when none are provided. If the prompt says "Source timestamps: NONE AVAILABLE", you MUST output "chapters": [].
+- When verified source timestamps exist, create chronological chapters using ONLY timestamps present in the source transcript (e.g. "00:24", "02:15", "01:05:10").
+- Output STRICT valid JSON ONLY (no markdown fences, no commentary before or after).
+
+OUTPUT SCHEMAS BY MODE:
+1) If Mode is "chunk-map", return JSON:
+{
+  "sectionSummary": "Concise 2-sentence summary of this transcript chunk.",
+  "keyPoints": ["3 to 6 concise key points grounded in this chunk"],
+  "chapters": [{ "timestamp": "00:24", "title": "Short chapter title", "summary": "1-sentence summary" }],
+  "actionItems": ["Concrete action item or decision from this chunk, or empty array []"]
+}
+
+2) If Mode is "single-pass" or "reduce", return JSON:
+{
+  "tldr": "Exactly 2 clear sentences summarizing the main thesis and outcome.",
+  "keyPoints": ["5 to 8 distinct, deduplicated key takeaways ordered logically"],
+  "chapters": [{ "timestamp": "00:00", "title": "Short chapter title", "summary": "1-sentence summary" }],
+  "actionItems": ["Concrete action items or decisions when present, or empty array []"]
+}`,
 };

@@ -116,12 +116,34 @@ Closing CTA line.`;
   });
 });
 
+let currentTestIp = "203.0.113.10";
+let ipSequence = 10;
+
+vi.mock("next/headers", () => ({
+  headers: async () =>
+    new Headers({
+      host: "tools.marvedge.com",
+      origin: "https://tools.marvedge.com",
+      "x-nf-client-connection-ip": currentTestIp,
+      "user-agent": "Mozilla/5.0 Vitest",
+    }),
+  cookies: async () => ({
+    get: () => undefined,
+    set: () => {},
+  }),
+}));
+
 describe("AI Product Demo Script Gateway Integration (Mocked)", () => {
   const originalEnv = { ...process.env };
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
+    ipSequence += 1;
+    currentTestIp = `203.0.113.${ipSequence}`;
     process.env = { ...originalEnv };
+    delete process.env["AI_PROVIDER"];
+    delete process.env["AI_MOCK_MODE"];
+    delete process.env["AI_GATEWAY_MODE"];
     delete process.env["OPENAI_API_KEY"];
     delete process.env["LOVABLE_API_KEY"];
     delete process.env["GEMINI_API_KEY"];
@@ -161,7 +183,7 @@ describe("AI Product Demo Script Gateway Integration (Mocked)", () => {
           productDescription: "Shared inbox for small teams.",
         },
       }),
-    ).rejects.toThrow("Upstream rate limit");
+    ).rejects.toThrow(/AI provider rate limit reached/i);
   });
 
   it("handles empty or malformed AI gateway responses gracefully", async () => {
