@@ -742,7 +742,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "What voice personas and regional accents are available?",
-      a: "Six distinct voices are available: Kore (Firm & clear), Puck (Upbeat), Charon (Informative), Aoede (Breezy), Fenrir (Excitable), and Leda (Youthful), built on Gemini neural speech synthesis.",
+      a: "Six US English voices are available: Clara (Firm & clear, female), Mason (Bright & engaging; gender awaiting human confirmation), Graham (Informative, male), Hannah (Warm & natural, female), Grant (Crisp & resonant; gender awaiting human confirmation), and Natalie (Articulate & clear; gender awaiting human confirmation).",
     },
     {
       q: "Can I preview voiceover audio instantly before downloading?",
@@ -758,7 +758,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Can I use generated voiceovers for commercial advertising and YouTube monetization?",
-      a: "Yes. All generated audio is 100% royalty-free and cleared for commercial use in product videos, YouTube channels, client demos, and paid ads.",
+      a: "This feature is currently in internal/staging preview pending final legal approval. Individual voice models use Public Domain, CC0, or CC BY 4.0 datasets (Natalie / en_US-kathleen-medium derives from the Hi-Fi Multi-Speaker English TTS Dataset, Reader 92 Cori Samuel, NVIDIA Corporation, OpenSLR 109, Bakhturina et al. Interspeech 2021 arXiv:2104.01497, CC BY 4.0) and are isolated cleanly behind our server gateway.",
     },
     {
       q: "How does the voice engine pronounce technical terms and brand acronyms?",
@@ -766,7 +766,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Is there a script length limit per generation?",
-      a: "You can enter scripts up to 4,000 characters (approximately 4 to 5 minutes of speech) per generation, with a live character counter visible as you type.",
+      a: "The interface supports plain-text scripts up to 4,000 characters (automatically split into ~1,000-character takes). Within the default internal/staging CPU timeout budget (25s per take, 55s total request budget), 1-take (~1,000-character) scripts complete comfortably while longer multi-take scripts require dedicated multi-vCPU compute and extended server timeouts.",
     },
     {
       q: "Can I pair this voiceover with the Marvedge Demo Script Generator?",
