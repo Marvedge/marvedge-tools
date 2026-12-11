@@ -800,11 +800,11 @@ export async function executeAiText(
         operation: "text",
         provider,
         model,
-        inputChars: v.input.length + (AI_PROMPTS[v.tool]?.length ?? 800),
+        inputChars: v.input.length + ((v.systemPrompt || AI_PROMPTS[v.tool])?.length ?? 800),
         maxOutputTokens: v.maxTokens ?? 2000,
       }),
     invokeAdapter: async (adapter, v, signal) => {
-      const systemPrompt = AI_PROMPTS[v.tool];
+      const systemPrompt = v.systemPrompt || AI_PROMPTS[v.tool];
       if (!systemPrompt) {
         throw new AiGatewayError("unsupported_operation", `Unsupported AI tool: ${v.tool}`);
       }
