@@ -25,6 +25,11 @@ import {
 } from "@/lib/video-preview-loop";
 import { loadSample } from "@/lib/samples";
 import {
+  canCompressToTarget,
+  compressToTargetSize,
+  type CompressionContainer,
+} from "@/lib/video-core/compress-to-target";
+import {
   Btn,
   Dropzone,
   DownloadBtn,
@@ -903,6 +908,24 @@ export function VideoCompressor() {
   const animationRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
   const jobIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const [container, setContainer] = useState<CompressionContainer>("webm");
+  const [targetEncoder, setTargetEncoder] = useState<{ webm: boolean; mp4: boolean } | null>(null);
+  const [resultInfo, setResultInfo] = useState<{ targetBytes: number; height: number; hitTarget: boolean } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([canCompressToTarget("webm"), canCompressToTarget("mp4")]).then(([webm, mp4]) => {
+      if (!alive) return;
+      setTargetEncoder({ webm, mp4 });
+      if (!webm && mp4) setContainer("mp4");
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -919,6 +942,7 @@ export function VideoCompressor() {
   useEffect(() => {
     return () => {
       cancelledRef.current = true;
+      abortRef.current?.abort();
       if (animationRef.current !== null) {
         cancelAnimationFrame(animationRef.current);
         animationRef.current = null;
@@ -940,11 +964,14 @@ export function VideoCompressor() {
   const compressionPlan = computeCompressionBitrates(fileSizeBytes, v.dur, targetSize);
   const estimatedBitrate = compressionPlan.videoBitrate;
   const estimatedOutputSize = compressionPlan.estimatedOutputBytes;
+  const targetBytes = Math.round(targetSize * 1024 * 1024);
+  const useTargetEncoder = Boolean(targetEncoder && targetEncoder[container]);
 
   const handleFile = (f?: File) => {
     if (!f) return;
     setErr(null);
     setRes(null);
+    setResultInfo(null);
     setP(0);
     setProgressStatus("");
 
@@ -968,6 +995,8 @@ export function VideoCompressor() {
   const stopRecording = () => {
     jobIdRef.current += 1;
     cancelledRef.current = true;
+    abortRef.current?.abort();
+    abortRef.current = null;
     if (animationRef.current !== null) {
       cancelAnimationFrame(animationRef.current);
       animationRef.current = null;
@@ -983,6 +1012,7 @@ export function VideoCompressor() {
 
   const handleReset = () => {
     if (busy) stopRecording();
+    setResultInfo(null);
     jobIdRef.current += 1;
     setBusy(false);
     setP(0);
@@ -993,6 +1023,53 @@ export function VideoCompressor() {
     v.reset();
   };
 
+  // Preferred path: WebCodecs encode with a correction loop, so the file lands near the target.
+  const runToTarget = async (file: File) => {
+    const jobId = ++jobIdRef.current;
+    cancelledRef.current = false;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    v.ref.current?.pause();
+    setBusy(true);
+    setErr(null);
+    setRes(null);
+    setResultInfo(null);
+    setP(5);
+    setProgressStatus("Reading your video...");
+    try {
+      const result = await compressToTargetSize(file, {
+        targetBytes,
+        maxHeight: resolution,
+        container,
+        signal: controller.signal,
+        onProgress: (fraction, message) => {
+          if (jobIdRef.current !== jobId) return;
+          setP(Math.min(97, Math.max(5, Math.round(5 + fraction * 92))));
+          setProgressStatus(message);
+        },
+      });
+      if (cancelledRef.current || jobIdRef.current !== jobId) return;
+      setP(100);
+      setProgressStatus("Your video is ready to download!");
+      setResultInfo({ targetBytes, height: result.height, hitTarget: result.hitTarget });
+      setRes({
+        blob: result.blob,
+        url: URL.createObjectURL(result.blob),
+        name: `${baseName(file.name)}-compressed.${extOf(result.blob)}`,
+      });
+    } catch (e) {
+      if (jobIdRef.current !== jobId) return;
+      setP(0);
+      setProgressStatus("");
+      if (!(e instanceof DOMException && e.name === "AbortError")) {
+        setErr(e instanceof Error ? e.message : "Failed to compress video.");
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      if (jobIdRef.current === jobId) setBusy(false);
+    }
+  };
+
   const run = async () => {
     const vid = v.ref.current;
     if (!v.file || !vid) {
@@ -1001,6 +1078,10 @@ export function VideoCompressor() {
     }
     if (!vid.videoWidth || !vid.videoHeight || !v.dur) {
       setErr("Wait until the video has loaded before compressing.");
+      return;
+    }
+    if (useTargetEncoder) {
+      await runToTarget(v.file);
       return;
     }
     if (typeof MediaRecorder === "undefined") {
@@ -1023,6 +1104,7 @@ export function VideoCompressor() {
     setProgressStatus("Preparing your video for compression...");
     setErr(null);
     setRes(null);
+    setResultInfo(null);
 
     let canvasStream: MediaStream | null = null;
     let sourceStream: MediaStream | null = null;
@@ -1178,7 +1260,7 @@ export function VideoCompressor() {
                 setErr(e instanceof Error ? e.message : "Could not load the sample clip.");
               }
             },
-            note: `A 5-second dummy video — max ${COMPRESS_MAX_FILE_SIZE_MB} MB, compression runs in real time.`,
+            note: `A 5-second sample video. Uploads up to ${COMPRESS_MAX_FILE_SIZE_MB} MB.`,
           }}
         />
       ) : (
@@ -1236,7 +1318,11 @@ export function VideoCompressor() {
             </Field>
             <Field
               label="Resolution"
-              hint={`Estimated output ≈ ${fmtBytes(estimatedOutputSize)} (${Math.round(estimatedBitrate / 1000)} kbps video + ${Math.round(compressionPlan.audioBitrate / 1000)} kbps audio)`}
+              hint={
+                useTargetEncoder
+                  ? `Target size: ${fmtBytes(targetBytes)}. The result is checked and re-encoded if it misses, so it lands within about 10% below the target. Resolution is the maximum, it is lowered only if the target is too small for it.`
+                  : `Estimated output ≈ ${fmtBytes(estimatedOutputSize)} (${Math.round(estimatedBitrate / 1000)} kbps video + ${Math.round(compressionPlan.audioBitrate / 1000)} kbps audio). Your browser can only estimate, the real size depends on the video.`
+              }
             >
               <select
                 className={inputCls}
@@ -1250,6 +1336,19 @@ export function VideoCompressor() {
                 ))}
               </select>
             </Field>
+            {targetEncoder && (targetEncoder.webm || targetEncoder.mp4) && (
+              <Field label="Output format">
+                <select
+                  className={inputCls}
+                  value={container}
+                  disabled={busy}
+                  onChange={(e) => setContainer(e.target.value as CompressionContainer)}
+                >
+                  {targetEncoder.webm && <option value="webm">WebM (VP9) · most accurate size</option>}
+                  {targetEncoder.mp4 && <option value="mp4">MP4 (H.264) · plays everywhere, size can vary more</option>}
+                </select>
+              </Field>
+            )}
             {(busy || (res && p === 100)) && (
               <div
                 role="progressbar"
@@ -1309,7 +1408,9 @@ export function VideoCompressor() {
               )}
             </div>
             <p className="text-xs text-[#4A4740]">
-              Processing plays the video in real time inside your browser — keep this tab open.
+              {useTargetEncoder
+                ? "Everything runs inside your browser. Keep this tab open until it finishes."
+                : "Processing plays the video in real time inside your browser. Keep this tab open."}
             </p>
             <Btn variant="ghost" onClick={handleReset}>
               Choose another video
@@ -1337,6 +1438,17 @@ export function VideoCompressor() {
                     : `Output is ${pct}% larger than the original`}
                 </span>
               </div>
+              {resultInfo && (
+                <div className="mt-1 text-xs text-[#4A4740]">
+                  Target: {fmtBytes(resultInfo.targetBytes)} · Result is{" "}
+                  {Math.round((outSize / resultInfo.targetBytes) * 100)}% of the target · {resultInfo.height}p
+                  {resultInfo.hitTarget
+                    ? ""
+                    : outSize > resultInfo.targetBytes
+                      ? ". This video could not get that small even at a lower resolution, so this is the smallest version."
+                      : ". This is the closest version that stays under the target."}
+                </div>
+              )}
               <div className="mt-1 text-xs text-[#4A4740]">
                 {isSmaller
                   ? `Space saved: ${fmtBytes(diffBytes)}`
