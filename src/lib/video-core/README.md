@@ -55,7 +55,7 @@ The **Marvedge Shared Video Core** (`src/lib/video-core`) is the browser-native 
 | --- | --- | --- | --- |
 | **MP4 to GIF** | Video-to-GIF conversion | Worker encoding, 20s trim, preview loop, progress | `VideoTools.tsx` (`Mp4ToGif`) |
 | **GIF Compressor** | GIF optimization | Streaming `decompressFrame()`, memory guard, size summary | `VideoTools.tsx` (`GifCompressor`) |
-| **Video Compressor** | Video compression | `computeCompressionBitrates()`, presets, before/after summary | `VideoTools.tsx` (`VideoCompressor`) |
+| **Video Compressor** | Video compression | `compressToTargetSize()` (WebCodecs via Mediabunny, VP9 constant bitrate with a correction loop), `computeCompressionBitrates()` for the MediaRecorder fallback, relative presets, before/after summary | `VideoTools.tsx` (`VideoCompressor`), `compress-to-target.ts` |
 | **Video Aspect Ratio Converter** | Video reframing | 16:9 / 9:16 / 1:1 / 4:5, blur/pad/crop, `MediaRecorder` | `VideoTools.tsx` (`AspectRatio`) |
 | **QR Code Generator** | QR generation | 6 redesigned templates, `libphonenumber-js/max`, branding | `ImageTools.tsx` (`QrGenerator`) |
 | **QR Printer** | QR sheet printing | `computePrintFitMetrics()`, A4/A5/A6/Letter, `/marvedge-logo.png` | `QrPrinter.tsx` (`QrPrinter`) |

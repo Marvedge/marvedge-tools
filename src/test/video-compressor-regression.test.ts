@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  COMPRESS_PRESETS,
   computeCompressionBitrates,
+  isCompressionPresetUsable,
+  pickEffectivePreset,
+  resolveCompressionTargetMb,
   getAspectRatioMilestoneMessage,
   getCompressionMilestoneMessage,
 } from "../components/tools/VideoTools";
@@ -60,5 +64,45 @@ describe("VideoCompressor & AspectRatio regressions", () => {
     expect(getAspectRatioMilestoneMessage(75)).toBe("Processing video frames for the selected aspect ratio...");
     expect(getAspectRatioMilestoneMessage(95)).toBe("Almost there! Finalizing your converted video...");
     expect(getAspectRatioMilestoneMessage(100)).toBe("Your resized video is ready!");
+  });
+});
+
+describe("VideoCompressor presets (B00004)", () => {
+  const MB = 1024 * 1024;
+  const byId = (id: string) => COMPRESS_PRESETS.find((preset) => preset.id === id)!;
+
+  it("offers 75%, 50% and 25% relative presets and no 100 MB preset", () => {
+    const ids = COMPRESS_PRESETS.map((preset) => preset.id);
+    expect(ids).toEqual(expect.arrayContaining(["pct-75", "pct-50", "pct-25"]));
+    expect(COMPRESS_PRESETS.some((preset) => preset.kind === "fixed" && preset.sizeMb >= 100)).toBe(false);
+  });
+
+  it("resolves relative presets from the input file size", () => {
+    expect(resolveCompressionTargetMb(byId("pct-50"), 40 * MB)).toBeCloseTo(20);
+    expect(resolveCompressionTargetMb(byId("pct-25"), 40 * MB)).toBeCloseTo(10);
+    expect(resolveCompressionTargetMb(byId("fixed-25"), 40 * MB)).toBe(25);
+  });
+
+  it("disables fixed presets that are not smaller than the input", () => {
+    const small = 0.09 * MB; // a 90 KB clip
+    expect(isCompressionPresetUsable(byId("fixed-25"), small)).toBe(false);
+    expect(isCompressionPresetUsable(byId("fixed-50"), small)).toBe(false);
+    expect(isCompressionPresetUsable(byId("pct-50"), small)).toBe(true);
+    expect(isCompressionPresetUsable(byId("fixed-25"), 80 * MB)).toBe(true);
+  });
+
+  it("falls back to the 50% preset when the selected preset cannot shrink the file", () => {
+    expect(pickEffectivePreset("fixed-50", 10 * MB).id).toBe("pct-50");
+    expect(pickEffectivePreset("fixed-25", 80 * MB).id).toBe("fixed-25");
+    expect(pickEffectivePreset("unknown", 10 * MB).id).toBe("pct-50");
+  });
+
+  it("never plans an output larger than the input for any usable preset", () => {
+    for (const size of [0.09 * MB, 3 * MB, 40 * MB, 99 * MB]) {
+      for (const preset of COMPRESS_PRESETS.filter((p) => isCompressionPresetUsable(p, size))) {
+        const plan = computeCompressionBitrates(size, 10, resolveCompressionTargetMb(preset, size));
+        expect(plan.estimatedOutputBytes).toBeLessThan(size);
+      }
+    }
   });
 });
