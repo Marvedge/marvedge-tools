@@ -2,7 +2,7 @@
 
 > **Status: INTERNAL / STAGING ONLY — PENDING LEGAL APPROVAL**
 >
-> Do not expose this tool to external production traffic or distribute `marvedge-piper-tts` container images outside the company prior to Legal review, human gender listening verification (`Mason`, `Grant`, `Natalie`), live browser playback verification on the integrated `master` CSP (`media-src 'self' blob:`), and live Neon/Prisma staging verification.
+> Do not expose this tool to external production traffic or distribute `marvedge-piper-tts` container images outside the company prior to Legal review and live Neon/Prisma staging verification. (Manual human voice-quality listening verification for `Mason`, `Grant`, and `Natalie`, isolated Chromium Blob playback QA on `master`'s `media-src 'self' blob:` CSP, and hardened Docker sidecar smoke tests completed on `2026-12-14`.)
 
 ---
 
@@ -68,3 +68,27 @@
 ## 4. Model Provenance, Artifact Revisions & Integrity Reference
 
 - See [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md) and [docker/piper/Dockerfile](../../docker/piper/Dockerfile) for the authoritative voice-catalogue provenance table, immutable Hugging Face commit revisions (`.onnx`, `.onnx.json`, `MODEL_CARD`), PyPI `--require-hashes` digests, and SHA-256 verification checksums.
+
+---
+
+## 5. Deployment, Database & Health-Check Procedure
+
+### Database Prerequisites (Neon PostgreSQL + Prisma)
+1. Provision a Neon PostgreSQL database and ensure existing migrations ([202612070001_init_neon_postgres](../../prisma/migrations/202612070001_init_neon_postgres/migration.sql), [202612090001_abuse_protection_and_link_functions](../../prisma/migrations/202612090001_abuse_protection_and_link_functions/migration.sql)) are applied (`pnpm dlx prisma migrate deploy`) so `public.rate_limits (key, window_start, count)` exists.
+2. Configure server-only secrets on the Next.js host (`DATABASE_URL`, `IP_HASH_SALT`, `VOICEOVER_PIPER_URL`, plus `VOICEOVER_PROVIDER=piper`). Never expose these variables via `NEXT_PUBLIC_*`.
+
+### Sidecar Build & Hardened Startup
+1. Build the pinned image:
+   ```bash
+   docker build -t marvedge-piper-tts:pinned-1.9.0 ./docker/piper
+   ```
+2. Start the isolated sidecar via [docker-compose.yml](../../docker/piper/docker-compose.yml) (internal `piper_internal` bridge, non-root `piper`, `--read-only`, `--cap-drop=ALL`, `no-new-privileges:true`, `cpus: "4.0"`, `mem_limit: "3072m"`, `pids_limit: 256`):
+   ```bash
+   docker compose -f docker/piper/docker-compose.yml up -d
+   ```
+   For loopback local evaluation without Compose: bind strictly with `-p 127.0.0.1:5050:5050` (never `0.0.0.0`).
+
+### Health-Check & Staging Verification Procedure
+1. **Sidecar container health (`GET /health`):** Container Docker `HEALTHCHECK` polls `http://127.0.0.1:5050/health` every `15s` and expects `HTTP 200` `{"ok": true, "provider": "piper"}` (`HTTP 503` if any required `.onnx` or `.onnx.json` artifact is missing). Confirm status with `docker inspect --format '{{.State.Health.Status}}' marvedge-piper` -> `healthy`.
+2. **Application synthesis check (`POST /api/voiceover/generate`):** Send a `<= 1,000`-character JSON payload (`{"text": "...", "voiceId": "Clara", "tone": "Calm"}`) and verify `HTTP 200`, `sampleRate: 24000`, `16-bit`, `1` channel WAV, and `X-Marvedge-RateLimit-Backend: prisma_neon_pg` (not `unavailable_fail_closed` or `local_memory_dev_only`).
+3. **External Neon staging checks (required before production launch):** Confirm live `public.rate_limits` row increments across `10/min` and `60/hr` windows (`HTTP 429 RATE_LIMITED` + `Retry-After`) and confirm fail-closed `HTTP 503 SERVICE_UNAVAILABLE` when `DATABASE_URL` or trusted IP headers are absent.

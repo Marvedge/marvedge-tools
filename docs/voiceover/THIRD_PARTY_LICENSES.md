@@ -33,7 +33,7 @@ All active voices were verified on `2026-12-07` against:
 - Official Piper licensing guide: https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md
 - Official Piper commercial-use list: https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md
 - Original Hugging Face `MODEL_CARD` files preserved locally under [docs/voiceover/model-cards/](./model-cards/) and inside the container at `/models/<model_id>.MODEL_CARD` (with commit-pinned downloads and SHA-256 verification for every `.onnx`, `.onnx.json`, and `MODEL_CARD`).
-- Active UI and API routes use original Marvedge voice names (`Clara`, `Mason`, `Graham`, `Hannah`, `Grant`, `Natalie`); Gemini voice IDs (`Kore`, `Puck`, `Charon`, `Aoede`, `Fenrir`, `Leda`) are not used. Gender presentation for `Mason`, `Grant`, and `Natalie` is marked **`Awaiting human confirmation`** until human listening confirms generated audio samples (`Clara`, `Graham`, and `Hannah` explicitly document speaker gender in their `MODEL_CARD`s).
+- Active UI and API routes use original Marvedge voice names (`Clara`, `Mason`, `Graham`, `Hannah`, `Grant`, `Natalie`); Gemini voice IDs (`Kore`, `Puck`, `Charon`, `Aoede`, `Fenrir`, `Leda`) are not used. Code metadata still displays **`Awaiting human confirmation`** for `Mason`, `Grant`, and `Natalie` (as their `MODEL_CARD`s do not state speaker gender explicitly, or derive from Reader 92 Cori Samuel in the case of `kathleen`); manual human listening QA was completed on `2026-12-14` confirming clean presentation, clarity, pronunciation, and distortion-free playback for all three voices (`Clara`, `Graham`, and `Hannah` document speaker gender in their `MODEL_CARD`s).
 
 | Voice ID | Display Name | Gender Status | Language | Accent | Immutable Source URL (`.onnx` Commit) | Dataset License | Base Model & Base License | Complete Training-Chain Notes | Artifact Revisions (`.onnx` / `.onnx.json` / `MODEL_CARD`) | SHA-256 Checksum (`.onnx`) | Date Verified |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -65,10 +65,14 @@ All active voices were verified on `2026-12-07` against:
 ## 3. Required Third-Party Attributions & Rejected Models
 
 ### CC BY 4.0 Attribution (Required by `en_US-kathleen-medium` -> `en_US-hifi_tts_92-medium` Base Chain)
-- **Dataset**: Hi-Fi Multi-Speaker English TTS Dataset (Reader 92 — Cori Samuel), NVIDIA Corporation ([https://www.openslr.org/109/](https://www.openslr.org/109/)).
-- **Citation**: Evelina Bakhturina, Vitaly Lavrukhin, Boris Ginsburg, and Yang Zhang, *"Hi-Fi Multi-Speaker English TTS Dataset"*, Interspeech 2021 ([https://arxiv.org/abs/2104.01497](https://arxiv.org/abs/2104.01497)).
-- **License**: Creative Commons Attribution 4.0 International ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
-- **Note**: Original `MODEL_CARD` files for both `en_US-kathleen-medium` and its base `en_US-hifi_tts_92-medium` (as well as `nl_BE-rdh-medium`) are preserved in [docs/voiceover/model-cards/](./model-cards/) and inside the container image.
+- **Dataset:** Hi-Fi Multi-Speaker English TTS Dataset (Reader 92 — Cori Samuel), NVIDIA Corporation ([https://www.openslr.org/109/](https://www.openslr.org/109/)). Note in upstream base `MODEL_CARD`: *"Thank you, Cori."*
+- **Citation:** Evelina Bakhturina, Vitaly Lavrukhin, Boris Ginsburg, and Yang Zhang, *"Hi-Fi Multi-Speaker English TTS Dataset"*, Interspeech 2021 ([https://arxiv.org/abs/2104.01497](https://arxiv.org/abs/2104.01497)).
+- **License & Warranty Notice:** Creative Commons Attribution 4.0 International ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) — provided "as is" without warranties under CC BY 4.0 Section 5.
+- **Indication of Modifications (CC BY 4.0 Section 3(a)(1)(B)):** `en_US-kathleen-medium` is a modified derivative fine-tuned from base `en_US-hifi_tts_92-medium` on `CC0 1.0` US English recordings (`OHF-Voice/voice-datasets`); generated outputs are wrapped into 24 kHz 16-bit mono PCM WAV inside the Marvedge Voiceover gateway.
+- **Preserved Artifacts & UI Surface:** Original `MODEL_CARD` files for both `en_US-kathleen-medium` and `en_US-hifi_tts_92-medium` (plus `nl_BE-rdh-medium`) are preserved in [docs/voiceover/model-cards/](./model-cards/) and `/models/` inside the sidecar container. The required attribution block (dataset link, NVIDIA/OpenSLR source, Interspeech 2021 arXiv citation, and CC BY 4.0 license link) is rendered user-visibly in `VoiceoverGenerator.tsx` and `src/lib/tool-faqs.ts`.
+
+### Repository Approval Audit (`2026-12-14`)
+- **No existing Legal Counsel approval record** was found in repository documentation, `MODEL_CARD` files, Docker manifests, or PR metadata. Dependency license inspection (`piper-tts==1.9.0` `GPL-3.0-or-later`, bundled `espeak-ng` `GPL-3.0-or-later`, and Hi-Fi TTS `CC BY 4.0`) documents provenance and obligations only and **does not substitute for legal clearance**.
 
 ### Explicitly Rejected & Removed Voice Mappings
 - **`Puck` (`en_US-bryce-medium`) — Removed**: Listed in Piper `COMMERCIAL_USE.md` under *"Permissively licensed voices whose base is not documented"* because its `MODEL_CARD` states *"Finetuned for an additional 1000 epochs from an unreleased voice which had 2500 epochs."*
