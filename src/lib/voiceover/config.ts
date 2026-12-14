@@ -300,7 +300,7 @@ export const VOICEOVER_STUDIO_CONFIG: VoiceoverStudioConfig = {
     organizationName: "Marvedge Tools",
     workspaceName: "Voiceover Studio",
     environmentLabel: "English-First MVP",
-    statusLabel: "Mock implementation",
+    statusLabel: "Internal / Staging Only",
     avatarInitials: "MV",
   },
   introduction: {

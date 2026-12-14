@@ -742,19 +742,19 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "What voice personas and regional accents are available?",
-      a: "Six US English voices are available: Clara (Firm & clear, female), Mason (Bright & engaging; gender awaiting human confirmation), Graham (Informative, male), Hannah (Warm & natural, female), Grant (Crisp & resonant; gender awaiting human confirmation), and Natalie (Articulate & clear; gender awaiting human confirmation).",
+      a: "Six US English voices are available: Clara (Firm & clear, female), Mason (Bright & engaging; human listening QA approved, MODEL_CARD gender unspecified), Graham (Informative, male), Hannah (Warm & natural, female), Grant (Crisp & resonant; human listening QA approved, MODEL_CARD gender unspecified), and Natalie (Articulate & clear; human listening QA approved, MODEL_CARD gender unspecified). Regional accent filters are not included in this English-first MVP.",
     },
     {
-      q: "Can I preview voiceover audio instantly before downloading?",
-      a: "Yes. The integrated HTML5 audio player lets you preview your script with zero latency and test different voice personas with one click.",
+      q: "Can I preview voiceover audio before downloading?",
+      a: "Yes. After clicking Generate voiceover, the server-side gateway returns a 24 kHz 16-bit mono WAV file that loads into the inline HTML5 audio player so you can preview playback at 0.75x, 1x, 1.25x, or 1.5x before downloading.",
     },
     {
       q: "In what audio formats can I download my voiceover?",
-      a: "You can download your generated voiceover as a clean, uncompressed `.wav` audio file ready to import into Premiere, CapCut, DaVinci Resolve, or presentation decks.",
+      a: "You can download your generated voiceover exclusively as an uncompressed 24 kHz, 16-bit mono `.wav` audio file (`voiceover-<voice>.wav`) ready for Premiere, CapCut, DaVinci Resolve, or slide decks. MP3 export is not offered.",
     },
     {
-      q: "Can I adjust speech pacing, speed, and pauses?",
-      a: "Yes. You can guide tone and tempo using the optional Delivery field (for example, 'warmly, steady pace' or 'energetic product intro') and use commas, periods, and ellipses to shape pauses and cadence.",
+      q: "Can I adjust speech pacing, delivery tone, and pauses?",
+      a: "Yes. Choose among four server-applied delivery tone presets (Natural, Energetic, Calm, and Dramatic), use commas, periods, and line breaks for natural pauses, and adjust the client-side Playback speed control (0.75x to 1.5x) for browser preview only without altering synthesis speed.",
     },
     {
       q: "Can I use generated voiceovers for commercial advertising and YouTube monetization?",

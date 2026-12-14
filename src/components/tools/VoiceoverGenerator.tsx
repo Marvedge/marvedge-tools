@@ -211,18 +211,19 @@ export function VoiceoverGenerator() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
                 setScriptText(VOICEOVER_STUDIO_CONFIG.scriptEditor.sampleScript);
                 setErrorDetail(null);
               }}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-3 py-1 text-xs font-semibold text-[#000000] transition-colors hover:border-[#7895B2]"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-3 py-1 text-xs font-semibold text-[#000000] transition-colors hover:border-[#7895B2] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5 text-[#537190]" aria-hidden="true" />
               Sample script
             </button>
             <button
               type="button"
-              disabled={metrics.characterCount === 0}
+              disabled={busy || metrics.characterCount === 0}
               onClick={() => {
                 setScriptText("");
                 setErrorDetail(null);
@@ -457,10 +458,10 @@ export function VoiceoverGenerator() {
           INTERNAL / STAGING ONLY — Pending final legal approval
         </p>
         <p>
-          Speaker gender labels for <strong>Mason</strong>, <strong>Grant</strong>, and{" "}
-          <strong>Natalie</strong> are marked{" "}
-          <span className="font-mono text-[#000000]">Awaiting human confirmation</span> until
-          human listening verification completes.
+          Manual human listening QA for voice quality and clarity is recorded for{" "}
+          <strong>Mason</strong>, <strong>Grant</strong>, and <strong>Natalie</strong>; upstream
+          MODEL_CARD metadata still marks explicit speaker gender as{" "}
+          <span className="font-mono text-[#000000]">Awaiting human confirmation</span>.
         </p>
         <p>
           <strong>Natalie (en_US-kathleen-medium) Third-Party Attribution:</strong> Derived from

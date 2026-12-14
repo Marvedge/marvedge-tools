@@ -3,6 +3,9 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { maxDuration, POST } from "../../app/api/voiceover/generate/route";
 import { VoiceoverGenerator } from "@/components/tools/VoiceoverGenerator";
+import { tools } from "@/lib/tools";
+import { toolFaqs } from "@/lib/tool-faqs";
+import { getToolSeo } from "@/lib/tool-seo";
 import {
   normalizeAudioToCanonicalPcm,
   parseGenericPcmWavBuffer,
@@ -856,6 +859,77 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       expect(oversizedJson.ok).toBe(false);
       expect(oversizedJson.error.code).toBe("PAYLOAD_SAFETY_LIMIT_EXCEEDED");
     });
+
+    it("enforces identical mock gateway contract across all 6 voices and 4 tones and does not bypass production fail-closed rate limiting", async () => {
+      const adapter = new MockVoiceoverGatewayAdapter({
+        fixedTimestampIso: "2026-12-14T00:00:00.000Z",
+      });
+
+      for (let i = 0; i < CANONICAL_VOICE_IDS.length; i += 1) {
+        const voiceId = CANONICAL_VOICE_IDS[i]!;
+        const tone = CANONICAL_TONE_IDS[i % CANONICAL_TONE_IDS.length]!;
+        const payload = buildClientGeneratePayload({
+          text: `Contract verification take for ${voiceId} in ${tone} delivery.`,
+          voiceId,
+          tone,
+        });
+
+        expect(payload.synthesisSpeed).toBeNull();
+        expect(payload.localeCode).toBeNull();
+        expect(payload.accent).toBeNull();
+        expect(payload.outputFormat).toBe("wav");
+
+        const result = await processVoiceoverGenerateRequest(payload, { adapter });
+        expect(result.httpStatus).toBe(200);
+        expect(result.body.ok).toBe(true);
+        if (result.body.ok) {
+          expect(result.body.mimeType).toBe("audio/wav");
+          expect(result.body.sampleRate).toBe(24000);
+          expect(result.body.channels).toBe(1);
+          expect(result.body.bitDepth).toBe(16);
+          expect(result.body.isMockResponse).toBe(true);
+          expect(result.body.implementationStatus).toBe("Mock implementation");
+          expect(result.body.receipt.appliedParameters.voiceId).toBe(voiceId);
+          expect(result.body.receipt.appliedParameters.tone).toBe(tone);
+          expect(result.body.receipt.appliedParameters.synthesisSpeed).toBeNull();
+          expect(result.body.receipt.appliedParameters.outputFormat).toBe("wav");
+
+          const decoded = validateAndDecodeBase64Audio(result.body.audio);
+          expect(decoded.ok).toBe(true);
+          if (decoded.ok) {
+            expect(parseAndValidateWavBuffer(decoded.bytes).ok).toBe(true);
+          }
+        }
+      }
+
+      // Even when VOICEOVER_PROVIDER=mock, production mode without DATABASE_URL fails closed (503) rather than using local memory
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("VOICEOVER_PROVIDER", "mock");
+      vi.stubEnv("VERCEL", "1");
+      vi.stubEnv("IP_HASH_SALT", "prod_salt_at_least_32_characters_long");
+      delete process.env["DATABASE_URL"];
+
+      const prodMockReq = new Request(
+        "https://marvedge.com/api/voiceover/generate",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-vercel-forwarded-for": "198.51.100.55",
+          },
+          body: JSON.stringify({
+            text: "Production fail-closed check for mock mode.",
+            voiceId: "Clara",
+            tone: "Natural",
+          }),
+        }
+      );
+      const prodMockRes = await POST(prodMockReq);
+      expect(prodMockRes.status).toBe(503);
+      const prodMockJson = await prodMockRes.json();
+      expect(prodMockJson.ok).toBe(false);
+      expect(prodMockJson.error.code).toBe("SERVICE_UNAVAILABLE");
+    });
   });
 
   describe("5. Voice Catalogue Integrity & Playback Lifecycle", () => {
@@ -998,6 +1072,37 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       const withServerKey = getServerGeminiCredentialsStatus();
       expect(withServerKey.hasServerApiKey).toBe(true);
       expect(withServerKey.implementationStatus).toBe("Mock implementation");
+    });
+
+    it("keeps public tool metadata, FAQs, and SEO copy synchronized with confirmed T-00053/T-00054 UI and voice decisions", () => {
+      const voiceoverTool = tools.find((t) => t.slug === "voiceover-generator");
+      expect(voiceoverTool).toBeDefined();
+      const serializedTool = JSON.stringify(voiceoverTool);
+      expect(serializedTool).not.toMatch(/\bMP3\b/i);
+      expect(serializedTool).toContain("1,000");
+
+      const faqs = toolFaqs["voiceover-generator"] ?? [];
+      expect(faqs.length).toBeGreaterThanOrEqual(8);
+      const serializedFaqs = JSON.stringify(faqs);
+      expect(serializedFaqs).toContain("1,000 characters");
+      expect(serializedFaqs).toContain("Clara");
+      expect(serializedFaqs).toContain("Natalie");
+      expect(serializedFaqs).toContain("human listening QA approved");
+      expect(serializedFaqs).toContain("0.75x to 1.5x");
+      expect(serializedFaqs).not.toContain("gender awaiting human confirmation");
+      expect(serializedFaqs).not.toContain("optional Delivery field");
+      expect(serializedFaqs).not.toContain("zero latency");
+      expect(serializedFaqs).not.toMatch(/\b4,000\b|\b4000\b/);
+
+      const seo = getToolSeo("voiceover-generator");
+      const serializedSeo = JSON.stringify(seo);
+      expect(serializedSeo).toContain("1,000");
+      expect(serializedSeo).toContain("Clara");
+      expect(serializedSeo).toContain("Natalie");
+      expect(serializedSeo).toContain("Piper");
+      expect(serializedSeo).not.toMatch(/\b(Kore|Puck|Charon|Aoede|Fenrir|Leda)\b/);
+      expect(serializedSeo).not.toMatch(/\b4,000\b|\b4000\b/);
+      expect(serializedSeo).not.toContain("optional Delivery");
     });
   });
 
@@ -1727,6 +1832,113 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
           "Script exceeds the 1,000-character limit."
         );
         expect(generateBtn?.disabled).toBe(true);
+
+        // Regression: Sample script & Clear controls enforce empty validation cleanly
+        const clearBtn = Array.from(container.querySelectorAll("button")).find(
+          (b) => b.textContent?.includes("Clear")
+        ) as HTMLButtonElement | undefined;
+        const sampleBtn = Array.from(container.querySelectorAll("button")).find(
+          (b) => b.textContent?.includes("Sample script")
+        ) as HTMLButtonElement | undefined;
+        expect(clearBtn).toBeDefined();
+        expect(sampleBtn).toBeDefined();
+
+        await act(async () => {
+          clearBtn?.click();
+        });
+        expect(textarea?.value).toBe("");
+        expect(generateBtn?.disabled).toBe(true);
+
+        await act(async () => {
+          sampleBtn?.click();
+        });
+        expect(textarea?.value.length).toBeGreaterThan(20);
+        expect(generateBtn?.disabled).toBe(false);
+
+        // Regression: Loading state disables action buttons and shows busy copy until response settles
+        let resolvePendingFetch: ((res: Response) => void) | undefined;
+        fetchMock.mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolvePendingFetch = resolve;
+            })
+        );
+        await act(async () => {
+          generateBtn?.click();
+        });
+        expect(generateBtn?.disabled).toBe(true);
+        expect(generateBtn?.textContent).toContain("Generating voiceover");
+        expect(sampleBtn?.disabled).toBe(true);
+        expect(clearBtn?.disabled).toBe(true);
+
+        // Resolve as 429 rate-limit response -> shows retry countdown & Retry button
+        await act(async () => {
+          resolvePendingFetch?.(
+            new Response(
+              JSON.stringify({
+                ok: false,
+                error: {
+                  code: "RATE_LIMITED",
+                  message: "Too many voiceover generation requests.",
+                  retryable: true,
+                  retryAfterSeconds: 15,
+                },
+              }),
+              { status: 429, headers: { "Content-Type": "application/json" } }
+            )
+          );
+        });
+        expect(generateBtn?.disabled).toBe(false);
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+          "Retry after 15s"
+        );
+        expect(
+          Array.from(container.querySelectorAll("button")).find((b) =>
+            b.textContent?.includes("Retry")
+          )
+        ).toBeDefined();
+
+        // Non-retryable 400 validation error hides Retry button
+        fetchMock.mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              ok: false,
+              error: {
+                code: "HTML_INPUT_REJECTED",
+                message: "HTML tags are not permitted.",
+                field: "text",
+                retryable: false,
+              },
+            }),
+            { status: 400, headers: { "Content-Type": "application/json" } }
+          )
+        );
+        await act(async () => {
+          generateBtn?.click();
+        });
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+          "HTML tags are not permitted."
+        );
+        expect(
+          Array.from(container.querySelectorAll("button")).find((b) =>
+            b.textContent?.includes("Retry")
+          )
+        ).toBeUndefined();
+
+        // Verify remaining playback speeds (0.75x, 1.5x) apply client-side without extra fetches
+        const callsBeforeSpeed = fetchMock.mock.calls.length;
+        for (const rateLabel of ["0.75x", "1.5x", "1x"]) {
+          const rateBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === rateLabel
+          );
+          await act(async () => {
+            rateBtn?.click();
+          });
+          expect((container.querySelector("audio") as HTMLAudioElement | null)?.playbackRate).toBe(
+            Number.parseFloat(rateLabel)
+          );
+        }
+        expect(fetchMock.mock.calls.length).toBe(callsBeforeSpeed);
       } finally {
         await act(async () => {
           root.unmount();

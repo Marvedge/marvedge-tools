@@ -87,7 +87,7 @@ export const tools: Tool[] = [
     features: ["Numbered step sequence", "Instructional copy", "Documentation export", "Markdown format"], audience: "Technical writers, support teams, operations", related: ["demo-script-generator", "pdf-merger"] }),
   t({ slug: "voiceover-generator", name: "AI Voiceover Generator", category: "AI tool", tagline: "Generate voiceovers in natural voices.",
     headline: ["Turn written scripts", "into spoken narration."], sub: "Generate natural narration from text scripts with voice selection and preview controls.",
-    story: ["Recording voiceovers requires microphones, quiet rooms, and multiple takes.", "Paste your demo script, select a voice style, and listen to the audio preview.", "Download WAV or MP3 audio ready to sync with your video."],
+    story: ["Recording voiceovers requires microphones, quiet rooms, and multiple takes.", "Paste your demo script up to 1,000 characters, choose a voice and tone, and listen to the inline WAV preview.", "Download clean 24 kHz 16-bit mono WAV audio ready to sync with your video."],
     features: ["Natural speech synthesis", "Multiple voice profiles", "Audio preview", "Audio download"], audience: "Tutorial creators, marketing teams", related: ["subtitle-generator", "demo-script-generator"] }),
   t({ slug: "demo-script-generator", name: "AI Product Demo Script", category: "AI tool", tagline: "Draft structured 3-act product demo scripts.",
     headline: ["Structure demo scripts", "with clear problem beats."], sub: "Convert product features into a 3-act demo script with hook, feature walkthrough, and closing call to action.",
