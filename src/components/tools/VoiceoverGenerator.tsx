@@ -237,7 +237,7 @@ export function VoiceoverGenerator() {
 
         <Field
           label="Script"
-          hint="Plain text only (no HTML or SSML). Scripts over 1,000 characters are automatically split on word boundaries and stitched into one continuous WAV."
+          hint="Plain text only (no HTML or SSML). Scripts over 500 characters (up to 1,000 total) are automatically split on word boundaries and stitched into one continuous WAV."
         >
           <textarea
             id="voiceover-script-input"

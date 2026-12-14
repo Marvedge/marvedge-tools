@@ -766,7 +766,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Is there a script length limit per generation?",
-      a: "The interface supports plain-text scripts up to 4,000 characters (automatically split into ~1,000-character takes). Within the default internal/staging CPU timeout budget (25s per take, 55s total request budget), 1-take (~1,000-character) scripts complete comfortably while longer multi-take scripts require dedicated multi-vCPU compute and extended server timeouts.",
+      a: "The maximum script length is 1,000 characters per generation (scripts over 500 characters are automatically split along word boundaries into ~500-character takes and stitched into one continuous 24 kHz WAV within our 25s per-take / 55s total server timeout budget).",
     },
     {
       q: "Can I pair this voiceover with the Marvedge Demo Script Generator?",

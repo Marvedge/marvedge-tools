@@ -11,8 +11,8 @@ import type {
 
 export const DEFAULT_VOICEOVER_PROVIDER: VoiceoverProviderId = "piper";
 
-export const SCRIPT_MAX_CHARACTER_LIMIT = 4000;
-export const SCRIPT_TAKE_TARGET_CHARACTERS = 1000;
+export const SCRIPT_MAX_CHARACTER_LIMIT = 1000;
+export const SCRIPT_TAKE_TARGET_CHARACTERS = 500;
 export const SERVER_PAYLOAD_SAFETY_LIMIT = 20000;
 
 export const WAV_SAMPLE_RATE_HZ = 24000 as const;
@@ -195,9 +195,9 @@ export const VOICEOVER_FAQ_ITEMS: VoiceoverFaqItem[] = [
     category: "character_limit",
     question: "What is the maximum character limit and how do multi-take scripts work?",
     answer:
-      "You can enter plain-text scripts up to 4,000 characters total. Longer scripts are automatically split into approximately 1,000-character takes along sentence and word boundaries so words are never cut in half. Each take is synthesized in order and stitched into one continuous WAV audio file. Under the default internal/staging timeout budget (25s per take, 55s total request deadline), 1-take scripts (~1,000 characters) run within budget while longer multi-take scripts up to 4,000 characters require additional compute and extended gateway timeouts.",
+      "You can enter plain-text scripts up to 1,000 characters total. Scripts over 500 characters are automatically split into ~500-character takes along sentence and word boundaries so words are never cut in half, then synthesized in order and stitched into one continuous WAV audio file within the default staging timeout budget (25s per take, 55s total request deadline).",
     resolutionStatus: "resolved_in_workspace",
-    statusBadgeLabel: "4,000 Chars Max · ~1,000 Chars / Take",
+    statusBadgeLabel: "1,000 Chars Max · ~500 Chars / Take",
     sourceOfTruthKey: "scriptEditor.maxCharacterLimit",
   },
   {
@@ -235,7 +235,7 @@ export const VOICEOVER_FAQ_ITEMS: VoiceoverFaqItem[] = [
     category: "output_formats",
     question: "What audio format is exported, and why is WAV used for the MVP?",
     answer:
-      "The MVP exports valid uncompressed WAV audio only (24,000 Hz sample rate, 16-bit, mono PCM). When multiple ~1,000-character takes are generated, their raw PCM audio data is concatenated and wrapped in a single verified WAV container header. MP3 export is not offered, and WAV blobs are never relabeled as MP3.",
+      "The MVP exports valid uncompressed WAV audio only (24,000 Hz sample rate, 16-bit, mono PCM). When multiple ~500-character takes are generated, their raw PCM audio data is concatenated and wrapped in a single verified WAV container header. MP3 export is not offered, and WAV blobs are never relabeled as MP3.",
     resolutionStatus: "resolved_in_workspace",
     statusBadgeLabel: "24 kHz 16-bit Mono WAV Only",
     sourceOfTruthKey: "outputFormat.formats",
@@ -257,7 +257,7 @@ export const VOICEOVER_STUDIO_CONFIG: VoiceoverStudioConfig = {
   productSuiteLabel: "AI Audio Studio",
   workspaceStatusLabel: "Internal / Staging Preview · Verified Piper Sidecar",
   workspaceStatusDetail:
-    "Server-side /api/voiceover/generate gateway enforces verified speech synthesis specifications (6 voices, 4 tones, 4,000-char limit with ~1,000-char multi-take WAV stitching at 24 kHz 16-bit mono PCM). Internal/staging only pending legal approval.",
+    "Server-side /api/voiceover/generate gateway enforces verified speech synthesis specifications (6 voices, 4 tones, 1,000-char limit with ~500-char multi-take WAV stitching at 24 kHz 16-bit mono PCM). Internal/staging only pending legal approval.",
   breadcrumbs: [
     { id: "ai-tool", label: "AI tool" },
     { id: "voiceover-generator", label: "AI Voiceover Generator", isCurrent: true },
@@ -307,27 +307,27 @@ export const VOICEOVER_STUDIO_CONFIG: VoiceoverStudioConfig = {
     eyebrow: "AI STUDIO · SPEECH GENERATION (INTERNAL / STAGING)",
     heading: "AI Voiceover Generator",
     supportingText:
-      "Convert plain-text narration scripts up to 4,000 characters into 24 kHz 16-bit mono WAV voiceovers across six verified Marvedge voices (Clara, Mason, Graham, Hannah, Grant, and Natalie) and four delivery tones, with automatic ~1,000-character multi-take stitching.",
+      "Convert plain-text narration scripts up to 1,000 characters into 24 kHz 16-bit mono WAV voiceovers across six verified Marvedge voices (Clara, Mason, Graham, Hannah, Grant, and Natalie) and four delivery tones, with automatic ~500-character multi-take stitching.",
     meterLabel: "Release Status",
     meterStatus: "Internal / Staging Only",
   },
   scriptEditor: {
     label: "Narration Script",
     sampleScript:
-      "Welcome to Marvedge Voiceover Studio. This walkthrough demonstrates how plain-text product scripts are transformed into clean, natural-sounding AI narration.\n\nWrite up to four thousand characters per generation. Longer scripts are automatically divided into approximately one-thousand-character takes along word boundaries and stitched into one continuous WAV audio file ready for your video timeline.",
+      "Welcome to Marvedge Voiceover Studio. This walkthrough demonstrates how plain-text product scripts up to 1,000 characters are converted into clean AI narration and stitched into one continuous WAV file.",
     placeholder:
-      "Write or paste your plain-text English narration script here (up to 4,000 characters). HTML and SSML tags are not supported...",
+      "Write or paste your plain-text English narration script here (up to 1,000 characters). HTML and SSML tags are not supported...",
     helperText:
-      "Plain text only (English-first MVP). HTML markup and SSML tags are automatically rejected. Scripts over 1,000 characters are split on word boundaries and stitched seamlessly.",
+      "Plain text only (English-first MVP). HTML markup and SSML tags are automatically rejected. Scripts over 500 characters (up to 1,000 total) are split on word boundaries and stitched seamlessly.",
     limitNote:
-      "4,000 characters maximum · ~1,000 characters per take · Automatic multi-take generation & WAV stitching.",
+      "1,000 characters maximum · ~500 characters per take · Automatic multi-take generation & WAV stitching.",
     minCharacterLength: 1,
     maxCharacterLimit: SCRIPT_MAX_CHARACTER_LIMIT,
     takeTargetCharacterLength: SCRIPT_TAKE_TARGET_CHARACTERS,
-    maxTakesPerScript: 4,
+    maxTakesPerScript: 2,
     serverPayloadSafetyLimit: SERVER_PAYLOAD_SAFETY_LIMIT,
     legacyConflictNote:
-      "Verified Voiceover spec: 4,000-character max script split into ~1,000-character word-safe takes and stitched into 24,000 Hz 16-bit mono PCM WAV output.",
+      "Verified Voiceover spec: 1,000-character max script split into ~500-character word-safe takes and stitched into 24,000 Hz 16-bit mono PCM WAV output.",
   },
   voiceCatalogue: {
     isConfigured: true,

@@ -47,21 +47,21 @@
 
 | Budget Layer | Configured Value | Notes |
 | :--- | :--- | :--- |
-| **Per-Take Timeout** | `25,000 ms` | Caps each ~1,000-character Piper synthesis take (`VOICEOVER_TAKE_TIMEOUT_MS`). |
+| **Per-Take Timeout** | `25,000 ms` | Caps each ~500-character Piper synthesis take (`VOICEOVER_TAKE_TIMEOUT_MS`). |
 | **Total Request Budget** | `55,000 ms` | Reserves `5,000 ms` inside `maxDuration` for WAV normalization, stitching, and Prisma/PostgreSQL rate limiting (`VOICEOVER_REQUEST_TIMEOUT_MS`). |
 | **Route Execution Limit** | `60s` (`maxDuration = 60`) | Defined on `app/api/voiceover/generate/route.ts` so `55s < 60s` never collides with proxy cutoff. |
 | **Sidecar Container Resources** | `cpus: "4.0"`, `mem_limit: "3072m"`, `memswap_limit: "3072m"`, `pids_limit: 256` | Configured in [docker/piper/docker-compose.yml](../../docker/piper/docker-compose.yml). |
 
-### Measured Post-Remediation Results (`next start` -> `marvedge-piper` on `cpus: "4.0"`, `mem_limit: "3072m"`)
+### Measured Runtime & Confirmed Limit (`1,000` Characters Max / `500` Characters Per Take)
 
 - **500 characters** (`1` take): **13.08 seconds** (`200 OK`, `1,632,872 B` 24 kHz WAV).
-- **1,000 characters** (`1` take): **19.51 seconds** (`200 OK`, `3,286,876 B` 24 kHz WAV).
-- **1,500 characters** (`2` takes): **Timed out (`504 GATEWAY_TIMEOUT`) at 25 seconds on the first take** (`DEFAULT_PIPER_TAKE_TIMEOUT_MS = 25000`).
+- **1,000 characters** (`1` unsplit take baseline): **19.51 seconds** (`200 OK`, `3,286,876 B` 24 kHz WAV).
+- **1,159 characters** (`2` ~500-char takes via Docker + `next dev`): **27.27 seconds** (`200 OK`, `4,330,658 B` stitched 24 kHz WAV).
 
-### Verified vs. Unverified Script Length
+### Enforced Staging & Product Script Limit
 
-- **Current verified default staging limit:** **Up to 1,000 characters** (`1` take) under the default `25s` per-take, `55s` total request, and `60s` `maxDuration` configuration.
-- **Unverified longer-script support:** Even with `4.0` vCPUs allocated in `docker/piper/docker-compose.yml`, four vCPUs alone do **not** prevent multi-take timeouts—`1,500`-character scripts timed out at `25` seconds on take 1 of 2. Multi-take scripts above `1,000` characters (up to the UI/validation `4,000`-character input ceiling) are **not** verified or supported under the current default timeout configuration (`25s`/`55s`/`60s`); supporting them would require smaller take chunks or higher timeouts paired with increased platform execution duration and faster/accelerated compute.
+- **Confirmed product & staging ceiling:** **1,000 characters maximum** (enforced across `VoiceoverGenerator.tsx`, `src/lib/voiceover/config.ts`, `/api/voiceover/generate`, and `docker/piper/server.py`, rejecting `>1,000` characters with `400 SCRIPT_TOO_LONG`).
+- **Multi-take target size:** Scripts over `500` characters (up to `1,000`) split automatically into `2` word-boundary takes (`SCRIPT_TAKE_TARGET_CHARACTERS = 500`), keeping every individual take safely below the `25s` per-take timeout while exercising real multi-take WAV stitching inside the `55s` total budget.
 
 ---
 

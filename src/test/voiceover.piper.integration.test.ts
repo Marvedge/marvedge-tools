@@ -96,7 +96,7 @@ describe.runIf(hasLocalPiperInstallation())(
     );
 
     it(
-      "splits a multi-take >1,000-character script, synthesizes all takes via Piper CPU, and stitches them into one continuous 24 kHz WAV",
+      "splits a multi-take script (>500 and <=1,000 characters), synthesizes all takes via Piper CPU, and stitches them into one continuous 24 kHz WAV",
       async () => {
         const adapter = new PiperVoiceoverGatewayAdapter({
           modelsDir: PIPER_MODELS_DIR,
@@ -106,15 +106,15 @@ describe.runIf(hasLocalPiperInstallation())(
         });
 
         const multiTakeScript = [
-          "Welcome to the first take of this Marvedge product demonstration walkthrough. Today we show how long scripts are split cleanly at sentence boundaries without cutting words in half.",
+          "Welcome to this Marvedge product demonstration walkthrough showing how scripts are split cleanly at sentence boundaries without cutting words in half.",
           "Every narration segment passes through our local CPU Piper inference worker before normalization to twenty-four kilohertz mono linear PCM audio.",
-          "In this second take, notice how pacing remains steady across paragraph breaks. Developers can choose from six distinct voice models calibrated for clarity across walkthroughs, onboarding tours, and trailers.",
+          "In this second take, notice how pacing remains steady across paragraph breaks. Developers can choose from six distinct voice models calibrated for clarity.",
           "Finally, all individual take buffers are stripped of duplicate headers and assembled into one continuous downloadable WAV track ready for your video timeline.",
-          "Let us repeat a concise reminder on audio quality: clean plain text produces natural phrasing, predictable emphasis, and zero runtime markup issues.",
-          "Adding a concluding remark pushes this test payload safely above one thousand characters so multi-take server stitching runs end to end across multiple real Piper synthesis takes without splitting any single word across chunks.",
+          "Adding a closing note pushes this sample cleanly past five hundred characters while staying within the confirmed one-thousand-character limit.",
         ].join("\n\n");
 
-        expect(multiTakeScript.length).toBeGreaterThan(1000);
+        expect(multiTakeScript.length).toBeGreaterThan(500);
+        expect(multiTakeScript.length).toBeLessThanOrEqual(1000);
 
         const result = await processVoiceoverGenerateRequest(
           {

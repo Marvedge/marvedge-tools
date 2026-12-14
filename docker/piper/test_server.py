@@ -172,7 +172,7 @@ class PiperServerTests(unittest.TestCase):
                     b"null",
                     b"{not-valid-json",
                     json.dumps({"text": 123, "model": "en_US-ljspeech-medium"}).encode(),
-                    json.dumps({"text": "x" * 4001, "model": "en_US-ljspeech-medium"}).encode(),
+                    json.dumps({"text": "x" * 1001, "model": "en_US-ljspeech-medium"}).encode(),
                     json.dumps({"text": "ok", "model": "en_US-ljspeech-medium", "length_scale": True}).encode(),
                     json.dumps({"text": "ok", "model": "en_US-ljspeech-medium", "length_scale": 0.1}).encode(),
                     json.dumps({"text": "ok", "model": "en_US-ljspeech-medium", "noise_scale": 9.5}).encode(),

@@ -208,7 +208,7 @@ export function validateVoiceoverGeneratePayload(
     };
   }
 
-  // Split into ~1,000-character takes along word boundaries
+  // Split into ~500-character takes along word boundaries
   let takes: ScriptTakeChunk[];
   try {
     takes = splitScriptIntoTakes(

@@ -161,7 +161,7 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       }
     });
 
-    it("accepts a valid short script and a script of exactly 4,000 characters", () => {
+    it("accepts a valid short script and a script of exactly 1,000 characters", () => {
       const shortResult = validateVoiceoverGeneratePayload({
         text: "Clear plain text script for testing.",
         voiceId: "Clara",
@@ -174,31 +174,31 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
         expect(shortResult.data.tone.id).toBe("Natural");
       }
 
-      // Build a 4,000-character script with word spaces
+      // Build a 1,000-character script with word spaces
       const wordUnit = "Narration "; // 10 chars
-      const exact4000Script = wordUnit.repeat(400);
-      expect(exact4000Script.length).toBe(4000);
+      const exact1000Script = wordUnit.repeat(100);
+      expect(exact1000Script.length).toBe(1000);
 
-      const exact4000Result = validateVoiceoverGeneratePayload({
-        text: exact4000Script,
+      const exact1000Result = validateVoiceoverGeneratePayload({
+        text: exact1000Script,
         voiceId: "Mason",
         tone: "Energetic",
       });
-      expect(exact4000Result.ok).toBe(true);
-      if (exact4000Result.ok) {
-        expect(exact4000Result.data.text.length).toBe(4000);
-        expect(exact4000Result.data.takes.length).toBeGreaterThanOrEqual(4);
+      expect(exact1000Result.ok).toBe(true);
+      if (exact1000Result.ok) {
+        expect(exact1000Result.data.text.length).toBe(1000);
+        expect(exact1000Result.data.takes.length).toBeGreaterThanOrEqual(2);
       }
     });
 
-    it("rejects scripts over 4,000 characters with SCRIPT_TOO_LONG", () => {
-      expect(VOICEOVER_STUDIO_CONFIG.scriptEditor.maxCharacterLimit).toBe(4000);
+    it("rejects scripts over 1,000 characters with a clear SCRIPT_TOO_LONG error", () => {
+      expect(VOICEOVER_STUDIO_CONFIG.scriptEditor.maxCharacterLimit).toBe(1000);
 
-      const over4000Script = "word ".repeat(800) + "x"; // 4,001 chars
-      expect(over4000Script.length).toBe(4001);
+      const over1000Script = "word ".repeat(200) + "x"; // 1,001 chars
+      expect(over1000Script.length).toBe(1001);
 
       const overLimitResult = validateVoiceoverGeneratePayload({
-        text: over4000Script,
+        text: over1000Script,
         voiceId: "Clara",
         tone: "Natural",
       });
@@ -208,6 +208,7 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
         expect(overLimitResult.httpStatus).toBe(400);
         expect(overLimitResult.error.code).toBe("SCRIPT_TOO_LONG");
         expect(overLimitResult.error.field).toBe("text");
+        expect(overLimitResult.error.message).toContain("1,000 characters");
       }
     });
 
@@ -404,11 +405,11 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
     });
   });
 
-  describe("2. Multi-Take Script Chunking (~1,000 Characters / Take)", () => {
+  describe("2. Multi-Take Script Chunking (~500 Characters / Take)", () => {
     it("keeps a short single-take script in a single take", () => {
       const shortScript =
         "Welcome to Marvedge Voiceover Studio. This is a single take narration.";
-      const takes = splitScriptIntoTakes(shortScript, 1000);
+      const takes = splitScriptIntoTakes(shortScript, 500);
 
       expect(takes).toHaveLength(1);
       expect(takes[0]?.takeIndex).toBe(0);
@@ -416,22 +417,22 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       expect(takes[0]?.text).toBe(shortScript);
     });
 
-    it("splits multi-take scripts into ~1,000-character takes while preserving word boundaries, order, and all words", () => {
+    it("splits multi-take scripts into ~500-character takes while preserving word boundaries, order, and all words", () => {
       const sentences: string[] = [];
-      for (let i = 1; i <= 35; i += 1) {
+      for (let i = 1; i <= 8; i += 1) {
         sentences.push(
-          `Sentence number ${i} explains how Marvedge splits narration cleanly along word boundaries without cutting words.`
+          `Sentence ${i} explains how Marvedge splits narration cleanly along word boundaries without cutting words.`
         );
       }
       const fullScript = sentences.join(" ");
-      expect(fullScript.length).toBeGreaterThan(3500);
-      expect(fullScript.length).toBeLessThanOrEqual(4000);
+      expect(fullScript.length).toBeGreaterThan(700);
+      expect(fullScript.length).toBeLessThanOrEqual(1000);
 
       const takes = splitScriptIntoTakes(
         fullScript,
         SCRIPT_TAKE_TARGET_CHARACTERS
       );
-      expect(takes.length).toBeGreaterThanOrEqual(4);
+      expect(takes.length).toBeGreaterThanOrEqual(2);
 
       for (let idx = 0; idx < takes.length; idx += 1) {
         const take = takes[idx]!;
@@ -449,8 +450,8 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
     });
 
     it("throws a clear error if an unbroken token without whitespace exceeds the take target length", () => {
-      const unbrokenToken = "X".repeat(1050);
-      expect(() => splitScriptIntoTakes(unbrokenToken, 1000)).toThrow(
+      const unbrokenToken = "X".repeat(550);
+      expect(() => splitScriptIntoTakes(unbrokenToken, 500)).toThrow(
         /Unable to split script on a word boundary/
       );
     });
@@ -672,15 +673,13 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       }
     });
 
-    it("stitches multi-take scripts (> 1,000 chars) into a single continuous WAV output and aborts cleanly on partial take failure", async () => {
+    it("stitches multi-take scripts (> 500 and <= 1,000 chars) into a single continuous WAV output and aborts cleanly on partial take failure", async () => {
       const longScript =
-        "Paragraph one has steady narration words. ".repeat(30) +
+        "Paragraph one has steady narration words. ".repeat(11) +
         "\n\n" +
-        "Paragraph two continues the narration across a second take. ".repeat(
-          25
-        );
-      expect(longScript.length).toBeGreaterThan(2200);
-      expect(longScript.length).toBeLessThan(4000);
+        "Paragraph two continues the narration across a second take. ".repeat(8);
+      expect(longScript.length).toBeGreaterThan(750);
+      expect(longScript.length).toBeLessThanOrEqual(1000);
 
       const successRes = await processVoiceoverGenerateRequest({
         text: longScript,
@@ -692,8 +691,8 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       expect(successRes.httpStatus).toBe(200);
       expect(successRes.body.ok).toBe(true);
       if (successRes.body.ok) {
-        expect(successRes.body.takeCount).toBe(3);
-        expect(successRes.body.receipt.takes).toHaveLength(3);
+        expect(successRes.body.takeCount).toBe(2);
+        expect(successRes.body.receipt.takes).toHaveLength(2);
         const sumTakePcm = successRes.body.receipt.takes.reduce(
           (acc, t) => acc + t.pcmByteLength,
           0
@@ -717,7 +716,7 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       if (partialFailRes.body.ok === false) {
         expect(partialFailRes.body.error.code).toBe("PARTIAL_TAKE_FAILURE");
         expect(partialFailRes.body.error.failedTakeIndex).toBe(1);
-        expect(partialFailRes.body.error.totalTakes).toBe(3);
+        expect(partialFailRes.body.error.totalTakes).toBe(2);
         expect(partialFailRes.body.error.retryable).toBe(true);
       }
     });
@@ -942,7 +941,7 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       process.env = { ...originalEnv };
     });
 
-    it("configures all 6 verified voices, 4 tones, 4,000-char limit, ~1,000-char takes, and WAV-only output", () => {
+    it("configures all 6 verified voices, 4 tones, 1,000-char limit, ~500-char takes, and WAV-only output", () => {
       expect(VOICEOVER_STUDIO_CONFIG.voiceCatalogue.isConfigured).toBe(true);
       expect(VOICEOVER_STUDIO_CONFIG.voiceCatalogue.voices).toHaveLength(6);
       expect(
@@ -955,10 +954,10 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
         VOICEOVER_STUDIO_CONFIG.tonePresets.presets.map((t) => t.id)
       ).toEqual([...CANONICAL_TONE_IDS]);
 
-      expect(VOICEOVER_STUDIO_CONFIG.scriptEditor.maxCharacterLimit).toBe(4000);
+      expect(VOICEOVER_STUDIO_CONFIG.scriptEditor.maxCharacterLimit).toBe(1000);
       expect(
         VOICEOVER_STUDIO_CONFIG.scriptEditor.takeTargetCharacterLength
-      ).toBe(1000);
+      ).toBe(500);
       expect(VOICEOVER_STUDIO_CONFIG.languageAccent.isConfigured).toBe(false);
       expect(VOICEOVER_STUDIO_CONFIG.speakingSpeed.isConfigured).toBe(false);
       expect(VOICEOVER_STUDIO_CONFIG.outputFormat.isConfigured).toBe(true);
@@ -977,8 +976,8 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       const allAnswers = VOICEOVER_FAQ_ITEMS.map((item) => item.answer).join(
         "\n"
       );
-      expect(allAnswers).toMatch(/4,000 characters/);
-      expect(allAnswers).toMatch(/1,000-character takes/);
+      expect(allAnswers).toMatch(/1,000 characters/);
+      expect(allAnswers).toMatch(/500-character takes/);
       expect(allAnswers).toMatch(
         /Clara, Mason, Graham, Hannah, Grant, and Natalie/
       );
@@ -1212,11 +1211,13 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       }
       expect(invokedContexts.length).toBe(6);
 
-      // Test multi-take (> 1,000 chars) stitching with Piper adapter
+      // Test multi-take (> 500 and <= 1,000 chars) stitching with Piper adapter
       const multiTakeText =
         "Marvedge narrates clean developer tutorials without manual recording equipment. ".repeat(
-          30
+          11
         );
+      expect(multiTakeText.length).toBeGreaterThan(500);
+      expect(multiTakeText.length).toBeLessThanOrEqual(1000);
       const multiRes = await processVoiceoverGenerateRequest(
         { text: multiTakeText, voiceId: "Graham", tone: "Calm" },
         { adapter }
@@ -1234,8 +1235,10 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
     it("handles partial-take failures, timeouts, unavailable Piper service, and preserves Kokoro/Gemini abstraction", async () => {
       const longText =
         "Sentence verifying partial take failure handling during Piper synthesis. ".repeat(
-          30
+          12
         );
+      expect(longText.length).toBeGreaterThan(500);
+      expect(longText.length).toBeLessThanOrEqual(1000);
 
       // 1. Partial take failure on take #2 discards partial audio
       const partialFailAdapter = new PiperVoiceoverGatewayAdapter({
@@ -1708,6 +1711,22 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
           container.querySelector('[role="alert"]')?.textContent ?? "";
         expect(htmlErrText).toContain("unexpected gateway error (HTTP 502)");
         expect(htmlErrText).not.toContain("Unexpected token");
+
+        // Regression: Over-1,000-character input displays clear limit warning and disables Generate button
+        const textarea = container.querySelector("textarea") as HTMLTextAreaElement | null;
+        expect(textarea).not.toBeNull();
+        const nativeSetter = Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value"
+        )?.set;
+        await act(async () => {
+          nativeSetter?.call(textarea, "Narration ".repeat(101)); // 1,010 chars
+          textarea?.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+          "Script exceeds the 1,000-character limit."
+        );
+        expect(generateBtn?.disabled).toBe(true);
       } finally {
         await act(async () => {
           root.unmount();

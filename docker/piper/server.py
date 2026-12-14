@@ -14,7 +14,7 @@ from piper_tts.config import SynthesisConfig
 MODELS_DIR = Path(os.environ.get("PIPER_MODELS_DIR", "/models"))
 PORT = int(os.environ.get("PIPER_PORT", "5050"))
 MAX_REQUEST_BODY_BYTES = 16384
-MAX_TEXT_CHARACTERS = 4000
+MAX_TEXT_CHARACTERS = 1000
 ALLOWED_MODELS = {
     "en_US-ljspeech-medium",
     "en_US-mike-medium",

@@ -88,7 +88,7 @@ export function inspectPlainTextScript(input: string): PlainTextInspectionResult
 
 /**
  * Splits a script into word-boundary-safe takes of approximately `maxTakeLength` characters
- * (default 1,000 characters). Preserves all words and ordering without dropping or duplicating text.
+ * (default 500 characters). Preserves all words and ordering without dropping or duplicating text.
  * If a single unbroken token has no whitespace and exceeds `maxTakeLength`, throws an error
  * rather than silently corrupting or mid-word splitting without explicit notice.
  */
