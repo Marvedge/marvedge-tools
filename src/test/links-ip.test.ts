@@ -33,12 +33,82 @@ describe("ip.server: client IP and reporting session", () => {
       expect(getClientIp(req)).toBe("198.51.100.22");
     });
 
-    it("strictly ignores x-forwarded-for in production", () => {
+    it("ignores spoofed x-nf-client-connection-ip and x-forwarded-for in non-Netlify production", () => {
       vi.stubEnv("NODE_ENV", "production");
-      const req = new Request("https://example.com", {
+      delete process.env["VERCEL"];
+      delete process.env["VERCEL_ENV"];
+      delete process.env["NETLIFY"];
+
+      const xffReq = new Request("https://example.com", {
         headers: { "x-forwarded-for": "198.51.100.22" },
       });
+      expect(getClientIp(xffReq)).toBeNull();
+
+      const spoofNetlifyReq = new Request("https://example.com", {
+        headers: { "x-nf-client-connection-ip": "203.0.113.9" },
+      });
+      expect(getClientIp(spoofNetlifyReq)).toBeNull();
+
+      const spoofVercelReq = new Request("https://example.com", {
+        headers: {
+          "x-vercel-forwarded-for": "198.51.100.55",
+          "x-real-ip": "198.51.100.56",
+        },
+      });
+      expect(getClientIp(spoofVercelReq)).toBeNull();
+    });
+
+    it("resolves trusted Vercel edge IP headers in Vercel production and ignores spoofed Netlify header", () => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("VERCEL", "1");
+      vi.stubEnv("VERCEL_ENV", "production");
+
+      // Only spoofed Netlify header -> rejected (null)
+      const onlyNetlify = new Request("https://example.com", {
+        headers: { "x-nf-client-connection-ip": "203.0.113.9" },
+      });
+      expect(getClientIp(onlyNetlify)).toBeNull();
+
+      // Trusted x-vercel-forwarded-for overrides any spoofed Netlify header
+      const vercelForwarded = new Request("https://example.com", {
+        headers: {
+          "x-vercel-forwarded-for": "198.51.100.42, 10.0.0.1",
+          "x-nf-client-connection-ip": "203.0.113.1",
+        },
+      });
+      expect(getClientIp(vercelForwarded)).toBe("198.51.100.42");
+
+      // Falls back to trusted Vercel x-real-ip when x-vercel-forwarded-for is absent
+      const vercelRealIp = new Request("https://example.com", {
+        headers: {
+          "x-real-ip": "198.51.100.77",
+          "x-nf-client-connection-ip": "203.0.113.2",
+        },
+      });
+      expect(getClientIp(vercelRealIp)).toBe("198.51.100.77");
+
+      // Missing all trusted Vercel headers returns null even if x-forwarded-for is sent
+      const noTrusted = new Request("https://example.com", {
+        headers: { "x-forwarded-for": "1.2.3.4" },
+      });
+      expect(getClientIp(noTrusted)).toBeNull();
+    });
+
+    it("ignores spoofed x-nf-client-connection-ip in local development", () => {
+      vi.stubEnv("NODE_ENV", "development");
+      const req = new Request("https://example.com", {
+        headers: { "x-nf-client-connection-ip": "203.0.113.44" },
+      });
       expect(getClientIp(req)).toBeNull();
+    });
+
+    it("honors x-nf-client-connection-ip in production only when NETLIFY=true", () => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("NETLIFY", "true");
+      const req = new Request("https://example.com", {
+        headers: { "x-nf-client-connection-ip": "203.0.113.88" },
+      });
+      expect(getClientIp(req)).toBe("203.0.113.88");
     });
 
     it("handles IPv6 addresses properly", () => {
