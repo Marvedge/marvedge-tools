@@ -311,6 +311,82 @@ describe("SubtitleGenerator UI & Integration Flows", () => {
     expect(container.textContent).toContain("Subtitle Cues (2)");
   });
 
+  it("uses responsive mobile-first cue row layout keeping all 5 controls accessible and editable without fixed-width overflow", async () => {
+    await renderComponent();
+    mockRunTranscribe.mockResolvedValueOnce(
+      makeSuccessTranscription({
+        text: "First caption chunk with a very_long_unbroken_token_for_mobile_layout_check.",
+        timingSource: "provider",
+        segments: [
+          {
+            start: 0.5,
+            end: 4.25,
+            text: "First caption chunk with a very_long_unbroken_token_for_mobile_layout_check.",
+            speaker: "Host",
+          },
+        ],
+      }),
+    );
+
+    await act(async () => {
+      pickFileOnInput(makeWavFile("mobile-check.wav"));
+    });
+    await flushUi(40);
+
+    const row = container.querySelector('[data-testid="subtitle-cue-row-1"]') as HTMLDivElement;
+    expect(row).not.toBeNull();
+
+    // Responsive mobile two-row grid + desktop 5-column layout preserved cleanly
+    expect(row.className).toContain("grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]");
+    expect(row.className).toContain("sm:grid-cols-[84px_84px_110px_minmax(0,1fr)_auto]");
+    expect(row.className).toContain("min-w-0");
+    expect(row.className).not.toContain(" grid-cols-[84px_84px_110px_1fr_auto]");
+
+    const startInput = container.querySelector('input[aria-label="Cue 1 start time"]') as HTMLInputElement;
+    const endInput = container.querySelector('input[aria-label="Cue 1 end time"]') as HTMLInputElement;
+    const speakerInput = container.querySelector('input[aria-label="Cue 1 speaker"]') as HTMLInputElement;
+    const textInput = container.querySelector('input[aria-label="Cue 1 text"]') as HTMLInputElement;
+    const deleteBtn = container.querySelector('button[aria-label="Delete cue 1"]') as HTMLButtonElement;
+
+    expect(startInput).not.toBeNull();
+    expect(endInput).not.toBeNull();
+    expect(speakerInput).not.toBeNull();
+    expect(textInput).not.toBeNull();
+    expect(deleteBtn).not.toBeNull();
+
+    expect(startInput.className).toContain("min-w-0");
+    expect(endInput.className).toContain("min-w-0");
+    expect(speakerInput.className).toContain("col-span-2");
+    expect(speakerInput.className).toContain("sm:col-span-1");
+    expect(speakerInput.className).toContain("min-w-0");
+    expect(textInput.className).toContain("col-span-3");
+    expect(textInput.className).toContain("sm:col-span-1");
+    expect(textInput.className).toContain("min-w-0");
+    expect(deleteBtn.className).toContain("shrink-0");
+
+    // Edit text and delete cue cleanly
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(textInput, "Updated mobile caption text");
+      textInput.dispatchEvent(new Event("input", { bubbles: true }));
+      textInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(textInput.value).toBe("Updated mobile caption text");
+
+    const addCueBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Add Cue"),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      addCueBtn.click();
+    });
+    expect(container.textContent).toContain("Subtitle Cues (2)");
+
+    await act(async () => {
+      deleteBtn.click();
+    });
+    expect(container.textContent).toContain("Subtitle Cues (1)");
+  });
+
   it("handles optional browser audio extraction without silent upload, supports cancellation, and blocks oversized extracted WAV", async () => {
     await renderComponent();
 

@@ -703,23 +703,23 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "What export formats are available for the completed guide?",
-      a: "You can export your completed SOP or user guide as clean GitHub Markdown (ready for Notion, GitHub, or GitBook), formatted HTML, or a clean printable PDF.",
+      a: "You can export both Standard Operating Procedures (SOP) and step-by-step Tutorials in Markdown (copy or download `.md`), escaped standalone HTML (`.html`), Rich Text for docs, or printable PDF.",
     },
     {
       q: "Can I rearrange the order of screenshot steps?",
-      a: "Yes. Drag and drop the thumbnail cards to reorder workflow steps before generating the final guide.",
+      a: "Yes. Drag and drop the thumbnail cards or use the Left/Right arrow buttons to reorder screenshots before generating your guide; steps follow your exact sequence.",
     },
     {
       q: "Is this suitable for Standard Operating Procedures (SOPs) and employee onboarding?",
-      a: "Yes. Operations, IT, and customer support teams use this tool daily to document internal tools, CRM processes, and product workflows in minutes.",
+      a: "Yes. Operations, IT, and customer support teams use this tool to draft both structured SOP documentation and customer-facing Tutorials in minutes.",
     },
     {
-      q: "Does it highlight or blur sensitive information in the screenshots?",
-      a: "You can use the built-in blur tool to redact sensitive user data, API keys, or private emails prior to generating and sharing the guide.",
+      q: "Are my screenshots stored, and what if they contain private data?",
+      a: "Marvedge does not persistently store your screenshots. Images are resized locally in your browser (max 1280px edge) and sent temporarily for AI analysis, so blur or redact API keys, emails, or PII on your device before uploading.",
     },
     {
       q: "How many screenshots can I include in a single guide?",
-      a: "You can upload between 2 and 20 screenshots per tutorial walkthrough.",
+      a: "You can upload 1 to 10 PNG, JPG, or WebP screenshots per guide.",
     },
     {
       q: "Does it support mobile and tablet screenshots?",
@@ -731,7 +731,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "How does this compare to traditional manual documentation?",
-      a: "Manual screenshot cropping, typing, and formatting takes 45–60 minutes per workflow. Screenshot-to-Guide reduces that time to under 3 minutes.",
+      a: "Manual screenshot cropping, typing, and formatting often takes 45 to 60 minutes per workflow. Screenshot-to-Guide drafts the ordered steps and annotations in minutes.",
     },
   ],
 
@@ -742,23 +742,23 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "What voice personas and regional accents are available?",
-      a: "Six distinct voices are available: Kore (Firm & clear), Puck (Upbeat), Charon (Informative), Aoede (Breezy), Fenrir (Excitable), and Leda (Youthful), built on Gemini neural speech synthesis.",
+      a: "Six US English voices are available: Clara (Firm & clear, female), Mason (Bright & engaging; human listening QA approved, MODEL_CARD gender unspecified), Graham (Informative, male), Hannah (Warm & natural, female), Grant (Crisp & resonant; human listening QA approved, MODEL_CARD gender unspecified), and Natalie (Articulate & clear; human listening QA approved, MODEL_CARD gender unspecified). Regional accent filters are not included in this English-first MVP.",
     },
     {
-      q: "Can I preview voiceover audio instantly before downloading?",
-      a: "Yes. The integrated HTML5 audio player lets you preview your script with zero latency and test different voice personas with one click.",
+      q: "Can I preview voiceover audio before downloading?",
+      a: "Yes. After clicking Generate voiceover, the server-side gateway returns a 24 kHz 16-bit mono WAV file that loads into the inline HTML5 audio player so you can preview playback at 0.75x, 1x, 1.25x, or 1.5x before downloading.",
     },
     {
       q: "In what audio formats can I download my voiceover?",
-      a: "You can download your generated voiceover as a clean, uncompressed `.wav` audio file ready to import into Premiere, CapCut, DaVinci Resolve, or presentation decks.",
+      a: "You can download your generated voiceover exclusively as an uncompressed 24 kHz, 16-bit mono `.wav` audio file (`voiceover-<voice>.wav`) ready for Premiere, CapCut, DaVinci Resolve, or slide decks. MP3 export is not offered.",
     },
     {
-      q: "Can I adjust speech pacing, speed, and pauses?",
-      a: "Yes. You can guide tone and tempo using the optional Delivery field (for example, 'warmly, steady pace' or 'energetic product intro') and use commas, periods, and ellipses to shape pauses and cadence.",
+      q: "Can I adjust speech pacing, delivery tone, and pauses?",
+      a: "Yes. Choose among four server-applied delivery tone presets (Natural, Energetic, Calm, and Dramatic), use commas, periods, and line breaks for natural pauses, and adjust the client-side Playback speed control (0.75x to 1.5x) for browser preview only without altering synthesis speed.",
     },
     {
       q: "Can I use generated voiceovers for commercial advertising and YouTube monetization?",
-      a: "Yes. All generated audio is 100% royalty-free and cleared for commercial use in product videos, YouTube channels, client demos, and paid ads.",
+      a: "This feature is currently in internal/staging preview pending final legal approval. Individual voice models use Public Domain, CC0, or CC BY 4.0 datasets (Natalie / en_US-kathleen-medium derives from the Hi-Fi Multi-Speaker English TTS Dataset, Reader 92 Cori Samuel, NVIDIA Corporation, OpenSLR 109, Bakhturina et al. Interspeech 2021 arXiv:2104.01497, CC BY 4.0) and are isolated cleanly behind our server gateway.",
     },
     {
       q: "How does the voice engine pronounce technical terms and brand acronyms?",
@@ -766,7 +766,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Is there a script length limit per generation?",
-      a: "You can enter scripts up to 4,000 characters (approximately 4 to 5 minutes of speech) per generation, with a live character counter visible as you type.",
+      a: "The maximum script length is 1,000 characters per generation (scripts over 500 characters are automatically split along word boundaries into ~500-character takes and stitched into one continuous 24 kHz WAV within our 25s per-take / 55s total server timeout budget).",
     },
     {
       q: "Can I pair this voiceover with the Marvedge Demo Script Generator?",

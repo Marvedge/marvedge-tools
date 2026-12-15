@@ -2,6 +2,7 @@ import {
   executeAiSpeech,
   executeAiText,
   executeAiTranscription,
+  executeAiVision,
   getAiGatewayStatus,
 } from "@/lib/ai/gateway.server";
 import { toAiErrorPayload, AiGatewayError } from "@/lib/ai/errors";
@@ -31,6 +32,22 @@ export async function GET(request: Request): Promise<Response> {
   });
 }
 
+const DISALLOWED_PUBLIC_TEXT_FIELDS = [
+  "systemPrompt",
+  "temperature",
+  "maxTokens",
+] as const;
+
+function jsonErrorResponse(error: AiGatewayError, requestId: string): Response {
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: toAiErrorPayload(error, requestId),
+    }),
+    { status: error.status, headers: jsonHeaders() },
+  );
+}
+
 export async function POST(request: Request): Promise<Response> {
   const requestId = randomUUID();
   let body: unknown;
@@ -38,54 +55,63 @@ export async function POST(request: Request): Promise<Response> {
   try {
     body = await request.json();
   } catch {
-    return new Response(
-      JSON.stringify({
-        ok: false,
-        error: toAiErrorPayload(
-          new AiGatewayError("validation_error", "Invalid JSON request body."),
-          requestId,
-        ),
-      }),
-      { status: 400, headers: jsonHeaders() },
+    return jsonErrorResponse(
+      new AiGatewayError("validation_error", "Invalid JSON request body."),
+      requestId,
     );
   }
 
-  if (!body || typeof body !== "object") {
-    return new Response(
-      JSON.stringify({
-        ok: false,
-        error: toAiErrorPayload(
-          new AiGatewayError("validation_error", "Request body must be a JSON object."),
-          requestId,
-        ),
-      }),
-      { status: 400, headers: jsonHeaders() },
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return jsonErrorResponse(
+      new AiGatewayError("validation_error", "Request body must be a JSON object."),
+      requestId,
     );
   }
 
-  const operation = (body as { operation?: unknown }).operation;
+  const bodyRecord = body as Record<string, unknown>;
+  const operation = bodyRecord.operation;
   const deps = { req: request, signal: request.signal };
 
   let result;
   if (operation === "text") {
+    const disallowedFields = DISALLOWED_PUBLIC_TEXT_FIELDS.filter((field) =>
+      Object.prototype.hasOwnProperty.call(bodyRecord, field),
+    );
+    if (disallowedFields.length > 0) {
+      return jsonErrorResponse(
+        new AiGatewayError(
+          "validation_error",
+          `Client-supplied text parameters are not allowed: ${disallowedFields.join(", ")}.`,
+        ),
+        requestId,
+      );
+    }
     result = await executeAiText(body, deps);
   } else if (operation === "transcription") {
     result = await executeAiTranscription(body, deps);
   } else if (operation === "speech") {
     result = await executeAiSpeech(body, deps);
-  } else {
-    return new Response(
-      JSON.stringify({
-        ok: false,
-        error: toAiErrorPayload(
-          new AiGatewayError(
-            "unsupported_operation",
-            "Supported operations are: text, transcription, speech.",
-          ),
-          requestId,
+  } else if (operation === "vision") {
+    const disallowedFields = DISALLOWED_PUBLIC_TEXT_FIELDS.filter((field) =>
+      Object.prototype.hasOwnProperty.call(bodyRecord, field),
+    );
+    if (disallowedFields.length > 0) {
+      return jsonErrorResponse(
+        new AiGatewayError(
+          "validation_error",
+          `Client-supplied vision parameters are not allowed: ${disallowedFields.join(", ")}.`,
         ),
-      }),
-      { status: 400, headers: jsonHeaders() },
+        requestId,
+      );
+    }
+    result = await executeAiVision(body, deps);
+  } else {
+    return jsonErrorResponse(
+      new AiGatewayError(
+        "unsupported_operation",
+        "Supported operations are: text, transcription, speech, vision.",
+      ),
+      requestId,
     );
   }
 

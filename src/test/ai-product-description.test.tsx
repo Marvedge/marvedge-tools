@@ -214,6 +214,31 @@ Bullets:
     expect(res.variants[0]?.specs).toContain("DETAILED");
   });
 
+  it("runs end-to-end in AI_MOCK_MODE=true without malformed errors and logs tool product-description-generator", async () => {
+    process.env["AI_MOCK_MODE"] = "true";
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    const res = await generateProductDescription({
+      data: {
+        productNotes: "Ceramic pour-over dripper with spiral ribs.",
+        tone: "Friendly",
+        length: "2 paragraphs",
+        detailLevel: "detailed",
+        variantCount: 3,
+      },
+    });
+
+    expect(res.variants).toHaveLength(3);
+    expect(res.variants[0]?.headline).toContain("Ceramic pour-over dripper");
+    expect(res.variants[0]?.bullets.length).toBeGreaterThan(0);
+
+    const gatewayLogs = infoSpy.mock.calls.map((c) => String(c[0]));
+    expect(gatewayLogs.some((line) => line.includes('"tool":"product-description-generator"'))).toBe(
+      true,
+    );
+    expect(gatewayLogs.some((line) => line.includes('"tool":"youtube-title-generator"'))).toBe(false);
+  });
+
   it("renders ProductDescriptionGenerator with tone, length, detail, and variants controls", () => {
     const html = renderToStaticMarkup(<ProductDescriptionGenerator />);
     const container = document.createElement("div");

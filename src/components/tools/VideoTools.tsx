@@ -25,6 +25,11 @@ import {
 } from "@/lib/video-preview-loop";
 import { loadSample } from "@/lib/samples";
 import {
+  canCompressToTarget,
+  compressToTargetSize,
+  type CompressionContainer,
+} from "@/lib/video-core/compress-to-target";
+import {
   Btn,
   Dropzone,
   DownloadBtn,
@@ -815,11 +820,41 @@ const extOf = (b: Blob) => (b.type.includes("mp4") ? "mp4" : "webm");
 /* ---------- Video Compressor (Original UI + T-00023 Presets & Bitrate Logic) ---------- */
 const COMPRESS_MAX_FILE_SIZE_MB = 100;
 const COMPRESS_AUDIO_BITRATE = 128_000;
-const COMPRESS_PRESETS = [
-  { label: "Chat / Web — 25 MB", size: 25 },
-  { label: "Standard — 50 MB", size: 50 },
-  { label: "High quality — 100 MB", size: 100 },
-] as const;
+export type CompressPreset =
+  | { id: string; label: string; kind: "percent"; fraction: number }
+  | { id: string; label: string; kind: "fixed"; sizeMb: number };
+
+// Relative presets always shrink the file. Fixed presets are only offered when they
+// are smaller than the uploaded file. A 100 MB preset is not offered because uploads
+// are limited to COMPRESS_MAX_FILE_SIZE_MB, so it could never reduce a file.
+export const COMPRESS_PRESETS: readonly CompressPreset[] = [
+  { id: "pct-75", label: "Light (75% of original)", kind: "percent", fraction: 0.75 },
+  { id: "pct-50", label: "Balanced (50% of original)", kind: "percent", fraction: 0.5 },
+  { id: "pct-25", label: "Strong (25% of original)", kind: "percent", fraction: 0.25 },
+  { id: "fixed-25", label: "Chat / Web (25 MB)", kind: "fixed", sizeMb: 25 },
+  { id: "fixed-50", label: "Standard (50 MB)", kind: "fixed", sizeMb: 50 },
+];
+export const DEFAULT_COMPRESS_PRESET_ID = "pct-50";
+
+/** Target output size in MB for a preset and a given input file size. */
+export function resolveCompressionTargetMb(preset: CompressPreset, fileSizeBytes: number): number {
+  if (preset.kind === "fixed") return preset.sizeMb;
+  if (fileSizeBytes <= 0) return 0;
+  return (fileSizeBytes * preset.fraction) / (1024 * 1024);
+}
+
+/** A preset is usable only if its target is smaller than the input file. */
+export function isCompressionPresetUsable(preset: CompressPreset, fileSizeBytes: number): boolean {
+  if (fileSizeBytes <= 0) return preset.kind === "percent";
+  return resolveCompressionTargetMb(preset, fileSizeBytes) * 1024 * 1024 < fileSizeBytes;
+}
+
+/** The selected preset if it can shrink the file, otherwise the default relative preset. */
+export function pickEffectivePreset(presetId: string, fileSizeBytes: number): CompressPreset {
+  const selected = COMPRESS_PRESETS.find((preset) => preset.id === presetId);
+  if (selected && isCompressionPresetUsable(selected, fileSizeBytes)) return selected;
+  return COMPRESS_PRESETS.find((preset) => preset.id === DEFAULT_COMPRESS_PRESET_ID)!;
+}
 const COMPRESS_RESOLUTIONS = [1080, 720, 480, 360] as const;
 
 export function getCompressionMilestoneMessage(pct: number): string {
@@ -862,7 +897,7 @@ export function computeCompressionBitrates(
 export function VideoCompressor() {
   const v = useVideo();
   const [resolution, setResolution] = useState<number>(720);
-  const [targetSize, setTargetSize] = useState<number>(25);
+  const [presetId, setPresetId] = useState<string>(DEFAULT_COMPRESS_PRESET_ID);
   const [p, setP] = useState(0);
   const [progressStatus, setProgressStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -873,6 +908,24 @@ export function VideoCompressor() {
   const animationRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
   const jobIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const [container, setContainer] = useState<CompressionContainer>("webm");
+  const [targetEncoder, setTargetEncoder] = useState<{ webm: boolean; mp4: boolean } | null>(null);
+  const [resultInfo, setResultInfo] = useState<{ targetBytes: number; height: number; hitTarget: boolean } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([canCompressToTarget("webm"), canCompressToTarget("mp4")]).then(([webm, mp4]) => {
+      if (!alive) return;
+      setTargetEncoder({ webm, mp4 });
+      if (!webm && mp4) setContainer("mp4");
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -889,6 +942,7 @@ export function VideoCompressor() {
   useEffect(() => {
     return () => {
       cancelledRef.current = true;
+      abortRef.current?.abort();
       if (animationRef.current !== null) {
         cancelAnimationFrame(animationRef.current);
         animationRef.current = null;
@@ -904,18 +958,20 @@ export function VideoCompressor() {
     };
   }, []);
 
-  const compressionPlan = computeCompressionBitrates(
-    v.file?.size ?? 0,
-    v.dur,
-    targetSize,
-  );
+  const fileSizeBytes = v.file?.size ?? 0;
+  const activePreset = pickEffectivePreset(presetId, fileSizeBytes);
+  const targetSize = resolveCompressionTargetMb(activePreset, fileSizeBytes);
+  const compressionPlan = computeCompressionBitrates(fileSizeBytes, v.dur, targetSize);
   const estimatedBitrate = compressionPlan.videoBitrate;
   const estimatedOutputSize = compressionPlan.estimatedOutputBytes;
+  const targetBytes = Math.round(targetSize * 1024 * 1024);
+  const useTargetEncoder = Boolean(targetEncoder && targetEncoder[container]);
 
   const handleFile = (f?: File) => {
     if (!f) return;
     setErr(null);
     setRes(null);
+    setResultInfo(null);
     setP(0);
     setProgressStatus("");
 
@@ -939,6 +995,8 @@ export function VideoCompressor() {
   const stopRecording = () => {
     jobIdRef.current += 1;
     cancelledRef.current = true;
+    abortRef.current?.abort();
+    abortRef.current = null;
     if (animationRef.current !== null) {
       cancelAnimationFrame(animationRef.current);
       animationRef.current = null;
@@ -954,6 +1012,7 @@ export function VideoCompressor() {
 
   const handleReset = () => {
     if (busy) stopRecording();
+    setResultInfo(null);
     jobIdRef.current += 1;
     setBusy(false);
     setP(0);
@@ -964,6 +1023,53 @@ export function VideoCompressor() {
     v.reset();
   };
 
+  // Preferred path: WebCodecs encode with a correction loop, so the file lands near the target.
+  const runToTarget = async (file: File) => {
+    const jobId = ++jobIdRef.current;
+    cancelledRef.current = false;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    v.ref.current?.pause();
+    setBusy(true);
+    setErr(null);
+    setRes(null);
+    setResultInfo(null);
+    setP(5);
+    setProgressStatus("Reading your video...");
+    try {
+      const result = await compressToTargetSize(file, {
+        targetBytes,
+        maxHeight: resolution,
+        container,
+        signal: controller.signal,
+        onProgress: (fraction, message) => {
+          if (jobIdRef.current !== jobId) return;
+          setP(Math.min(97, Math.max(5, Math.round(5 + fraction * 92))));
+          setProgressStatus(message);
+        },
+      });
+      if (cancelledRef.current || jobIdRef.current !== jobId) return;
+      setP(100);
+      setProgressStatus("Your video is ready to download!");
+      setResultInfo({ targetBytes, height: result.height, hitTarget: result.hitTarget });
+      setRes({
+        blob: result.blob,
+        url: URL.createObjectURL(result.blob),
+        name: `${baseName(file.name)}-compressed.${extOf(result.blob)}`,
+      });
+    } catch (e) {
+      if (jobIdRef.current !== jobId) return;
+      setP(0);
+      setProgressStatus("");
+      if (!(e instanceof DOMException && e.name === "AbortError")) {
+        setErr(e instanceof Error ? e.message : "Failed to compress video.");
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      if (jobIdRef.current === jobId) setBusy(false);
+    }
+  };
+
   const run = async () => {
     const vid = v.ref.current;
     if (!v.file || !vid) {
@@ -972,6 +1078,10 @@ export function VideoCompressor() {
     }
     if (!vid.videoWidth || !vid.videoHeight || !v.dur) {
       setErr("Wait until the video has loaded before compressing.");
+      return;
+    }
+    if (useTargetEncoder) {
+      await runToTarget(v.file);
       return;
     }
     if (typeof MediaRecorder === "undefined") {
@@ -994,6 +1104,7 @@ export function VideoCompressor() {
     setProgressStatus("Preparing your video for compression...");
     setErr(null);
     setRes(null);
+    setResultInfo(null);
 
     let canvasStream: MediaStream | null = null;
     let sourceStream: MediaStream | null = null;
@@ -1149,7 +1260,7 @@ export function VideoCompressor() {
                 setErr(e instanceof Error ? e.message : "Could not load the sample clip.");
               }
             },
-            note: `A 5-second dummy video — max ${COMPRESS_MAX_FILE_SIZE_MB} MB, compression runs in real time.`,
+            note: `A 5-second sample video. Uploads up to ${COMPRESS_MAX_FILE_SIZE_MB} MB.`,
           }}
         />
       ) : (
@@ -1176,26 +1287,42 @@ export function VideoCompressor() {
             </p>
             <Field label="Target preset">
               <div className="flex flex-wrap gap-2">
-                {COMPRESS_PRESETS.map((preset) => (
-                  <button
-                    key={preset.size}
-                    type="button"
-                    aria-pressed={targetSize === preset.size}
-                    onClick={() => setTargetSize(preset.size)}
-                    className={`cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      targetSize === preset.size
-                        ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-                        : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2]"
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
+                {COMPRESS_PRESETS.map((preset) => {
+                  const usable = isCompressionPresetUsable(preset, fileSizeBytes);
+                  const selected = activePreset.id === preset.id;
+                  const targetMb = resolveCompressionTargetMb(preset, fileSizeBytes);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={!usable || busy}
+                      title={usable ? undefined : "Larger than your file, so it cannot make it smaller"}
+                      onClick={() => setPresetId(preset.id)}
+                      className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        !usable
+                          ? "cursor-not-allowed border-[#E5DED0] bg-[#F4F1EA] text-[#A39E93] line-through"
+                          : selected
+                            ? "cursor-pointer border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                            : "cursor-pointer border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2]"
+                      }`}
+                    >
+                      {preset.label}
+                      {preset.kind === "percent" && fileSizeBytes > 0
+                        ? ` · ${fmtBytes(targetMb * 1024 * 1024)}`
+                        : ""}
+                    </button>
+                  );
+                })}
               </div>
             </Field>
             <Field
               label="Resolution"
-              hint={`Estimated output ≈ ${fmtBytes(estimatedOutputSize)} (${Math.round(estimatedBitrate / 1000)} kbps video + 128 kbps audio)`}
+              hint={
+                useTargetEncoder
+                  ? `Target size: ${fmtBytes(targetBytes)}. The result is checked and re-encoded if it misses, so it lands within about 10% below the target. Resolution is the maximum, it is lowered only if the target is too small for it.`
+                  : `Estimated output ≈ ${fmtBytes(estimatedOutputSize)} (${Math.round(estimatedBitrate / 1000)} kbps video + ${Math.round(compressionPlan.audioBitrate / 1000)} kbps audio). Your browser can only estimate, the real size depends on the video.`
+              }
             >
               <select
                 className={inputCls}
@@ -1209,6 +1336,19 @@ export function VideoCompressor() {
                 ))}
               </select>
             </Field>
+            {targetEncoder && (targetEncoder.webm || targetEncoder.mp4) && (
+              <Field label="Output format">
+                <select
+                  className={inputCls}
+                  value={container}
+                  disabled={busy}
+                  onChange={(e) => setContainer(e.target.value as CompressionContainer)}
+                >
+                  {targetEncoder.webm && <option value="webm">WebM (VP9) · most accurate size</option>}
+                  {targetEncoder.mp4 && <option value="mp4">MP4 (H.264) · plays everywhere, size can vary more</option>}
+                </select>
+              </Field>
+            )}
             {(busy || (res && p === 100)) && (
               <div
                 role="progressbar"
@@ -1268,7 +1408,9 @@ export function VideoCompressor() {
               )}
             </div>
             <p className="text-xs text-[#4A4740]">
-              Processing plays the video in real time inside your browser — keep this tab open.
+              {useTargetEncoder
+                ? "Everything runs inside your browser. Keep this tab open until it finishes."
+                : "Processing plays the video in real time inside your browser. Keep this tab open."}
             </p>
             <Btn variant="ghost" onClick={handleReset}>
               Choose another video
@@ -1296,6 +1438,17 @@ export function VideoCompressor() {
                     : `Output is ${pct}% larger than the original`}
                 </span>
               </div>
+              {resultInfo && (
+                <div className="mt-1 text-xs text-[#4A4740]">
+                  Target: {fmtBytes(resultInfo.targetBytes)} · Result is{" "}
+                  {Math.round((outSize / resultInfo.targetBytes) * 100)}% of the target · {resultInfo.height}p
+                  {resultInfo.hitTarget
+                    ? ""
+                    : outSize > resultInfo.targetBytes
+                      ? ". This video could not get that small even at a lower resolution, so this is the smallest version."
+                      : ". This is the closest version that stays under the target."}
+                </div>
+              )}
               <div className="mt-1 text-xs text-[#4A4740]">
                 {isSmaller
                   ? `Space saved: ${fmtBytes(diffBytes)}`

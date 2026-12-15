@@ -7,6 +7,8 @@ import type {
   AdapterTextResponse,
   AdapterTranscriptionRequest,
   AdapterTranscriptionResponse,
+  AdapterVisionRequest,
+  AdapterVisionResponse,
   AiProviderAdapter,
 } from "../types";
 
@@ -15,13 +17,19 @@ export const MOCK_MODEL_ID = "marvedge-mock-v1";
 function extractSnippet(input: string, maxLen = 48): string {
   const cleaned = input
     .replace(
-      /(Format|Input Type|Target Keyword|Tone|Desired Voice\/Tone|Video Topic & Rough Notes|Video Topic or Transcript|Source Content to Repurpose):/gi,
+      /(Format|Input Type|Target Keyword|Tone|Desired Voice\/Tone|Video Topic & Rough Notes|Video Topic or Transcript|Source Content to Repurpose|Product Name|Product Details \/ Notes|Create a spoken three-act product demo script using ONLY the following supplied details):/gi,
       " ",
     )
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned) return "your topic";
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen).trim()}...` : cleaned;
+}
+
+function extractLabeledField(input: string, label: string): string | null {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = input.match(new RegExp(`(?:^|\\n)${escaped}:\\s*\\n?([^\\n]+)`, "i"));
+  return match?.[1]?.trim() || null;
 }
 
 /**
@@ -199,9 +207,67 @@ This is a deterministic mock preview showing how your draft ("${topic}") splits 
 
 Best,
 Marvedge Tools Preview`;
+      } else if (req.tool === "demo-script-generator") {
+        const productName = extractLabeledField(req.userPrompt, "Product Name") ?? topic;
+        const audience =
+          extractLabeledField(req.userPrompt, "Target Audience") ?? "prospective customers";
+        const cta =
+          extractLabeledField(req.userPrompt, "Desired Call to Action") ??
+          `Try ${productName} today`;
+
+        text = `---ACT_1---
+## Act 1: Hook
+[Simulated Mock Preview — No external AI provider was billed]
+
+[Open on a relatable workflow bottleneck]
+If you are building for ${audience}, you know how quickly manual workarounds slow down every launch. That is exactly why we built ${productName}.
+
+---ACT_2---
+## Act 2: Product Walkthrough
+[Transition into live product view]
+Let's walk through how ${productName} turns those bottlenecks into a single repeatable flow. First, your team captures the core inputs once; from there, ${productName} structures the output cleanly so nothing gets lost between handoffs.
+
+---ACT_3---
+## Act 3: Call to Action
+[Close with clear next step]
+With ${productName}, ${audience} spend less time wrangling setup and more time shipping. ${cta}.`;
+      } else if (req.tool === "product-description-generator") {
+        const notes = extractLabeledField(req.userPrompt, "Product Details / Notes") ?? topic;
+        const tone = extractLabeledField(req.userPrompt, "Writing Tone") ?? "Professional";
+        const countMatch = req.userPrompt.match(/Number of Distinct Variants:\s*(\d+)/i);
+        const requestedCount = Math.min(3, Math.max(1, Number(countMatch?.[1] ?? 2)));
+
+        const variants = [
+          `---VARIANT_1---
+Headline: [MOCK] ${notes} — Built for Everyday Reliability
+Description: [Simulated ${tone} Mock Preview] Experience ${notes} with thoughtful craftsmanship designed to simplify your daily routine without unnecessary complexity.
+Bullets:
+- Highlights the core strengths of ${notes}
+- Tailored in a ${tone.toLowerCase()} voice for clear buyer value
+- Focused on practical, everyday benefits`,
+          `---VARIANT_2---
+Headline: [MOCK] Upgrade Your Routine With ${notes}
+Description: [Simulated ${tone} Mock Preview] Crafted for shoppers who value clarity and performance, ${notes} delivers dependable results from day one.
+Bullets:
+- Benefit-led framing centered on ${notes}
+- Easy-to-scan copy ready for storefront listings
+- Simulated mock output with zero live AI charges`,
+          `---VARIANT_3---
+Headline: [MOCK] Smarter Results With ${notes}
+Description: [Simulated ${tone} Mock Preview] Bring home ${notes} and turn complex tasks into effortless wins with clean, buyer-focused copy.
+Bullets:
+- Emphasizes real-world value for ${notes}
+- Distinct angle for A/B testing product pages
+- Deterministic preview output`,
+        ];
+
+        text = variants.slice(0, requestedCount).join("\n\n");
       } else if (req.tool === "video-summarizer") {
         text = buildMockVideoSummaryResponse(req.userPrompt);
       } else {
+        console.warn(
+          `[mock-ai-adapter] Unrecognized AI tool "${req.tool}"; returning generic mock preview.`,
+        );
         text = `[Simulated Mock Preview for ${req.tool}] Processed ${req.userPrompt.length} characters safely without live AI charges.`;
       }
 
@@ -245,6 +311,60 @@ Marvedge Tools Preview`;
         isMock: true,
         usage: {
           characterCount: req.text.length,
+          usageSource: "mock",
+        },
+      };
+    },
+
+    async analyzeImages(
+      req: AdapterVisionRequest,
+    ): Promise<AdapterVisionResponse> {
+      const format = extractLabeledField(req.userPrompt, "Output Format")?.toLowerCase() === "tutorial"
+        ? "tutorial"
+        : "sop";
+      const goal = extractLabeledField(req.userPrompt, "Guide Goal") || "Complete the documented workflow";
+
+      const steps = req.images.map((img) => {
+        const cleanLabel = img.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
+        const noteText = img.note ? `${img.note} (${cleanLabel})` : cleanLabel;
+        return {
+          stepNumber: img.index,
+          screenshotIndex: img.index,
+          heading:
+            format === "tutorial"
+              ? `Step ${img.index}: Work through ${noteText}`
+              : `Verify and act on ${noteText}`,
+          instruction: img.note
+            ? `[MOCK] Using screenshot ${img.index} (${img.name}), follow the action "${img.note}" in order and confirm the updated UI state.`
+            : `[MOCK] Inspect screenshot ${img.index} (${img.name}) in sequence, select the primary highlighted control (verify), and continue to the next screen.`,
+          actionLabel: (img.note || cleanLabel || `Step ${img.index}`).slice(0, 28),
+          tip: format === "tutorial"
+            ? `Check that screen ${img.index} matches your workspace state before continuing.`
+            : "Confirm required fields before saving changes.",
+          targetCoordinates: {
+            x: 30 + ((img.index * 19) % 50),
+            y: 30 + ((img.index * 17) % 45),
+          },
+        };
+      });
+
+      const payload = JSON.stringify({
+        title: goal.startsWith("How to") ? goal : `How to ${goal.charAt(0).toLowerCase()}${goal.slice(1)}`,
+        summary: `[MOCK ${format.toUpperCase()}] Structured ${req.images.length}-step guide generated safely in deterministic preview mode across ordered screenshots 1–${req.images.length}.`,
+        prerequisites: [
+          `Access to the target workspace (${req.images.length} ordered screenshots reviewed)`,
+        ],
+        steps,
+        verification: `Confirm all ${req.images.length} steps complete cleanly without error states.`,
+      });
+
+      return {
+        text: payload,
+        model: MOCK_MODEL_ID,
+        isMock: true,
+        usage: {
+          inputTokens: Math.ceil(req.userPrompt.length / 4) + req.images.length * 1000,
+          outputTokens: Math.ceil(payload.length / 4),
           usageSource: "mock",
         },
       };

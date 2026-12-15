@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import {
   parseYoutubeOutput,
   buildCues,
@@ -9,7 +9,8 @@ import {
 } from "@/components/tools/AiTools";
 import { parseRepurposedText } from "@/components/tools/ContentRepurposer";
 import { AI_PROMPTS } from "@/lib/ai/prompts";
-import { getAiConfig, AI_CONFIG_ERROR } from "@/lib/ai/service.server";
+import { getAiConfig, generateText, AI_CONFIG_ERROR } from "@/lib/ai/service.server";
+import { createMockAiAdapter } from "@/lib/ai/adapters/mock";
 
 describe("AI YouTube Title & Description Parser", () => {
   it("parses delimited YouTube output into 5 titles and description", () => {
@@ -232,5 +233,72 @@ describe("AI Prompts & Service Configuration", () => {
     process.env["OPENAI_API_KEY"] = "sk-test-openai-key";
     process.env["AI_PROVIDER"] = "gemini";
     expect(getAiConfig()?.provider).toBe("gemini");
+  });
+
+  it("generateText() forwards tool and systemPrompt unchanged and throws when tool is omitted", async () => {
+    await expect(
+      generateText({
+        systemPrompt: "Custom prompt",
+        userPrompt: "Test user input",
+      }),
+    ).rejects.toThrow(/tool identifier is required/i);
+
+    const captured: Array<{ tool: string; systemPrompt: string; userPrompt: string }> = [];
+    const adapter = {
+      provider: "mock" as const,
+      supports: () => true,
+      generateText: async (req: { tool: string; systemPrompt: string; userPrompt: string }) => {
+        captured.push({
+          tool: req.tool,
+          systemPrompt: req.systemPrompt,
+          userPrompt: req.userPrompt,
+        });
+        return {
+          text: "custom output",
+          model: "test-model",
+          isMock: true,
+          usage: { inputTokens: 1, outputTokens: 1, usageSource: "mock" as const },
+        };
+      },
+      transcribeAudio: async () => {
+        throw new Error("unused");
+      },
+      generateSpeech: async () => {
+        throw new Error("unused");
+      },
+    };
+
+    const result = await generateText(
+      {
+        tool: "demo-script-generator",
+        systemPrompt: "STRICT CUSTOM SYSTEM PROMPT",
+        userPrompt: "Product Name: PulseDesk",
+      },
+      { adapter, bypassBotCheckForInternalCaller: true },
+    );
+
+    expect(result).toBe("custom output");
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.tool).toBe("demo-script-generator");
+    expect(captured[0]?.systemPrompt).toBe("STRICT CUSTOM SYSTEM PROMPT");
+  });
+
+  it("mock adapter logs a warning for unrecognized tools on generic fallback", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const mockAdapter = createMockAiAdapter();
+    const res = await mockAdapter.generateText(
+      {
+        tool: "unknown-experimental-tool",
+        systemPrompt: "Prompt",
+        userPrompt: "Sample input",
+      },
+      new AbortController().signal,
+    );
+
+    expect(res.text).toContain("unknown-experimental-tool");
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("unknown-experimental-tool"),
+    );
+    warnSpy.mockRestore();
   });
 });

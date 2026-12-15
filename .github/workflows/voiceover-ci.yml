@@ -1,0 +1,62 @@
+name: Voiceover CI
+
+on:
+  pull_request:
+    branches:
+      - master
+    paths:
+      - "app/api/voiceover/**"
+      - "src/lib/voiceover/**"
+      - "src/components/tools/VoiceoverGenerator.tsx"
+      - "src/lib/tool-faqs.ts"
+      - "src/test/voiceover*"
+      - "docker/piper/**"
+      - "docs/voiceover/**"
+      - ".github/workflows/voiceover-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  voiceover-checks:
+    name: Voiceover Unit, Links, Lint, Prisma & Python Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js and pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Enable Corepack and activate pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.6.0 --activate
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate and validate Prisma schema
+        run: |
+          pnpm db:generate
+          pnpm db:validate
+
+      - name: Run Voiceover test suite
+        run: pnpm exec vitest run src/test/voiceover.test.ts
+
+      - name: Run links and rate-limit backend tests
+        run: pnpm test:links
+
+      - name: Run targeted ESLint for Voiceover files
+        run: pnpm exec eslint src/components/tools/VoiceoverGenerator.tsx src/lib/voiceover app/api/voiceover src/test/voiceover.test.ts src/test/voiceover.piper.integration.test.ts src/lib/tool-faqs.ts
+
+      - name: Setup Python and run Piper sidecar tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run Piper sidecar unit tests
+        run: python -m unittest discover -s docker/piper -p "test_*.py" -v

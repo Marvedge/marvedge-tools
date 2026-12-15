@@ -26,10 +26,16 @@ export async function generateText(
   options: TextGenerationOptions,
   deps?: GatewayDeps,
 ): Promise<string> {
+  const tool = typeof options.tool === "string" ? options.tool.trim() : "";
+  if (!tool) {
+    throw new Error("AI tool identifier is required.");
+  }
+
   const { response } = await executeAiText(
     {
-      tool: options.tool ?? "youtube-title-generator",
+      tool,
       input: options.userPrompt,
+      ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
       temperature: options.temperature,
       maxTokens: options.maxTokens,
     },

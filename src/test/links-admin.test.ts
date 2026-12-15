@@ -128,6 +128,63 @@ describe("admin-auth: requireAdminAuth", () => {
       expect(res.ipHash).toBeDefined();
     }
   });
+  it("uses trusted Vercel production IP for admin_failed rate limiting and blocks spoofed x-nf-client-connection-ip rotation", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("IP_HASH_SALT", "test_ip_hash_salt_32_characters_long_min");
+
+    try {
+      const counts = new Map<string, number>();
+      const fakeRl = async (key: string, _win: number, limit: number) => {
+        const next = (counts.get(key) ?? 0) + 1;
+        counts.set(key, next);
+        return {
+          allowed: next <= limit,
+          remaining: Math.max(0, limit - next),
+          retryAfter: next <= limit ? 0 : 900,
+        };
+      };
+
+      for (let i = 1; i <= 10; i++) {
+        const req = new Request("https://tools.marvedge.com/api/admin/links/reports", {
+          headers: {
+            "x-admin-api-key": "wrong-key",
+            "x-vercel-forwarded-for": "198.51.100.90",
+            "x-nf-client-connection-ip": `203.0.113.${i}`,
+          },
+        });
+        const res = await requireAdminAuth(req, {
+          adminApiKey: TEST_KEY,
+          rateLimitFn: fakeRl,
+        });
+        expect(res.ok).toBe(false);
+        if (!res.ok) expect(res.response.status).toBe(401);
+      }
+
+      // 11th failed attempt even with a new rotated x-nf-client-connection-ip must be rate-limited (429)
+      const blockedReq = new Request("https://tools.marvedge.com/api/admin/links/reports", {
+        headers: {
+          "x-admin-api-key": "wrong-key",
+          "x-vercel-forwarded-for": "198.51.100.90",
+          "x-nf-client-connection-ip": "203.0.113.99",
+        },
+      });
+      const blockedRes = await requireAdminAuth(blockedReq, {
+        adminApiKey: TEST_KEY,
+        rateLimitFn: fakeRl,
+      });
+      expect(blockedRes.ok).toBe(false);
+      if (!blockedRes.ok) {
+        expect(blockedRes.response.status).toBe(429);
+      }
+
+      // Only one single hashed key should have been incremented under admin_failed:*
+      expect(counts.size).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("admin service: reports moderation", () => {

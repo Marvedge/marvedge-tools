@@ -268,6 +268,30 @@ describe("AI Product Demo Script Gateway Integration (Mocked)", () => {
     expect(parsedPrompt).toContain(input.productName);
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
+
+  it("runs end-to-end in AI_MOCK_MODE=true without malformed errors and logs tool demo-script-generator", async () => {
+    process.env["AI_MOCK_MODE"] = "true";
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    const result = await generateDemoScript({
+      data: {
+        productName: "PulseDesk",
+        productDescription: "Unified inbox for SaaS support teams.",
+        targetAudience: "Customer support leads",
+        problemSolved: "Tickets get lost across shared email inboxes.",
+        keyFeatures: "Collision detection, saved replies, SLA timers",
+        callToAction: "Start your 14-day free trial",
+      },
+    });
+
+    expect(result.act1).toContain("PulseDesk");
+    expect(result.act2).toContain("PulseDesk");
+    expect(result.act3).toContain("Start your 14-day free trial");
+
+    const gatewayLogs = infoSpy.mock.calls.map((c) => String(c[0]));
+    expect(gatewayLogs.some((line) => line.includes('"tool":"demo-script-generator"'))).toBe(true);
+    expect(gatewayLogs.some((line) => line.includes('"tool":"youtube-title-generator"'))).toBe(false);
+  });
 });
 
 describe("Demo Script Copy & Export Helpers", () => {
