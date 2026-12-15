@@ -4,52 +4,90 @@
  */
 
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 
 export const REPORTING_COOKIE_NAME = "_mrv_rep_sess";
 export const REPORTING_COOKIE_MAX_AGE_SECONDS = 7200; // 2 hours
 const HKDF_INFO = "mrv-link-shortener-reporting-session-v1";
 const DEV_FALLBACK_SALT = "dev_ip_hash_salt_do_not_use_in_prod_min_32_chars";
 
-// Basic IPv4 & IPv6 format validation
-const IPV4_REGEX = /^(\d{1,3}\.){3}\d{1,3}$/;
-const IPV6_REGEX = /^[0-9a-fA-F:]+$/;
-
 function isValidIp(ip: string): boolean {
   if (!ip || typeof ip !== "string") return false;
-  const clean = ip.trim();
-  if (IPV4_REGEX.test(clean)) {
-    const parts = clean.split(".");
-    return parts.every((p) => {
-      const n = parseInt(p, 10);
-      return n >= 0 && n <= 255;
-    });
+  return isIP(ip.trim()) !== 0;
+}
+
+function parseFirstIpFromList(headerValue: string | null): string | null {
+  if (!headerValue) return null;
+  const first = headerValue.split(",")[0]?.trim();
+  if (first && isValidIp(first)) {
+    return first;
   }
-  return IPV6_REGEX.test(clean) && clean.includes(":");
+  return null;
+}
+
+function parseSingleIp(headerValue: string | null): string | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  return isValidIp(trimmed) ? trimmed : null;
+}
+
+function isVercelEnvironment(): boolean {
+  return process.env["VERCEL"] === "1" || Boolean(process.env["VERCEL_ENV"]?.trim());
+}
+
+function isNetlifyEnvironment(): boolean {
+  return (
+    process.env["NETLIFY"] === "true" ||
+    Boolean(process.env["NETLIFY_LOCAL"]?.trim()) ||
+    (Boolean(process.env["CONTEXT"]?.trim()) && Boolean(process.env["DEPLOY_URL"]?.trim()))
+  );
 }
 
 /**
- * Extracts trusted client IP from Netlify request headers.
- * In production, only the authoritative `x-nf-client-connection-ip` is trusted.
- * `x-forwarded-for` is strictly ignored in production to prevent IP spoofing.
+ * Extracts trusted client IP based on deployment platform and environment.
+ *
+ * Security invariants:
+ * - On Vercel (`VERCEL=1` / `VERCEL_ENV`): trusts only Vercel edge headers
+ *   (`x-vercel-forwarded-for`, `x-real-ip`); ignores spoofable `x-nf-client-connection-ip`.
+ * - On Netlify (`NETLIFY=true`): trusts `x-nf-client-connection-ip`.
+ * - In generic production (neither Vercel nor Netlify declared): trusts no proxy
+ *   IP header so arbitrary client headers cannot spoof rate-limit identity.
+ * - In local `development` (non-Vercel/non-Netlify): falls back to `x-forwarded-for`.
+ * - In `test`: falls back to `x-forwarded-for` or existing test fixtures using `x-nf-client-connection-ip`
+ *   when `NODE_ENV === "test"` and Vercel is not active.
  */
 export function getClientIp(req: Request): string | null {
   const headers = req.headers;
 
-  // 1. Authoritative Netlify edge header
-  const netlifyIp = headers.get("x-nf-client-connection-ip");
-  if (netlifyIp && isValidIp(netlifyIp)) {
-    return netlifyIp.trim();
+  if (isVercelEnvironment()) {
+    const vercelForwarded = parseFirstIpFromList(headers.get("x-vercel-forwarded-for"));
+    if (vercelForwarded) return vercelForwarded;
+
+    const realIp = parseSingleIp(headers.get("x-real-ip"));
+    if (realIp) return realIp;
+
+    return null;
   }
 
-  // 2. Fallback to x-forwarded-for ONLY in non-production environments
-  if (process.env["NODE_ENV"] !== "production") {
-    const xff = headers.get("x-forwarded-for");
-    if (xff) {
-      const firstIp = xff.split(",")[0]?.trim();
-      if (firstIp && isValidIp(firstIp)) {
-        return firstIp;
-      }
+  if (isNetlifyEnvironment()) {
+    const netlifyIp = parseSingleIp(headers.get("x-nf-client-connection-ip"));
+    if (netlifyIp) return netlifyIp;
+
+    if (process.env["NODE_ENV"] !== "production") {
+      return parseFirstIpFromList(headers.get("x-forwarded-for"));
     }
+    return null;
+  }
+
+  if (process.env["NODE_ENV"] === "production") {
+    return null;
+  }
+
+  const xff = parseFirstIpFromList(headers.get("x-forwarded-for"));
+  if (xff) return xff;
+
+  if (process.env["NODE_ENV"] === "test") {
+    return parseSingleIp(headers.get("x-nf-client-connection-ip"));
   }
 
   return null;

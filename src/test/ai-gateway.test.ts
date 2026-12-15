@@ -1231,6 +1231,113 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       }
     });
 
+    it("detects Vercel production IP on cookieless requests without 403 and blocks spoofed x-nf-client-connection-ip bypass", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("VERCEL", "1");
+      vi.stubEnv("VERCEL_ENV", "production");
+      process.env["OPENAI_API_KEY"] = "sk-prod-vercel-test";
+      process.env["DATABASE_URL"] = "postgresql://user:pass@ep-host.neon.tech/neondb?sslmode=require";
+      process.env["PUBLIC_SITE_URL"] = "https://tools.marvedge.com";
+      delete process.env["AI_MOCK_MODE"];
+      delete process.env["AI_PREVIEW_MODE"];
+
+      const store = createInMemoryAccountingStore();
+      const adapter = createMockAiAdapter();
+
+      // 1. Request with ONLY spoofed x-nf-client-connection-ip on Vercel must NOT resolve that IP
+      const spoofOnlyReq = makeReq({
+        origin: "https://tools.marvedge.com",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        "x-nf-client-connection-ip": "203.0.113.1",
+      });
+      const spoofOnlyRes = await executeAiText(
+        { tool: "youtube-title-generator", input: "Spoofed Netlify header only" },
+        { req: spoofOnlyReq, store, adapter },
+      );
+      expect(spoofOnlyRes.response.ok).toBe(false);
+      if (!spoofOnlyRes.response.ok) {
+        expect(spoofOnlyRes.response.error.code).toBe("bot_blocked");
+        expect(spoofOnlyRes.response.error.status).toBe(403);
+      }
+
+      // 2. First-time cookieless Vercel requests with trusted header succeed (200) and rotating
+      //    spoofed x-nf-client-connection-ip cannot bypass ai_cookieless_ip (3/min -> 4th returns 429)
+      for (let i = 1; i <= 4; i++) {
+        const vercelReq = makeReq({
+          origin: "https://tools.marvedge.com",
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+          "x-vercel-forwarded-for": "198.51.100.42",
+          "x-nf-client-connection-ip": `203.0.113.${i}`,
+        });
+        const attempt = await executeAiText(
+          { tool: "youtube-title-generator", input: `Cookieless attempt ${i}` },
+          { req: vercelReq, store, adapter },
+        );
+
+        if (i <= 3) {
+          expect(attempt.response.ok).toBe(true);
+        } else {
+          expect(attempt.response.ok).toBe(false);
+          if (!attempt.response.ok) {
+            expect(attempt.response.error.code).toBe("rate_limited");
+            expect(attempt.response.error.status).toBe(429);
+          }
+        }
+      }
+
+      // 3. Enforce ai_ip_min (12/min) across cookie rotations when x-nf-client-connection-ip is spoofed
+      process.env["AI_RATE_LIMIT_IP_PER_MIN"] = "4";
+      for (let i = 1; i <= 5; i++) {
+        const cookie = issueVisitorCookie().setCookieHeader.split(";")[0]!;
+        const vercelCookieReq = makeReq({
+          cookie,
+          origin: "https://tools.marvedge.com",
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+          "x-real-ip": "198.51.100.77",
+          "x-nf-client-connection-ip": `203.0.113.${i + 40}`,
+        });
+        const ipAttempt = await executeAiText(
+          { tool: "youtube-title-generator", input: `IP limit attempt ${i}` },
+          { req: vercelCookieReq, store, adapter },
+        );
+        if (i <= 4) {
+          expect(ipAttempt.response.ok).toBe(true);
+        } else {
+          expect(ipAttempt.response.ok).toBe(false);
+          if (!ipAttempt.response.ok) {
+            expect(ipAttempt.response.error.code).toBe("rate_limited");
+            expect(ipAttempt.response.error.status).toBe(429);
+          }
+        }
+      }
+
+      // 4. POST /api/ai HTTP endpoint also ignores rotating spoofed x-nf-client-connection-ip
+      delete process.env["DATABASE_URL"];
+      process.env["AI_PREVIEW_MODE"] = "true";
+      process.env["AI_MOCK_MODE"] = "true";
+      const statuses: number[] = [];
+      for (let i = 1; i <= 5; i++) {
+        const httpRes = await aiPostRoute(
+          makeReq(
+            {
+              origin: "https://tools.marvedge.com",
+              "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+              "x-real-ip": "198.51.100.99",
+              "x-nf-client-connection-ip": `203.0.113.${i + 20}`,
+            },
+            {
+              operation: "text",
+              tool: "content-repurposer",
+              input: `POST route spoof check ${i}`,
+            },
+          ),
+        );
+        statuses.push(httpRes.status);
+      }
+      expect(statuses.slice(0, 3)).toEqual([200, 200, 200]);
+      expect(statuses.slice(3)).toEqual([429, 429]);
+    });
+
     it("maps cross-provider speech voices cleanly for OpenAI and Gemini", async () => {
       const openaiFetch = vi.fn().mockResolvedValue(
         new Response(new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0, 87, 65, 86, 69]), {
