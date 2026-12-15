@@ -2,7 +2,7 @@
  * Shared TypeScript contracts for the Marvedge AI Gateway.
  */
 
-export type AiOperation = "text" | "transcription" | "speech";
+export type AiOperation = "text" | "transcription" | "speech" | "vision";
 
 export type TranscriptionTimingSource = "provider" | "estimated";
 
@@ -143,6 +143,33 @@ export interface AdapterSpeechResponse {
   isMock?: boolean;
 }
 
+export type SupportedVisionMimeType = "image/png" | "image/jpeg" | "image/webp";
+
+export interface VisionImageInput {
+  index: number;
+  name: string;
+  mimeType: SupportedVisionMimeType;
+  base64Data: string;
+  byteLength: number;
+  note?: string;
+}
+
+export interface AdapterVisionRequest {
+  tool: string;
+  systemPrompt: string;
+  userPrompt: string;
+  images: VisionImageInput[];
+  temperature?: number;
+  maxTokens?: number;
+}
+
+export interface AdapterVisionResponse {
+  text: string;
+  model: string;
+  usage: AiUsageMetrics;
+  isMock?: boolean;
+}
+
 export interface AiProviderAdapter {
   readonly provider: AiProviderName;
   supports(operation: AiOperation): boolean;
@@ -152,6 +179,7 @@ export interface AiProviderAdapter {
     signal: AbortSignal,
   ): Promise<AdapterTranscriptionResponse>;
   generateSpeech(req: AdapterSpeechRequest, signal: AbortSignal): Promise<AdapterSpeechResponse>;
+  analyzeImages?(req: AdapterVisionRequest, signal: AbortSignal): Promise<AdapterVisionResponse>;
 }
 
 // ---------------------------------------------------------------------------

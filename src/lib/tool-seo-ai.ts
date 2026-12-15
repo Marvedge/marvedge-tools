@@ -990,8 +990,8 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
         },
         {
           label: "Client downscale",
-          value: "Max 1280px JPG",
-          detail: "Large 5K retina PNGs resize locally at 0.8 quality prior to API call.",
+          value: "Max 1280px WebP/JPG",
+          detail: "Large 5K retina screenshots resize and compress locally in the browser prior to API upload.",
         },
         {
           label: "Output structure",
@@ -1010,8 +1010,8 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
         },
         {
           label: "Storage policy",
-          value: "store: false",
-          detail: "Images process transiently through server inference without archival.",
+          value: "No persistent store",
+          detail: "Resized images process transiently for AI generation without persistent storage; redact private data first.",
         },
       ],
       callouts: [
@@ -1056,10 +1056,10 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
             "Split 20-step onboarding sequences cleanly into Part 1 and Part 2 runs of up to 10 screens.",
         },
         {
-          target: "Automatic HTML/DOCX screenshot embedding",
-          status: "No",
+          target: "SOP & Tutorial Markdown + HTML",
+          status: "Yes",
           detail:
-            "Exports clean plain-text steps ready for Markdown, Notion, Confluence, or Help Scout.",
+            "Exports both SOP and Tutorial formats as copyable/downloadable Markdown (.md) and standalone HTML (.html).",
         },
       ],
     },
@@ -1086,10 +1086,10 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
       ],
     },
     privacy: {
-      heading: "Scrub sensitive secrets before uploading UI screens",
+      heading: "Redact private data before uploading UI screens",
       paragraphs: [
-        "Avoid uploading live customer emails, billing keys, or PII; test or blur real customer rows first. Scaled JPEGs process transiently for instruction generation with storage flags off.",
-        "Full-resolution source PNGs stay inside browser memory; only compact 1280px JPEGs travel cleanly over TLS.",
+        "Screenshots may contain private or sensitive information such as customer emails, billing keys, or PII. Redact sensitive areas on your device prior to upload; resized frames process transiently for guide generation and are never stored persistently by Marvedge.",
+        "Full-resolution source PNGs remain inside your browser; only compressed images scaled up to 1280px travel over HTTPS.",
       ],
     },
   },

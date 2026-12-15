@@ -8,6 +8,8 @@ import type {
   AdapterTextResponse,
   AdapterTranscriptionRequest,
   AdapterTranscriptionResponse,
+  AdapterVisionRequest,
+  AdapterVisionResponse,
   AiProviderAdapter,
 } from "../types";
 
@@ -359,6 +361,104 @@ export function createGeminiAdapter(cfg: GeminiConfig): AiProviderAdapter {
             : {}),
           usageSource: "provider_reported",
         },
+      };
+    },
+
+    async analyzeImages(
+      req: AdapterVisionRequest,
+      signal: AbortSignal,
+    ): Promise<AdapterVisionResponse> {
+      const url = `${cfg.baseUrl}/models/${encodeURIComponent(cfg.textModel)}:generateContent`;
+      const parts: Array<
+        { text: string } | { inlineData: { mimeType: string; data: string } }
+      > = [{ text: req.userPrompt }];
+
+      for (const img of req.images) {
+        parts.push({
+          text: `Screenshot ${img.index} of ${req.images.length} (${img.name})${img.note ? ` — Context note: ${img.note}` : ""}:`,
+        });
+        parts.push({
+          inlineData: {
+            mimeType: img.mimeType,
+            data: img.base64Data,
+          },
+        });
+      }
+
+      let res: Response;
+      try {
+        res = await fetchFn(url, {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: req.systemPrompt }] },
+            contents: [{ parts }],
+            generationConfig: {
+              temperature: req.temperature ?? 0.3,
+              maxOutputTokens: req.maxTokens ?? 2500,
+            },
+          }),
+          signal,
+        });
+      } catch (err) {
+        throw mapGeminiFetchException(err, signal);
+      }
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        throw mapGeminiHttpError(res, errBody);
+      }
+
+      let json: {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          totalTokenCount?: number;
+        };
+      };
+      try {
+        json = (await res.json()) as typeof json;
+      } catch (err) {
+        throw new AiGatewayError("provider_error", "Gemini vision API returned malformed JSON.", {
+          status: 502,
+          billedUncertain: true,
+          cause: err,
+        });
+      }
+
+      const text = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      if (!text) {
+        throw new AiGatewayError("provider_error", "Gemini vision API returned an empty response.", {
+          status: 502,
+          billedUncertain: true,
+        });
+      }
+
+      const hasUsage =
+        typeof json.usageMetadata?.promptTokenCount === "number" &&
+        typeof json.usageMetadata?.candidatesTokenCount === "number";
+
+      return {
+        text,
+        model: cfg.textModel,
+        usage: hasUsage
+          ? {
+              inputTokens: json.usageMetadata!.promptTokenCount,
+              outputTokens: json.usageMetadata!.candidatesTokenCount,
+              totalTokens:
+                json.usageMetadata!.totalTokenCount ??
+                json.usageMetadata!.promptTokenCount! +
+                  json.usageMetadata!.candidatesTokenCount!,
+              usageSource: "provider_reported",
+            }
+          : {
+              inputTokens:
+                Math.ceil((req.systemPrompt.length + req.userPrompt.length) / 4) +
+                req.images.length * 1000,
+              outputTokens: Math.ceil(text.length / 4),
+              usageSource: "estimated",
+            },
       };
     },
   };

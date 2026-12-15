@@ -703,23 +703,23 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "What export formats are available for the completed guide?",
-      a: "You can export your completed SOP or user guide as clean GitHub Markdown (ready for Notion, GitHub, or GitBook), formatted HTML, or a clean printable PDF.",
+      a: "You can export both Standard Operating Procedures (SOP) and step-by-step Tutorials in Markdown (copy or download `.md`), escaped standalone HTML (`.html`), Rich Text for docs, or printable PDF.",
     },
     {
       q: "Can I rearrange the order of screenshot steps?",
-      a: "Yes. Drag and drop the thumbnail cards to reorder workflow steps before generating the final guide.",
+      a: "Yes. Drag and drop the thumbnail cards or use the Left/Right arrow buttons to reorder screenshots before generating your guide; steps follow your exact sequence.",
     },
     {
       q: "Is this suitable for Standard Operating Procedures (SOPs) and employee onboarding?",
-      a: "Yes. Operations, IT, and customer support teams use this tool daily to document internal tools, CRM processes, and product workflows in minutes.",
+      a: "Yes. Operations, IT, and customer support teams use this tool to draft both structured SOP documentation and customer-facing Tutorials in minutes.",
     },
     {
-      q: "Does it highlight or blur sensitive information in the screenshots?",
-      a: "You can use the built-in blur tool to redact sensitive user data, API keys, or private emails prior to generating and sharing the guide.",
+      q: "Are my screenshots stored, and what if they contain private data?",
+      a: "Marvedge does not persistently store your screenshots. Images are resized locally in your browser (max 1280px edge) and sent temporarily for AI analysis, so blur or redact API keys, emails, or PII on your device before uploading.",
     },
     {
       q: "How many screenshots can I include in a single guide?",
-      a: "You can upload between 2 and 20 screenshots per tutorial walkthrough.",
+      a: "You can upload 1 to 10 PNG, JPG, or WebP screenshots per guide.",
     },
     {
       q: "Does it support mobile and tablet screenshots?",
@@ -731,7 +731,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "How does this compare to traditional manual documentation?",
-      a: "Manual screenshot cropping, typing, and formatting takes 45–60 minutes per workflow. Screenshot-to-Guide reduces that time to under 3 minutes.",
+      a: "Manual screenshot cropping, typing, and formatting often takes 45 to 60 minutes per workflow. Screenshot-to-Guide drafts the ordered steps and annotations in minutes.",
     },
   ],
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AiGatewayError } from "./errors";
+import type { SupportedVisionMimeType, VisionImageInput } from "./types";
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const ALNUM_CHAR_RE = /[\p{L}\p{N}]/gu;
@@ -44,6 +45,18 @@ export const MAX_AUDIO_FILE_BYTES = 24 * 1024 * 1024;
 export const MAX_AUDIO_BASE64_CHARS = Math.ceil(MAX_AUDIO_FILE_BYTES / 3) * 4 + 1024;
 
 export const MAX_SPEECH_TEXT_CHARS = 4_000;
+
+export const SUPPORTED_VISION_TOOLS = ["screenshot-to-guide"] as const;
+export const MAX_VISION_IMAGES = 10;
+export const MAX_VISION_IMAGE_BYTES = 2 * 1024 * 1024;
+export const MAX_VISION_TOTAL_BYTES = 8 * 1024 * 1024;
+export const MAX_VISION_IMAGE_BASE64_CHARS =
+  Math.ceil(MAX_VISION_IMAGE_BYTES / 3) * 4 + 1024;
+export const ALLOWED_VISION_MIME_TYPES: readonly SupportedVisionMimeType[] = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+] as const;
 
 export const SUPPORTED_TEXT_TOOLS = [
   "youtube-title-generator",
@@ -473,6 +486,210 @@ export function validateTranscriptionRequest(raw: unknown): ValidatedTranscripti
     base64Audio: cleanBase64,
     mimeType: sniffedMime,
     filename: sanitizeMediaFilename(parsed.data.name, sniffedMime),
+    botToken: parsed.data.botToken,
+    honeypot: parsed.data.honeypot,
+  };
+}
+
+const VISION_MIME_ALIASES: Record<string, SupportedVisionMimeType> = {
+  "image/png": "image/png",
+  "image/jpeg": "image/jpeg",
+  "image/jpg": "image/jpeg",
+  "image/webp": "image/webp",
+};
+
+const visionImageItemSchema = z.object({
+  data: z.string().min(1, "Screenshot image data is required."),
+  mime: z.string().max(80).optional().default(""),
+  name: z.string().max(160).optional().default("screenshot"),
+  note: z.string().max(200, "Screenshot note cannot exceed 200 characters.").optional(),
+});
+
+const visionRequestSchema = z.object({
+  tool: z.enum(SUPPORTED_VISION_TOOLS),
+  format: z.enum(["sop", "tutorial"]).default("sop"),
+  goal: z.string().max(500, "Guide goal cannot exceed 500 characters.").optional().default(""),
+  images: z
+    .array(visionImageItemSchema)
+    .min(1, "Upload at least 1 screenshot before generating a guide.")
+    .max(MAX_VISION_IMAGES, `Upload at most ${MAX_VISION_IMAGES} screenshots per guide.`),
+  temperature: z.number().min(0).max(1).optional(),
+  maxTokens: z.number().int().min(128).max(4096).optional(),
+  botToken: z.string().max(4096).optional(),
+  honeypot: z.string().max(200).optional(),
+});
+
+export interface ValidatedVisionInput {
+  tool: (typeof SUPPORTED_VISION_TOOLS)[number];
+  format: "sop" | "tutorial";
+  goal: string;
+  images: VisionImageInput[];
+  totalImageBytes: number;
+  temperature?: number;
+  maxTokens?: number;
+  botToken?: string;
+  honeypot?: string;
+}
+
+export function detectImageMagicMimeType(bytes: Uint8Array): SupportedVisionMimeType | null {
+  if (bytes.length < 3) return null;
+
+  // PNG signature: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+
+  // JPEG signature: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+
+  // WebP signature: RIFF....WEBP
+  if (
+    bytes.length >= 12 &&
+    ascii(bytes, 0, 4) === "RIFF" &&
+    ascii(bytes, 8, 4) === "WEBP"
+  ) {
+    return "image/webp";
+  }
+
+  return null;
+}
+
+function sanitizeVisionFilename(name: string, index: number, mime: SupportedVisionMimeType): string {
+  const ext = mime === "image/png" ? "png" : mime === "image/jpeg" ? "jpg" : "webp";
+  const base = (name || `screenshot-${index}`)
+    .replace(/[^a-zA-Z0-9._-]/g, "_")
+    .replace(/\.[^.]+$/, "")
+    .slice(0, 64);
+  return `${base || `screenshot-${index}`}.${ext}`;
+}
+
+export function validateVisionRequest(raw: unknown): ValidatedVisionInput {
+  const parsed = visionRequestSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const isTooBig = issue?.code === "too_big";
+    throw new AiGatewayError(
+      isTooBig ? "payload_too_large" : "validation_error",
+      issue?.message || "Invalid vision analysis request.",
+    );
+  }
+
+  const goal = parsed.data.goal.trim();
+  if (goal && hasControlOrMalformedChars(goal)) {
+    throw new AiGatewayError(
+      "validation_error",
+      "Guide goal contains unsupported control or malformed characters.",
+    );
+  }
+
+  const validatedImages: VisionImageInput[] = [];
+  let totalImageBytes = 0;
+
+  for (let i = 0; i < parsed.data.images.length; i++) {
+    const item = parsed.data.images[i]!;
+    const idx = i + 1;
+    const note = item.note?.trim();
+    if (note && hasControlOrMalformedChars(note)) {
+      throw new AiGatewayError(
+        "validation_error",
+        `Screenshot ${idx} note contains unsupported control or malformed characters.`,
+      );
+    }
+
+    let cleanBase64 = item.data.trim();
+    const dataUriPrefix = /^data:image\/[a-z0-9.+-]+;base64,/i;
+    if (dataUriPrefix.test(cleanBase64)) {
+      cleanBase64 = cleanBase64.replace(dataUriPrefix, "");
+    }
+    cleanBase64 = cleanBase64.replace(/\s+/g, "");
+
+    if (cleanBase64.length > MAX_VISION_IMAGE_BASE64_CHARS) {
+      throw new AiGatewayError(
+        "payload_too_large",
+        `Screenshot ${idx} exceeds the 2 MB compressed image limit.`,
+      );
+    }
+
+    if (
+      cleanBase64.length === 0 ||
+      cleanBase64.length % 4 !== 0 ||
+      !BASE64_REGEX.test(cleanBase64)
+    ) {
+      throw new AiGatewayError(
+        "validation_error",
+        `Screenshot ${idx} is not valid base64 image data.`,
+      );
+    }
+
+    const buf = Buffer.from(cleanBase64, "base64");
+    if (buf.byteLength === 0) {
+      throw new AiGatewayError("validation_error", `Screenshot ${idx} is empty.`);
+    }
+    if (buf.byteLength > MAX_VISION_IMAGE_BYTES) {
+      throw new AiGatewayError(
+        "payload_too_large",
+        `Screenshot ${idx} exceeds the 2 MB compressed image limit.`,
+      );
+    }
+
+    totalImageBytes += buf.byteLength;
+    if (totalImageBytes > MAX_VISION_TOTAL_BYTES) {
+      throw new AiGatewayError(
+        "payload_too_large",
+        "Total compressed screenshots payload exceeds the 8 MB gateway limit.",
+      );
+    }
+
+    const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    const sniffedMime = detectImageMagicMimeType(bytes);
+    if (!sniffedMime) {
+      throw new AiGatewayError(
+        "unsupported_media_type",
+        `Screenshot ${idx} is not a supported PNG, JPG, or WebP image.`,
+      );
+    }
+
+    const cleanDeclared = item.mime.toLowerCase().split(";")[0]?.trim() ?? "";
+    if (cleanDeclared && cleanDeclared !== "application/octet-stream") {
+      const normalizedDeclared = VISION_MIME_ALIASES[cleanDeclared];
+      if (!normalizedDeclared || normalizedDeclared !== sniffedMime) {
+        throw new AiGatewayError(
+          "unsupported_media_type",
+          `Screenshot ${idx} contents do not match its declared image format.`,
+        );
+      }
+    }
+
+    validatedImages.push({
+      index: idx,
+      name: sanitizeVisionFilename(item.name, idx, sniffedMime),
+      mimeType: sniffedMime,
+      base64Data: cleanBase64,
+      byteLength: buf.byteLength,
+      ...(note ? { note } : {}),
+    });
+  }
+
+  return {
+    tool: parsed.data.tool,
+    format: parsed.data.format,
+    goal,
+    images: validatedImages,
+    totalImageBytes,
+    temperature: parsed.data.temperature,
+    maxTokens: parsed.data.maxTokens,
     botToken: parsed.data.botToken,
     honeypot: parsed.data.honeypot,
   };

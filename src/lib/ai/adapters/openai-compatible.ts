@@ -8,6 +8,8 @@ import type {
   AdapterTextResponse,
   AdapterTranscriptionRequest,
   AdapterTranscriptionResponse,
+  AdapterVisionRequest,
+  AdapterVisionResponse,
   AiProviderAdapter,
   TranscriptionSegment,
 } from "../types";
@@ -421,6 +423,110 @@ export function createOpenAiCompatibleAdapter(
           characterCount: req.text.length,
           usageSource: "provider_reported",
         },
+      };
+    },
+
+    async analyzeImages(
+      req: AdapterVisionRequest,
+      signal: AbortSignal,
+    ): Promise<AdapterVisionResponse> {
+      const userParts: Array<
+        | { type: "text"; text: string }
+        | { type: "image_url"; image_url: { url: string; detail: "high" } }
+      > = [{ type: "text", text: req.userPrompt }];
+
+      for (const img of req.images) {
+        userParts.push({
+          type: "text",
+          text: `Screenshot ${img.index} of ${req.images.length} (${img.name})${img.note ? ` — Context note: ${img.note}` : ""}:`,
+        });
+        userParts.push({
+          type: "image_url",
+          image_url: {
+            url: `data:${img.mimeType};base64,${img.base64Data}`,
+            detail: "high",
+          },
+        });
+      }
+
+      let res: Response;
+      try {
+        res = await fetchFn(`${cfg.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            ...baseHeaders(),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: cfg.textModel,
+            messages: [
+              { role: "system", content: req.systemPrompt },
+              { role: "user", content: userParts },
+            ],
+            temperature: req.temperature ?? 0.3,
+            max_tokens: req.maxTokens ?? 2500,
+          }),
+          signal,
+        });
+      } catch (err) {
+        throw mapFetchException(err, signal);
+      }
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        throw mapHttpError(res, errBody, cfg.provider);
+      }
+
+      let json: {
+        model?: string;
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+        };
+      };
+      try {
+        json = (await res.json()) as typeof json;
+      } catch (err) {
+        throw new AiGatewayError("provider_error", "AI vision provider returned malformed JSON.", {
+          status: 502,
+          billedUncertain: true,
+          cause: err,
+        });
+      }
+
+      const text = json.choices?.[0]?.message?.content?.trim();
+      if (!text) {
+        throw new AiGatewayError("provider_error", "AI vision provider returned an empty response.", {
+          status: 502,
+          billedUncertain: true,
+        });
+      }
+
+      const hasReportedUsage =
+        typeof json.usage?.prompt_tokens === "number" &&
+        typeof json.usage?.completion_tokens === "number";
+
+      return {
+        text,
+        model: json.model || cfg.textModel,
+        usage: hasReportedUsage
+          ? {
+              inputTokens: json.usage!.prompt_tokens,
+              outputTokens: json.usage!.completion_tokens,
+              totalTokens:
+                json.usage!.total_tokens ??
+                json.usage!.prompt_tokens! + json.usage!.completion_tokens!,
+              usageSource: "provider_reported",
+            }
+          : {
+              inputTokens:
+                Math.ceil((req.systemPrompt.length + req.userPrompt.length) / 4) +
+                req.images.length * 1000,
+              outputTokens: Math.ceil(text.length / 4),
+              usageSource: "estimated",
+            },
       };
     },
   };

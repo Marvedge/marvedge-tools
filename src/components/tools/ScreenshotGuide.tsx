@@ -6,7 +6,6 @@ import {
   Upload,
   X,
   Copy,
-  Check,
   FileText,
   FileCode,
   Printer,
@@ -17,14 +16,12 @@ import {
   Trash2,
   Plus,
   ShieldCheck,
-  Layers,
   ArrowRight,
   ArrowLeft,
   ArrowUp,
   ArrowDown,
   Crosshair,
   Download,
-  Info,
   Edit3,
   Tag,
   Sliders,
@@ -33,37 +30,44 @@ import {
   Square,
   ArrowUpRight,
   Radio,
-  Zap,
   RotateCcw,
+  AlertTriangle,
 } from "lucide-react";
 const screen1 = "/samples/screen-1.png";
 const screen2 = "/samples/screen-2.png";
 const screen3 = "/samples/screen-3.png";
-import { runAiTool } from "@/lib/ai.functions";
+import {
+  extractDataUriParts,
+  formatGuideAsHtml,
+  formatGuideAsMarkdown,
+  formatGuideAsRichTextHtml,
+  moveScreenshotItem,
+  parseScreenshotGuideResponse,
+  prepareScreenshotUpload,
+  SCREENSHOT_GUIDE_MAX_COUNT,
+  SCREENSHOT_PRIVACY_REMINDER,
+  type GeneratedGuide,
+  type GuideFormat,
+  type GuideStep,
+  type HotspotColor,
+  type HotspotPresetColor,
+  type HotspotShape,
+  type HotspotSize,
+  type LabelPosition,
+  type LabelTheme,
+  type StepAnnotation,
+} from "@/lib/ai/screenshot-guide";
+import type { AiGatewayResult } from "@/lib/ai/types";
 
-type OutputStyle = "sop" | "help-center" | "checklist";
-
-export type HotspotPresetColor = "blue" | "red" | "green" | "amber" | "purple" | "black";
-export type HotspotColor = HotspotPresetColor | string;
-export type HotspotShape = "circle" | "box" | "arrow" | "beacon";
-export type HotspotSize = "sm" | "md" | "lg";
-export type LabelPosition = "right" | "bottom" | "top" | "left";
-export type LabelTheme = "dark" | "light" | "match";
-
-export interface StepAnnotation {
-  x: number; // percentage 0 - 100
-  y: number; // percentage 0 - 100
-  label?: string;
-  // Hotspot properties
-  color?: HotspotColor;
-  shape?: HotspotShape;
-  size?: HotspotSize;
-  pulse?: boolean;
-  // Label properties
-  labelPosition?: LabelPosition;
-  labelTheme?: LabelTheme;
-  showStepNumber?: boolean;
-}
+export type {
+  HotspotPresetColor,
+  HotspotColor,
+  HotspotShape,
+  HotspotSize,
+  LabelPosition,
+  LabelTheme,
+  StepAnnotation,
+};
 
 export const HOTSPOT_COLORS: Record<
   HotspotPresetColor,
@@ -151,29 +155,17 @@ export function resolveHotspotColor(color?: string) {
   };
 }
 
-interface GuideStep {
-  id: string;
-  stepNumber: number;
-  heading: string;
-  instruction: string;
-  imageUrl?: string;
-  annotation?: StepAnnotation;
-}
-
-interface GeneratedGuide {
-  title: string;
-  summary: string;
-  steps: GuideStep[];
-}
-
 const DEFAULT_SAMPLE_GUIDE: GeneratedGuide = {
+  format: "sop",
   title: "How to connect a custom domain",
   summary:
     "Follow this quick 3-step guide to configure DNS records, route traffic, and issue automatic SSL certificates for your custom domain.",
+  prerequisites: ["Access to your workspace domain settings and DNS provider"],
   steps: [
     {
       id: "step-1",
       stepNumber: 1,
+      screenshotIndex: 1,
       heading: "Navigate to Domain Settings",
       instruction: "Click on Settings in the left sidebar and select the Custom Domains tab.",
       imageUrl: screen1,
@@ -193,6 +185,7 @@ const DEFAULT_SAMPLE_GUIDE: GeneratedGuide = {
     {
       id: "step-2",
       stepNumber: 2,
+      screenshotIndex: 2,
       heading: "Enter CNAME and TXT verification records",
       instruction: "Copy the provided DNS records into your DNS provider (Cloudflare, GoDaddy, or Namecheap).",
       imageUrl: screen2,
@@ -212,6 +205,7 @@ const DEFAULT_SAMPLE_GUIDE: GeneratedGuide = {
     {
       id: "step-3",
       stepNumber: 3,
+      screenshotIndex: 3,
       heading: "Confirm and activate SSL certification",
       instruction: "Click Verify Domain to activate automated TLS certificate provisioning.",
       imageUrl: screen3,
@@ -229,26 +223,32 @@ const DEFAULT_SAMPLE_GUIDE: GeneratedGuide = {
       },
     },
   ],
+  verification: "Domain status shows verified with an active TLS certificate.",
 };
 
-async function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
+interface ShotItem {
+  id: string;
+  url: string;
+  name: string;
+  mimeType?: "image/png" | "image/jpeg" | "image/webp";
+  width?: number;
+  height?: number;
+  originalBytes?: number;
+  compressedBytes?: number;
+  resized?: boolean;
+  note?: string;
 }
 
 export function ScreenshotGuide() {
-  const [shots, setShots] = useState<{ id: string; url: string; name: string }[]>([
-    { id: "s1", url: screen1, name: "domain-settings.png" },
-    { id: "s2", url: screen2, name: "dns-records.png" },
-    { id: "s3", url: screen3, name: "activate-ssl.png" },
+  const [shots, setShots] = useState<ShotItem[]>([
+    { id: "s1", url: screen1, name: "domain-settings.png", mimeType: "image/png" },
+    { id: "s2", url: screen2, name: "dns-records.png", mimeType: "image/png" },
+    { id: "s3", url: screen3, name: "activate-ssl.png", mimeType: "image/png" },
   ]);
   const [goalContext, setGoalContext] = useState("How to connect a custom domain");
-  const [outputStyle, setOutputStyle] = useState<OutputStyle>("sop");
+  const [outputStyle, setOutputStyle] = useState<GuideFormat>("sop");
   const [busy, setBusy] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [guide, setGuide] = useState<GeneratedGuide>(DEFAULT_SAMPLE_GUIDE);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -258,7 +258,16 @@ export function ScreenshotGuide() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dropzoneRef = useRef<HTMLDivElement>(null);
-  const runAi = runAiTool;
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
 
   // Helper: update any property of a step's annotation
   const updateStepAnnotation = (stepIdx: number, patch: Partial<StepAnnotation>) => {
@@ -329,6 +338,65 @@ export function ScreenshotGuide() {
 
   const showToast = (msg: string) => setToastMessage(msg);
 
+  const handleFiles = async (files: FileList | File[]) => {
+    const rawFiles = Array.from(files);
+    if (!rawFiles.length) return;
+
+    setErrorMessage(null);
+    const remainingSlots = SCREENSHOT_GUIDE_MAX_COUNT - shots.length;
+    if (remainingSlots <= 0) {
+      const limitMsg = `Maximum limit of ${SCREENSHOT_GUIDE_MAX_COUNT} screenshots reached.`;
+      setErrorMessage(limitMsg);
+      showToast(limitMsg);
+      return;
+    }
+
+    const candidates = rawFiles.slice(0, remainingSlots);
+    const skippedCount = rawFiles.length - candidates.length;
+    const preparedShots: ShotItem[] = [];
+    const rejectionReasons: string[] = [];
+
+    for (let i = 0; i < candidates.length; i++) {
+      const file = candidates[i]!;
+      try {
+        const prepared = await prepareScreenshotUpload(file, `shot-${i + 1}`);
+        preparedShots.push(prepared);
+      } catch (err) {
+        rejectionReasons.push(
+          err instanceof Error ? err.message : `Failed to process "${file.name}".`,
+        );
+      }
+    }
+
+    if (preparedShots.length > 0) {
+      setShots((prev) => [...prev, ...preparedShots]);
+      const resizedCount = preparedShots.filter((s) => s.resized).length;
+      showToast(
+        resizedCount > 0
+          ? `Added ${preparedShots.length} screenshot${preparedShots.length > 1 ? "s" : ""} (resized locally for vision analysis).`
+          : `Added ${preparedShots.length} screenshot${preparedShots.length > 1 ? "s" : ""}.`,
+      );
+    }
+
+    if (rejectionReasons.length > 0 || skippedCount > 0) {
+      const parts = [...rejectionReasons];
+      if (skippedCount > 0) {
+        parts.push(
+          `Skipped ${skippedCount} extra file(s) beyond the ${SCREENSHOT_GUIDE_MAX_COUNT}-screenshot limit.`,
+        );
+      }
+      setErrorMessage(parts.join(" "));
+      if (preparedShots.length === 0) {
+        showToast(parts[0]!);
+      }
+    }
+  };
+
+  const handleFilesRef = useRef(handleFiles);
+  useEffect(() => {
+    handleFilesRef.current = handleFiles;
+  });
+
   // Clipboard Paste Support (Ctrl+V)
   useEffect(() => {
     const handlePaste = async (e: ClipboardEvent) => {
@@ -343,49 +411,28 @@ export function ScreenshotGuide() {
       }
       if (files.length > 0) {
         e.preventDefault();
-        await handleFiles(files);
-        showToast(`Pasted ${files.length} screenshot(s) from clipboard!`);
+        await handleFilesRef.current(files);
       }
     };
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, [shots]);
-
-  const handleFiles = async (files: FileList | File[]) => {
-    const fileArray = Array.from(files).filter((f) => f.type.startsWith("image/"));
-    if (!fileArray.length) {
-      showToast("Please upload valid image files (PNG, JPG, WebP).");
-      return;
-    }
-    const remainingSlots = 10 - shots.length;
-    if (remainingSlots <= 0) {
-      showToast("Maximum limit of 10 screenshots reached.");
-      return;
-    }
-
-    const filesToAdd = fileArray.slice(0, remainingSlots);
-    const newShots = await Promise.all(
-      filesToAdd.map(async (file, idx) => ({
-        id: `shot-${Date.now()}-${idx}`,
-        url: await fileToDataUrl(file),
-        name: file.name,
-      }))
-    );
-
-    setShots((prev) => [...prev, ...newShots]);
-    showToast(`Added ${newShots.length} screenshot${newShots.length > 1 ? "s" : ""}.`);
-  };
+  }, []);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
     if (e.dataTransfer.files) {
-      handleFiles(e.dataTransfer.files);
+      void handleFiles(e.dataTransfer.files);
     }
   };
 
   const removeShot = (index: number) => {
     setShots((prev) => prev.filter((_, i) => i !== index));
+    setErrorMessage(null);
+  };
+
+  const reorderShots = (fromIdx: number, toIdx: number) => {
+    setShots((prev) => moveScreenshotItem(prev, fromIdx, toIdx));
   };
 
   // Reordering thumbnails
@@ -395,12 +442,7 @@ export function ScreenshotGuide() {
 
   const handleThumbnailDrop = (dropIdx: number) => {
     if (draggedShotIdx === null || draggedShotIdx === dropIdx) return;
-    setShots((prev) => {
-      const copy = [...prev];
-      const [dragged] = copy.splice(draggedShotIdx, 1);
-      copy.splice(dropIdx, 0, dragged);
-      return copy;
-    });
+    reorderShots(draggedShotIdx, dropIdx);
     setDraggedShotIdx(null);
   };
 
@@ -499,189 +541,161 @@ export function ScreenshotGuide() {
     showToast(`Added new step after step ${stepIdx + 1}`);
   };
 
-  // Generate with AI
+  // Generate with multimodal AI vision in exact screenshot sequence
   const handleGenerate = async () => {
     if (!shots.length) {
-      showToast("Please upload at least 1 screenshot.");
+      const msg = "Please upload at least 1 screenshot.";
+      setErrorMessage(msg);
+      showToast(msg);
       return;
     }
 
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setBusy(true);
-    const styleDescriptions = {
-      sop: "SOP / Internal Documentation: clear, direct, operational steps with exact UI terms",
-      "help-center": "Help Center Article: friendly, user-facing, conversational clarity",
-      checklist: "Quick Checklist: concise, imperative action verbs and punchy checkboxes",
-    };
+    setErrorMessage(null);
 
     try {
-      const promptText = `
-Guide Goal / Context: ${goalContext || "Follow the step sequence depicted in the screenshots"}
-Output Style: ${styleDescriptions[outputStyle]}
-Screenshot Count: ${shots.length}
+      // Ensure every submitted screenshot (including sample URLs) is resized/compressed client-side before state storage and upload
+      const preparedShots: ShotItem[] = [];
+      let didResizePendingShots = false;
+      for (let i = 0; i < shots.length; i++) {
+        const shot = shots[i]!;
+        if (extractDataUriParts(shot.url, shot.mimeType) && shot.width && shot.width <= 1280 && (!shot.height || shot.height <= 1280)) {
+          preparedShots.push(shot);
+          continue;
+        }
+        const fetched = await fetch(shot.url, { signal: controller.signal });
+        if (!fetched.ok) {
+          throw new Error(`Unable to read screenshot ${i + 1} (${shot.name}) before resizing.`);
+        }
+        const blob = await fetched.blob();
+        const file = new File([blob], shot.name, { type: blob.type || shot.mimeType || "image/png" });
+        const resizedShot = await prepareScreenshotUpload(file, shot.id);
+        preparedShots.push({ ...resizedShot, id: shot.id, name: shot.name, note: shot.note });
+        didResizePendingShots = true;
+      }
 
-Generate a clear step-by-step user guide for this workflow.
-Structure your reply strictly:
-Title: [Actionable title starting with "How to..."]
-Summary: [1-sentence overview of the goal]
-Steps:
-Step 1: [Bold action verb + UI element name, e.g. "Click Export in the top-right corner"]
-Instruction: [1-2 sentences of specific instructions]
-Step 2: [Bold action verb + UI element name]
-Instruction: [1-2 sentences of specific instructions]
-(continue for each screenshot up to ${shots.length})
-`;
+      if (controller.signal.aborted || !mountedRef.current) return;
+      if (didResizePendingShots) {
+        setShots(preparedShots);
+      }
 
-      const res = await runAi({
-        data: {
+      const payloadImages = preparedShots.map((shot) => {
+        const parts = extractDataUriParts(shot.url, shot.mimeType);
+        if (!parts) {
+          throw new Error(`Screenshot "${shot.name}" must be a resized PNG, JPG, or WebP image.`);
+        }
+        return {
+          data: parts.base64Data,
+          mime: parts.mimeType,
+          name: shot.name,
+          ...(shot.note?.trim() ? { note: shot.note.trim() } : {}),
+        };
+      });
+
+      const response = await fetch("/api/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operation: "vision",
           tool: "screenshot-to-guide",
-          input: promptText,
-        },
+          format: outputStyle,
+          goal: goalContext.trim(),
+          images: payloadImages,
+        }),
+        signal: controller.signal,
       });
-      if (!res.ok) {
-        throw new Error(res.error.message);
-      }
-      const raw = res.data.text;
 
-      const titleMatch = raw.match(/Title:\s*(.*)/i);
-      const summaryMatch = raw.match(/Summary:\s*([\s\S]*?)(?=Steps:|$)/i);
+      if (controller.signal.aborted || !mountedRef.current) return;
 
-      const parsedTitle = titleMatch ? titleMatch[1].trim() : (goalContext || "How to complete this workflow");
-      const parsedSummary = summaryMatch ? summaryMatch[1].trim() : "Follow the numbered steps below to execute this process.";
-
-      const stepsRegex = /Step\s*(\d+)[:\.]\s*([^\n]+)\s*\n+(?:Instruction:\s*)?([^\n]+(?:\n[^\n]+)?)/gi;
-      const parsedSteps: GuideStep[] = [];
-      let match;
-      let count = 0;
-      while ((match = stepsRegex.exec(raw)) !== null && count < shots.length) {
-        parsedSteps.push({
-          id: `step-${count + 1}`,
-          stepNumber: count + 1,
-          heading: match[2].trim(),
-          instruction: match[3].replace(/^Instruction:\s*/i, "").trim(),
-          imageUrl: shots[count]?.url,
-          annotation: {
-            x: 50 + (count % 3) * 15,
-            y: 35 + (count % 3) * 20,
-            label: `Step ${count + 1}`,
-            color: (["blue", "amber", "green", "purple"] as HotspotColor[])[count % 4],
-            shape: "circle",
-            size: "md",
-            labelPosition: "right",
-            labelTheme: "dark",
-            pulse: true,
-            showStepNumber: true,
-          },
-        });
-        count++;
+      const rawBody = await response.text();
+      let parsedEnvelope: AiGatewayResult<{ text: string }> | null = null;
+      try {
+        const json = JSON.parse(rawBody) as AiGatewayResult<{ text: string }>;
+        if (json && typeof json === "object" && "ok" in json) {
+          parsedEnvelope = json;
+        }
+      } catch {
+        parsedEnvelope = null;
       }
 
-      if (!parsedSteps.length) {
-        shots.forEach((shot, i) => {
-          parsedSteps.push({
-            id: `step-${i + 1}`,
-            stepNumber: i + 1,
-            heading: `Click ${goalContext ? goalContext.slice(0, 25) : "Button"} to proceed`,
-            instruction: "Verify the onscreen parameters and select the highlighted element to continue.",
-            imageUrl: shot.url,
-            annotation: {
-              x: 50,
-              y: 45,
-              label: `Step ${i + 1}`,
-              color: (["blue", "amber", "green", "purple"] as HotspotColor[])[i % 4],
-              shape: "circle",
-              size: "md",
-              labelPosition: "right",
-              labelTheme: "dark",
-              pulse: true,
-              showStepNumber: true,
-            },
-          });
-        });
+      if (!parsedEnvelope) {
+        throw new Error(
+          !response.ok
+            ? `AI vision gateway returned HTTP ${response.status}. Please retry.`
+            : "Received an invalid response from the AI vision gateway.",
+        );
       }
 
-      setGuide({
-        title: parsedTitle,
-        summary: parsedSummary,
-        steps: parsedSteps,
-      });
-      showToast("Guide generated successfully!");
-    } catch {
-      // Offline fallback
-      const fallbackSteps: GuideStep[] = shots.map((shot, i) => ({
-        id: `step-${i + 1}`,
-        stepNumber: i + 1,
-        heading:
-          i === 0
-            ? "Open target dashboard"
-            : i === 1
-              ? "Configure field options"
-              : i === 2
-                ? "Confirm and save changes"
-                : `Execute step ${i + 1}`,
-        instruction:
-          outputStyle === "checklist"
-            ? `Select the verified element and ensure status turns active.`
-            : `Navigate to the designated control panel and verify that all inputs conform to requirements.`,
-        imageUrl: shot.url,
-        annotation: {
-          x: 75 - i * 15,
-          y: 30 + i * 20,
-          label: `Step ${i + 1}`,
-          color: (["blue", "amber", "green", "purple"] as HotspotColor[])[i % 4],
-          shape: "circle",
-          size: "md",
-          labelPosition: "right",
-          labelTheme: "dark",
-          pulse: true,
-          showStepNumber: true,
-        },
-      }));
+      if (!parsedEnvelope.ok) {
+        const retrySuffix = parsedEnvelope.error.retryAfter
+          ? ` (Retry after ${parsedEnvelope.error.retryAfter}s)`
+          : "";
+        throw new Error(`${parsedEnvelope.error.message}${retrySuffix}`);
+      }
 
-      setGuide({
-        title: goalContext || "How to complete this workflow",
-        summary: "This guide provides step-by-step instructions compiled from your sequenced screenshots.",
-        steps: fallbackSteps,
-      });
-      showToast("Guide generated!");
+      const nextGuide = parseScreenshotGuideResponse(
+        parsedEnvelope.data.text,
+        preparedShots.map((s) => ({ url: s.url, name: s.name, note: s.note })),
+        outputStyle,
+        goalContext,
+      );
+
+      setGuide(nextGuide);
+      showToast(
+        `${outputStyle === "sop" ? "SOP" : "Tutorial"} guide generated across ${preparedShots.length} screenshot${preparedShots.length > 1 ? "s" : ""}!`,
+      );
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Unable to analyze screenshots right now. Please try again.";
+      setErrorMessage(message);
+      showToast(message);
     } finally {
-      setBusy(false);
+      if (mountedRef.current && !controller.signal.aborted) {
+        setBusy(false);
+      }
     }
   };
 
-  // EXPORT 1: COPY AS MARKDOWN
-  const exportCopyMarkdown = () => {
-    const text = `# ${guide.title}\n\n${guide.summary}\n\n` +
-      guide.steps
-        .map((s) => {
-          const pinInfo = s.annotation?.label ? ` *(Target: ${s.annotation.label})*` : "";
-          return `### ${s.stepNumber}. ${s.heading}${pinInfo}\n${s.instruction}\n`;
-        })
-        .join("\n");
-    navigator.clipboard.writeText(text);
-    showToast("Copied Markdown for Notion, GitHub & Confluence!");
+  // EXPORT 1: COPY AS MARKDOWN (SOP or Tutorial format)
+  const exportCopyMarkdown = (targetFormat: GuideFormat = outputStyle) => {
+    const text = formatGuideAsMarkdown(guide, targetFormat);
+    void navigator.clipboard?.writeText(text);
+    showToast(`Copied ${targetFormat === "sop" ? "SOP" : "Tutorial"} Markdown!`);
+  };
+
+  // EXPORT 1B: DOWNLOAD .MD FILE (SOP or Tutorial format)
+  const exportDownloadMarkdown = (targetFormat: GuideFormat = outputStyle) => {
+    const md = formatGuideAsMarkdown(guide, targetFormat);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const slug = guide.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40) || "guide";
+    a.download = `${slug}-${targetFormat}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`Downloaded ${targetFormat === "sop" ? "SOP" : "Tutorial"} Markdown (.md)!`);
   };
 
   // EXPORT 2: COPY RICH TEXT (HTML with styling for Google Docs / Word)
-  const exportCopyRichText = async () => {
-    const html = `
-      <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e1e1e;">
-        <h1 style="color: #0f172a; font-size: 24px; border-bottom: 2px solid #2563eb; padding-bottom: 8px;">${guide.title}</h1>
-        <p style="font-size: 15px; color: #475569; font-style: italic; background: #f8fafc; padding: 10px; border-left: 4px solid #2563eb;">${guide.summary}</p>
-        ${guide.steps
-        .map(
-          (s) => `
-          <div style="margin-top: 24px; margin-bottom: 16px;">
-            <h2 style="color: #1e40af; font-size: 18px;">Step ${s.stepNumber}: ${s.heading}</h2>
-            <p style="font-size: 14px; color: #334155;">${s.instruction}</p>
-            ${s.annotation?.label ? `<div style="margin-top: 6px;"><span style="font-size: 12px; font-weight: bold; color: #2563eb; background: #eff6ff; display: inline-block; padding: 3px 8px; border-radius: 4px; border: 1px solid #bfdbfe;">Action: ${s.annotation.label}</span></div>` : ""}
-          </div>
-        `
-        )
-        .join("")}
-      </div>
-    `;
-    const plainText = `# ${guide.title}\n\n${guide.summary}\n\n` +
-      guide.steps.map((s) => `Step ${s.stepNumber}: ${s.heading}${s.annotation?.label ? ` [${s.annotation.label}]` : ""}\n${s.instruction}\n`).join("\n");
+  const exportCopyRichText = async (targetFormat: GuideFormat = outputStyle) => {
+    const html = formatGuideAsRichTextHtml(guide, targetFormat);
+    const plainText = formatGuideAsMarkdown(guide, targetFormat);
 
     try {
       const blobHtml = new Blob([html], { type: "text/html" });
@@ -694,59 +708,25 @@ Instruction: [1-2 sentences of specific instructions]
       ]);
       showToast("Copied Rich Text! Ready to paste into Google Docs or Word.");
     } catch {
-      navigator.clipboard.writeText(plainText);
+      void navigator.clipboard?.writeText(plainText);
       showToast("Copied text to clipboard!");
     }
   };
 
-  // EXPORT 3: DOWNLOAD PDF / HTML
-  const exportDownloadHtml = () => {
-    const fullHtml = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>${guide.title}</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.6; max-width: 800px; margin: 40px auto; padding: 0 20px; color: #111; }
-    h1 { font-size: 28px; margin-bottom: 8px; color: #000; }
-    .summary { font-size: 16px; color: #4b5563; margin-bottom: 32px; border-left: 3px solid #2563eb; padding-left: 12px; }
-    .step { margin-bottom: 40px; border: 1px solid #e5e7eb; border-radius: 12px; padding: 20px; }
-    .step-header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-    .step-badge { background: #2563eb; color: #fff; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13px; }
-    .step-title { font-size: 18px; font-weight: 700; margin: 0; }
-    .step-instruction { font-size: 15px; color: #374151; margin-bottom: 16px; }
-    img { max-width: 100%; border-radius: 8px; border: 1px solid #d1d5db; }
-  </style>
-</head>
-<body>
-  <h1>${guide.title}</h1>
-  <p class="summary">${guide.summary}</p>
-  ${guide.steps
-        .map(
-          (s) => `
-    <div class="step">
-      <div class="step-header">
-        <div class="step-badge">${s.stepNumber}</div>
-        <h2 class="step-title">${s.heading}</h2>
-      </div>
-      <p class="step-instruction">${s.instruction}</p>
-      ${s.imageUrl ? `<img src="${s.imageUrl}" alt="Step ${s.stepNumber}">` : ""}
-    </div>
-  `
-        )
-        .join("")}
-</body>
-</html>`;
+  // EXPORT 3: DOWNLOAD STANDALONE HTML (SOP or Tutorial format)
+  const exportDownloadHtml = (targetFormat: GuideFormat = outputStyle) => {
+    const fullHtml = formatGuideAsHtml(guide, targetFormat);
     const blob = new Blob([fullHtml], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${guide.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 45)}.html`;
+    const slug = guide.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40) || "guide";
+    a.download = `${slug}-${targetFormat}.html`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    showToast("Downloaded standalone HTML guide!");
+    showToast(`Downloaded ${targetFormat === "sop" ? "SOP" : "Tutorial"} HTML guide!`);
   };
 
   const exportPrintPdf = () => {
@@ -771,7 +751,10 @@ Instruction: [1-2 sentences of specific instructions]
         accept="image/png,image/jpeg,image/webp"
         className="hidden"
         onChange={(e) => {
-          if (e.target.files) handleFiles(e.target.files);
+          if (e.target.files) {
+            void handleFiles(e.target.files);
+            e.target.value = "";
+          }
         }}
       />
 
@@ -815,11 +798,11 @@ Instruction: [1-2 sentences of specific instructions]
             {/* Header + Privacy Badge */}
             <div className="flex items-center justify-between mb-3">
               <label className="text-xs font-bold text-[#1A1917] uppercase tracking-wider">
-                Screenshots ({shots.length}/10)
+                Screenshots ({shots.length}/{SCREENSHOT_GUIDE_MAX_COUNT})
               </label>
               <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
                 <ShieldCheck className="h-3 w-3" />
-                <span>Processed temporarily & never stored</span>
+                <span>Never stored · Resized ≤1280px</span>
               </div>
             </div>
 
@@ -858,16 +841,46 @@ Instruction: [1-2 sentences of specific instructions]
               </p>
             </div>
 
+            {/* Privacy Reminder (Private data + No persistent storage) */}
+            <div
+              role="note"
+              className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-950"
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>{SCREENSHOT_PRIVACY_REMINDER}</span>
+            </div>
+
+            {/* Error Alert */}
+            {errorMessage && (
+              <div
+                role="alert"
+                className="mt-3 flex items-start justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900"
+              >
+                <span>{errorMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => setErrorMessage(null)}
+                  className="shrink-0 text-rose-700 hover:text-rose-950"
+                  aria-label="Dismiss error"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Sortable Thumbnail Strip */}
             {shots.length > 0 && (
               <div className="mt-4">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[11px] font-semibold text-[#78716C]">
-                    Drag to reorder sequence:
+                    Drag or use arrows to reorder sequence:
                   </span>
                   <button
                     type="button"
-                    onClick={() => setShots([])}
+                    onClick={() => {
+                      setShots([]);
+                      setErrorMessage(null);
+                    }}
                     className="text-[11px] text-red-600 hover:underline"
                   >
                     Clear all
@@ -883,22 +896,47 @@ Instruction: [1-2 sentences of specific instructions]
                       onDrop={() => handleThumbnailDrop(idx)}
                       className={`group relative aspect-video cursor-grab overflow-hidden rounded-xl border bg-black shadow-xs transition active:cursor-grabbing ${draggedShotIdx === idx ? "opacity-40 border-blue-500" : "border-[#D6CCB5]"
                         }`}
-                      title="Drag to reorder"
+                      title={`${shot.name} — Drag or use arrows to reorder`}
                     >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={shot.url}
-                        alt={`Step ${idx + 1}`}
+                        alt={`Step ${idx + 1}: ${shot.name}`}
                         className="h-full w-full object-cover"
                       />
                       {/* Step Number Badge */}
                       <span className="absolute bottom-1 left-1 flex h-4 w-4 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white shadow-xs">
                         {idx + 1}
                       </span>
+                      {/* Reorder Controls */}
+                      <div className="absolute bottom-1 right-1 flex items-center gap-0.5 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => reorderShots(idx, idx - 1)}
+                          aria-label={`Move screenshot ${idx + 1} earlier`}
+                          title="Move earlier"
+                          className="flex h-4 w-4 items-center justify-center rounded bg-black/80 text-white disabled:opacity-30"
+                        >
+                          <ChevronLeft className="h-2.5 w-2.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === shots.length - 1}
+                          onClick={() => reorderShots(idx, idx + 1)}
+                          aria-label={`Move screenshot ${idx + 1} later`}
+                          title="Move later"
+                          className="flex h-4 w-4 items-center justify-center rounded bg-black/80 text-white disabled:opacity-30"
+                        >
+                          <ChevronRight className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
                       {/* Remove Button */}
                       <button
                         type="button"
                         onClick={() => removeShot(idx)}
-                        className="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/75 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                        aria-label={`Remove screenshot ${idx + 1}`}
+                        className="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/75 text-white opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
                         title="Remove screenshot"
                       >
                         <X className="h-2.5 w-2.5" />
@@ -923,16 +961,20 @@ Instruction: [1-2 sentences of specific instructions]
               />
             </div>
 
-            {/* Output Style Pills (Apple Segmented Control) */}
+            {/* Output Format Pills (SOP & Tutorial) */}
             <div className="mt-5">
               <label className="block text-xs font-bold text-[#1A1917] mb-2 uppercase tracking-wider">
-                Output Style
+                Output Format
               </label>
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#EFECE6]/85 border border-[#DDD7CC] shadow-inner">
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#EFECE6]/85 border border-[#DDD7CC] shadow-inner">
                 {/* SOP */}
                 <button
                   type="button"
-                  onClick={() => setOutputStyle("sop")}
+                  aria-pressed={outputStyle === "sop"}
+                  onClick={() => {
+                    setOutputStyle("sop");
+                    setGuide((prev) => ({ ...prev, format: "sop" }));
+                  }}
                   className={`flex flex-col items-center justify-center rounded-xl py-2.5 px-2 text-center transition-all duration-150 active:scale-[0.97] ${
                     outputStyle === "sop"
                       ? "bg-white text-[#1A1917] shadow-[0_2px_8px_rgba(0,0,0,0.06),0_1px_2px_rgba(0,0,0,0.04),inset_0_1px_0.5px_rgba(255,255,255,0.95)] border border-black/[0.04]"
@@ -944,45 +986,30 @@ Instruction: [1-2 sentences of specific instructions]
                     <span className="text-xs font-semibold tracking-tight">SOP / Doc</span>
                   </div>
                   <span className={`text-[10px] mt-0.5 transition-colors ${outputStyle === "sop" ? "text-[#78716C] font-medium" : "text-[#9E988D]"}`}>
-                    Direct steps
+                    Operational procedure
                   </span>
                 </button>
 
-                {/* Help Center */}
+                {/* Tutorial */}
                 <button
                   type="button"
-                  onClick={() => setOutputStyle("help-center")}
+                  aria-pressed={outputStyle === "tutorial"}
+                  onClick={() => {
+                    setOutputStyle("tutorial");
+                    setGuide((prev) => ({ ...prev, format: "tutorial" }));
+                  }}
                   className={`flex flex-col items-center justify-center rounded-xl py-2.5 px-2 text-center transition-all duration-150 active:scale-[0.97] ${
-                    outputStyle === "help-center"
+                    outputStyle === "tutorial"
                       ? "bg-white text-[#1A1917] shadow-[0_2px_8px_rgba(0,0,0,0.06),0_1px_2px_rgba(0,0,0,0.04),inset_0_1px_0.5px_rgba(255,255,255,0.95)] border border-black/[0.04]"
                       : "text-[#57534E] hover:text-[#1A1917] hover:bg-white/50 border border-transparent"
                   }`}
                 >
                   <div className="flex items-center justify-center gap-1.5">
-                    <BookOpen className={`h-3.5 w-3.5 transition-colors ${outputStyle === "help-center" ? "text-blue-600" : "text-[#78716C]"}`} />
-                    <span className="text-xs font-semibold tracking-tight">Help Article</span>
+                    <BookOpen className={`h-3.5 w-3.5 transition-colors ${outputStyle === "tutorial" ? "text-blue-600" : "text-[#78716C]"}`} />
+                    <span className="text-xs font-semibold tracking-tight">Tutorial</span>
                   </div>
-                  <span className={`text-[10px] mt-0.5 transition-colors ${outputStyle === "help-center" ? "text-[#78716C] font-medium" : "text-[#9E988D]"}`}>
-                    User-facing
-                  </span>
-                </button>
-
-                {/* Checklist */}
-                <button
-                  type="button"
-                  onClick={() => setOutputStyle("checklist")}
-                  className={`flex flex-col items-center justify-center rounded-xl py-2.5 px-2 text-center transition-all duration-150 active:scale-[0.97] ${
-                    outputStyle === "checklist"
-                      ? "bg-white text-[#1A1917] shadow-[0_2px_8px_rgba(0,0,0,0.06),0_1px_2px_rgba(0,0,0,0.04),inset_0_1px_0.5px_rgba(255,255,255,0.95)] border border-black/[0.04]"
-                      : "text-[#57534E] hover:text-[#1A1917] hover:bg-white/50 border border-transparent"
-                  }`}
-                >
-                  <div className="flex items-center justify-center gap-1.5">
-                    <CheckCircle2 className={`h-3.5 w-3.5 transition-colors ${outputStyle === "checklist" ? "text-blue-600" : "text-[#78716C]"}`} />
-                    <span className="text-xs font-semibold tracking-tight">Checklist</span>
-                  </div>
-                  <span className={`text-[10px] mt-0.5 transition-colors ${outputStyle === "checklist" ? "text-[#78716C] font-medium" : "text-[#9E988D]"}`}>
-                    Quick actions
+                  <span className={`text-[10px] mt-0.5 transition-colors ${outputStyle === "tutorial" ? "text-[#78716C] font-medium" : "text-[#9E988D]"}`}>
+                    Guided walkthrough
                   </span>
                 </button>
               </div>
@@ -1003,12 +1030,14 @@ Instruction: [1-2 sentences of specific instructions]
               <button
                 type="button"
                 onClick={() => {
+                  setErrorMessage(null);
+                  setOutputStyle("sop");
                   setGoalContext("How to connect a custom domain");
                   setGuide(DEFAULT_SAMPLE_GUIDE);
                   setShots([
-                    { id: "s1", url: screen1, name: "domain-settings.png" },
-                    { id: "s2", url: screen2, name: "dns-records.png" },
-                    { id: "s3", url: screen3, name: "activate-ssl.png" },
+                    { id: "s1", url: screen1, name: "domain-settings.png", mimeType: "image/png" },
+                    { id: "s2", url: screen2, name: "dns-records.png", mimeType: "image/png" },
+                    { id: "s3", url: screen3, name: "activate-ssl.png", mimeType: "image/png" },
                   ]);
                   showToast("Loaded instant 3-step domain sample guide!");
                 }}
@@ -1049,9 +1078,9 @@ Instruction: [1-2 sentences of specific instructions]
 
                 <button
                   type="button"
-                  onClick={exportCopyMarkdown}
+                  onClick={() => exportCopyMarkdown(outputStyle)}
                   className="flex items-center gap-1.5 rounded-lg border border-[#D6CCB5] bg-white px-3 py-1.5 text-xs font-semibold text-[#1A1917] hover:border-[#000000] hover:bg-[#FAF7F0] transition active:scale-95 shadow-xs"
-                  title="Copy as Markdown for Notion, GitHub, Confluence"
+                  title="Copy SOP or Tutorial as Markdown"
                 >
                   <FileCode className="h-3.5 w-3.5 text-blue-600" />
                   <span>Copy Markdown</span>
@@ -1059,7 +1088,17 @@ Instruction: [1-2 sentences of specific instructions]
 
                 <button
                   type="button"
-                  onClick={exportCopyRichText}
+                  onClick={() => exportDownloadMarkdown(outputStyle)}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#D6CCB5] bg-white px-3 py-1.5 text-xs font-semibold text-[#1A1917] hover:border-[#000000] hover:bg-[#FAF7F0] transition active:scale-95 shadow-xs"
+                  title="Download Markdown (.md)"
+                >
+                  <Download className="h-3.5 w-3.5 text-blue-600" />
+                  <span>.md</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void exportCopyRichText(outputStyle)}
                   className="flex items-center gap-1.5 rounded-lg border border-[#D6CCB5] bg-white px-3 py-1.5 text-xs font-semibold text-[#1A1917] hover:border-[#000000] hover:bg-[#FAF7F0] transition active:scale-95 shadow-xs"
                   title="Copy Rich Text for Google Docs, Word"
                 >
@@ -1069,9 +1108,9 @@ Instruction: [1-2 sentences of specific instructions]
 
                 <button
                   type="button"
-                  onClick={exportDownloadHtml}
+                  onClick={() => exportDownloadHtml(outputStyle)}
                   className="flex items-center gap-1.5 rounded-lg border border-[#D6CCB5] bg-white px-3 py-1.5 text-xs font-semibold text-[#1A1917] hover:border-[#000000] hover:bg-[#FAF7F0] transition active:scale-95 shadow-xs"
-                  title="Download HTML file"
+                  title="Download SOP or Tutorial standalone HTML"
                 >
                   <Download className="h-3.5 w-3.5 text-purple-600" />
                   <span>HTML</span>
@@ -1112,6 +1151,19 @@ Instruction: [1-2 sentences of specific instructions]
                 />
                 <Edit3 className="h-3.5 w-3.5 text-[#78716C] absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
               </div>
+
+              {guide.prerequisites && guide.prerequisites.length > 0 && (
+                <div className="rounded-xl border border-[#D6CCB5]/80 bg-[#FAF7F0]/60 px-4 py-2.5 text-xs text-[#4A4740]">
+                  <span className="font-bold text-[#1A1917] uppercase tracking-wider text-[10px] block mb-1">
+                    {outputStyle === "sop" ? "Prerequisites" : "Before You Start"}
+                  </span>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {guide.prerequisites.map((req, rIdx) => (
+                      <li key={rIdx}>{req}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
 
             {/* Numbered Step Cards */}
@@ -1190,6 +1242,7 @@ Instruction: [1-2 sentences of specific instructions]
                           }`}
                         title="Click or drag freely anywhere to position the highlight pin"
                       >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={step.imageUrl}
                           alt={step.heading}
@@ -1736,6 +1789,16 @@ Instruction: [1-2 sentences of specific instructions]
                 </div>
               ))}
             </div>
+
+            {/* Verification Check */}
+            {guide.verification && (
+              <div className="rounded-2xl border border-[#D6CCB5]/80 bg-[#FAF7F0]/70 px-4 py-3 text-xs text-[#1A1917]">
+                <span className="font-bold uppercase tracking-wider text-[10px] text-[#537190] block mb-0.5">
+                  {outputStyle === "sop" ? "Verification Check" : "Wrap-Up Check"}
+                </span>
+                <span>{guide.verification}</span>
+              </div>
+            )}
 
             {/* Bottom Add Step Button */}
             <div className="pt-2 text-center print:hidden">

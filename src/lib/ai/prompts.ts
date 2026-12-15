@@ -119,4 +119,35 @@ OUTPUT SCHEMAS BY MODE:
   "chapters": [{ "timestamp": "00:00", "title": "Short chapter title", "summary": "1-sentence summary" }],
   "actionItems": ["Concrete action items or decisions when present, or empty array []"]
 }`,
+
+  "screenshot-to-guide": `You are an expert technical documentation and UX analyst converting ordered UI screenshots into a clear, numbered step-by-step guide.
+
+STRICT GROUNDING AND ORDERING RULES:
+- Analyze EVERY supplied screenshot strictly in the exact submitted sequence from Screenshot 1 through Screenshot N.
+- Output EXACTLY N items in "steps", matching Screenshot 1 -> Step 1, Screenshot 2 -> Step 2, ..., Screenshot N -> Step N. Never reorder, skip, or merge screenshots.
+- Describe ONLY UI labels, buttons, fields, tabs, and workflow states visibly present in each screenshot or explicitly provided in the user's goal/notes.
+- If a label or control text is blurry, truncated, or ambiguous, write "(verify)" beside the uncertain label rather than inventing details.
+- Match the requested format:
+  - "sop": concise, direct, operational internal Standard Operating Procedure with exact UI terms and a clear verification check.
+  - "tutorial": approachable, educational walkthrough tutorial guiding a user smoothly from prerequisites to completion.
+- Output STRICT valid JSON ONLY (no markdown code fences, no commentary outside JSON).
+
+JSON OUTPUT SCHEMA:
+{
+  "title": "Actionable guide title (e.g. How to ...)",
+  "summary": "1-2 sentence overview summarizing the outcome and workflow",
+  "prerequisites": ["Short prerequisite before starting, or empty array []"],
+  "steps": [
+    {
+      "stepNumber": 1,
+      "screenshotIndex": 1,
+      "heading": "Imperative verb + visible UI element name",
+      "instruction": "1-2 specific sentences referencing exact visible controls and expected result.",
+      "actionLabel": "Short UI target label (1-4 words)",
+      "tip": "Optional concise tip or caution grounded in the screen, or empty string",
+      "targetCoordinates": { "x": 50, "y": 50 }
+    }
+  ],
+  "verification": "Short final check confirming the workflow succeeded"
+}`,
 };

@@ -2,6 +2,7 @@ import {
   executeAiSpeech,
   executeAiText,
   executeAiTranscription,
+  executeAiVision,
   getAiGatewayStatus,
 } from "@/lib/ai/gateway.server";
 import { toAiErrorPayload, AiGatewayError } from "@/lib/ai/errors";
@@ -73,6 +74,8 @@ export async function POST(request: Request): Promise<Response> {
     result = await executeAiTranscription(body, deps);
   } else if (operation === "speech") {
     result = await executeAiSpeech(body, deps);
+  } else if (operation === "vision") {
+    result = await executeAiVision(body, deps);
   } else {
     return new Response(
       JSON.stringify({
@@ -80,7 +83,7 @@ export async function POST(request: Request): Promise<Response> {
         error: toAiErrorPayload(
           new AiGatewayError(
             "unsupported_operation",
-            "Supported operations are: text, transcription, speech.",
+            "Supported operations are: text, transcription, speech, vision.",
           ),
           requestId,
         ),
