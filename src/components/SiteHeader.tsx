@@ -8,19 +8,8 @@ import { tools, MARVEDGE_URL } from "@/lib/tools";
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] focus-visible:ring-offset-2 focus-visible:ring-offset-[#E8DFCA]";
 
-const SIX_FREE_UTILITY_SLUGS = new Set([
-  "qr-code-generator",
-  "video-aspect-ratio",
-  "video-compressor",
-  "favicon-generator",
-  "mp4-to-gif",
-  "gif-compressor",
-]);
-
 function ToolDropdownContent({ onPick }: { onPick?: () => void }) {
-  const utilities = tools.filter(
-    (t) => t.category === "Free utility" && SIX_FREE_UTILITY_SLUGS.has(t.slug),
-  );
+  const utilities = tools.filter((t) => t.category === "Free utility");
   const aiTools = tools.filter((t) => t.category === "AI tool");
 
   return (
