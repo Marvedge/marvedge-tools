@@ -133,15 +133,38 @@ export type ParseSummaryResult<T> =
 const SRT_TIMECODE_LINE_RE =
   /^(\d{1,2}:[0-5]\d:[0-5]\d(?:[.,]\d{1,3})?|\d{1,2}:[0-5]\d(?:[.,]\d{1,3})?)\s*-->\s*(\d{1,2}:[0-5]\d:[0-5]\d(?:[.,]\d{1,3})?|\d{1,2}:[0-5]\d(?:[.,]\d{1,3})?)(?:[^\S\r\n].*)?$/;
 
-const INLINE_TIMESTAMP_RE =
-  /(?:^|[\s[(])(\d{1,2}:[0-5]\d:[0-5]\d|\d{1,3}:[0-5]\d)(?:[.,]\d{1,3})?(?=$|[\s\])\-–—:,;])/g;
+/**
+ * Matches a line-leading transcript timecode anchor:
+ * - `[00:30] Intro`, `(01:02:15) Intro`, `00:30 Intro`, `- 00:30 Intro`
+ * - Supports optional fractional milliseconds and trailing punctuation (`.`, `,`, `!`, `?`, `:`, `;`, `-`, `–`, `—`)
+ *   while excluding trailing punctuation from the captured timestamp token.
+ */
+const LINE_TIMESTAMP_ANCHOR_RE =
+  /^\s*(?:[-*•]\s+)?(?:\[\s*(\d{1,2}:[0-5]\d:[0-5]\d|\d{1,3}:[0-5]\d)(?:[.,]\d{1,3})?\s*\]|\(\s*(\d{1,2}:[0-5]\d:[0-5]\d|\d{1,3}:[0-5]\d)(?:[.,]\d{1,3})?\s*\)|(\d{1,2}:[0-5]\d:[0-5]\d|\d{1,3}:[0-5]\d)(?:[.,]\d{1,3})?)(?=$|\s|[\-–—]|(?:[.,!?;:]+(?=$|\s)))/;
 
 /**
- * Parses `MM:SS` or `HH:MM:SS` strings (with optional fractional ms) into whole non-negative seconds.
+ * Matches explicitly bracketed `[MM:SS]` or `[HH:MM:SS]` timecode anchors appearing inline
+ * (e.g. collapsed single-line caption exports) without matching spoken clock times in prose.
+ */
+const INLINE_TIMESTAMP_RE =
+  /\[\s*(\d{1,2}:[0-5]\d:[0-5]\d|\d{1,3}:[0-5]\d)(?:[.,]\d{1,3})?\s*\](?=$|\s|[\-–—]|(?:[.,!?;:]+(?=$|\s)))/g;
+
+const CLOCK_MERIDIEM_OR_TZ_SUFFIX_RE =
+  /^\s*(?:a\.?m\.?|p\.?m\.?|utc|gmt|est|edt|cst|cdt|mst|mdt|pst|pdt|ist|cet|cest|bst|jst|aest)\b/i;
+
+const WRAPPED_CLOCK_PREPOSITION_LINE_RE =
+  /\b(?:at|by|from|to|until|till|around|before|after|between|about)\s*$/i;
+
+/**
+ * Parses `MM:SS` or `HH:MM:SS` strings (with optional brackets, fractional ms, or trailing sentence punctuation)
+ * into whole non-negative seconds.
  */
 export function parseTimestampSeconds(rawToken: string): number | null {
   if (typeof rawToken !== "string") return null;
-  const cleaned = rawToken.trim().replace(/^[\[("']+|[)\]"']+$/g, "");
+  const trimmed = rawToken.trim();
+  if (!trimmed) return null;
+  const cleaned = trimmed.replace(/^[\[("']+/, "").replace(/[)\]"'.,!?;:]+$/, "");
+  if (!cleaned) return null;
   const withoutMs = cleaned.replace(/[.,]\d{1,3}$/, "");
   const parts = withoutMs.split(":");
   if (parts.length !== 2 && parts.length !== 3) {
@@ -272,7 +295,8 @@ export function normalizeImportedTextContent(rawContent: string, filename: strin
 }
 
 /**
- * Extracts verified timestamps directly present in transcript text without guessing or interpolation.
+ * Extracts verified timestamps directly present as structural timecode anchors in transcript text
+ * without guessing, interpolation, or misclassifying natural-language clock references in prose.
  */
 export function extractSourceTimestamps(transcript: string): ExtractedTimestamp[] {
   const normalized = normalizeTranscriptText(transcript);
@@ -280,20 +304,56 @@ export function extractSourceTimestamps(transcript: string): ExtractedTimestamp[
 
   const lines = normalized.split("\n");
   const found: ExtractedTimestamp[] = [];
+  let prevLineHadTimestamp = false;
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx]!;
     // Skip URLs so path/port segments aren't misread as timestamps
-    if (/^https?:\/\//i.test(line.trim())) continue;
+    if (/^https?:\/\//i.test(line.trim())) {
+      prevLineHadTimestamp = false;
+      continue;
+    }
 
-    INLINE_TIMESTAMP_RE.lastIndex = 0;
+    let lineHadTimestamp = false;
+    let scanOffset = 0;
+    const lineMatch = line.match(LINE_TIMESTAMP_ANCHOR_RE);
+    if (lineMatch) {
+      const token = lineMatch[1] ?? lineMatch[2] ?? lineMatch[3];
+      const isBareUnbracketed = Boolean(lineMatch[3]);
+      const prevLine = lineIdx > 0 ? lines[lineIdx - 1]!.trim() : "";
+      const isWrappedClockProse =
+        isBareUnbracketed &&
+        !prevLineHadTimestamp &&
+        prevLine.length > 0 &&
+        WRAPPED_CLOCK_PREPOSITION_LINE_RE.test(prevLine);
+      const afterAnchor = line.slice(lineMatch[0].length);
+      const hasClockSuffix = CLOCK_MERIDIEM_OR_TZ_SUFFIX_RE.test(afterAnchor);
+
+      if (token && !isWrappedClockProse && !hasClockSuffix) {
+        const seconds = parseTimestampSeconds(token);
+        if (seconds !== null) {
+          found.push({
+            seconds,
+            raw: token,
+            normalized: formatTimestampLabel(seconds),
+            lineIndex: lineIdx,
+          });
+          lineHadTimestamp = true;
+        }
+      }
+      scanOffset = lineMatch[0].length;
+    }
+
+    INLINE_TIMESTAMP_RE.lastIndex = scanOffset;
     let match: RegExpExecArray | null;
     while ((match = INLINE_TIMESTAMP_RE.exec(line)) !== null) {
       const token = match[1];
       if (!token) continue;
-      // Guard against inside-URL matches
+      // Guard against inside-URL matches and clock meridiem/timezone suffixes
       const prefix = line.slice(0, match.index);
       if (/https?:\/\/\S*$/i.test(prefix)) continue;
+      const afterInline = line.slice(match.index + match[0].length);
+      if (CLOCK_MERIDIEM_OR_TZ_SUFFIX_RE.test(afterInline)) continue;
 
       const seconds = parseTimestampSeconds(token);
       if (seconds === null) continue;
@@ -303,7 +363,10 @@ export function extractSourceTimestamps(transcript: string): ExtractedTimestamp[
         normalized: formatTimestampLabel(seconds),
         lineIndex: lineIdx,
       });
+      lineHadTimestamp = true;
     }
+
+    prevLineHadTimestamp = lineHadTimestamp;
   }
 
   return found;
@@ -312,7 +375,8 @@ export function extractSourceTimestamps(transcript: string): ExtractedTimestamp[
 /**
  * Serializes AI gateway transcription output into editable transcript text.
  * Only attaches `[MM:SS]` anchors when `timingSource === "provider"` and genuine segments exist.
- * When `timingSource === "estimated"` or segments are missing, returns untimed plain text cleanly.
+ * When `timingSource === "estimated"` or segments are missing, returns untimed plain text cleanly
+ * and never reports estimated/spoken text as having verified source timestamps.
  */
 export function formatTranscriptionToTranscript(params: {
   text: string;
@@ -359,11 +423,10 @@ export function formatTranscriptionToTranscript(params: {
     }
   }
 
-  const parsedTimestamps = extractSourceTimestamps(cleanFallback);
   return {
     transcript: cleanFallback,
     timingSource: "estimated",
-    hasVerifiedTimestamps: parsedTimestamps.length > 0,
+    hasVerifiedTimestamps: false,
     segmentCount: 0,
   };
 }
@@ -814,15 +877,91 @@ function groundChaptersAgainstTimestamps(
   return { chapters: accepted, droppedCount };
 }
 
+const TLDR_TERMINAL_PUNCT_RE = /[.!?।。！？]/;
+const TLDR_CLOSING_WRAPPER_RE = /["')\]”’]/;
+const TLDR_NON_TERMINAL_ABBR_RE =
+  /(?:^|[\s([{"'“‘])(?:e\.g|i\.e|vs|v|mr|mrs|ms|dr|prof|sr|jr|st|no|fig|approx)$/i;
+const TLDR_CONTEXTUAL_ETC_RE = /(?:^|[\s([{"'“‘])etc$/i;
+
 /**
- * Enforces an explicit 2-sentence maximum / concise structure on TL;DR output.
+ * Enforces an explicit 2-sentence maximum / concise structure on TL;DR output
+ * without splitting inside decimal numbers (e.g. `98.5%`), version identifiers (e.g. `1.2.3`),
+ * or common abbreviations.
  */
 export function normalizeTwoSentenceTldr(rawTldr: string): string {
+  if (typeof rawTldr !== "string") return "";
   const cleaned = rawTldr.replace(/\s+/g, " ").trim();
-  if (!cleaned) return "";
-  const sentences = cleaned.match(/[^.!?]+(?:[.!?]+|$)/g)?.map((s) => s.trim()).filter(Boolean) ?? [
-    cleaned,
-  ];
+  if (!cleaned || !/[\p{L}\p{N}]/u.test(cleaned)) return "";
+
+  const sentences: string[] = [];
+  let sentenceStart = 0;
+  let i = 0;
+
+  while (i < cleaned.length) {
+    const ch = cleaned[i]!;
+    if (!TLDR_TERMINAL_PUNCT_RE.test(ch)) {
+      i++;
+      continue;
+    }
+
+    let punctEnd = i + 1;
+    while (punctEnd < cleaned.length && TLDR_TERMINAL_PUNCT_RE.test(cleaned[punctEnd]!)) {
+      punctEnd++;
+    }
+
+    let closeEnd = punctEnd;
+    while (closeEnd < cleaned.length && TLDR_CLOSING_WRAPPER_RE.test(cleaned[closeEnd]!)) {
+      closeEnd++;
+    }
+
+    const atEnd = closeEnd >= cleaned.length;
+    const followedBySpace = !atEnd && /\s/.test(cleaned[closeEnd]!);
+
+    if (!atEnd && !followedBySpace) {
+      // Mid-token period such as `98.5%`, `1.2.3`, `v2.0.1-rc.1`, or `nextjs.org`
+      i = closeEnd;
+      continue;
+    }
+
+    if (!atEnd && ch === "." && punctEnd === i + 1) {
+      const beforeDot = cleaned.slice(sentenceStart, i);
+      if (TLDR_NON_TERMINAL_ABBR_RE.test(beforeDot)) {
+        i = closeEnd;
+        continue;
+      }
+      if (TLDR_CONTEXTUAL_ETC_RE.test(beforeDot)) {
+        let nextIdx = closeEnd;
+        while (nextIdx < cleaned.length && /\s/.test(cleaned[nextIdx]!)) {
+          nextIdx++;
+        }
+        const nextChar = nextIdx < cleaned.length ? cleaned[nextIdx]! : "";
+        if (nextChar && !/\p{Lu}/u.test(nextChar)) {
+          i = closeEnd;
+          continue;
+        }
+      }
+    }
+
+    const segment = cleaned.slice(sentenceStart, closeEnd).trim();
+    if (segment && /[\p{L}\p{N}]/u.test(segment)) {
+      sentences.push(segment);
+      if (sentences.length >= 2) {
+        return sentences.join(" ");
+      }
+    }
+
+    sentenceStart = closeEnd;
+    while (sentenceStart < cleaned.length && /\s/.test(cleaned[sentenceStart]!)) {
+      sentenceStart++;
+    }
+    i = sentenceStart;
+  }
+
+  const trailing = cleaned.slice(sentenceStart).trim();
+  if (trailing && /[\p{L}\p{N}]/u.test(trailing) && sentences.length < 2) {
+    sentences.push(trailing);
+  }
+
   return sentences.slice(0, 2).join(" ");
 }
 

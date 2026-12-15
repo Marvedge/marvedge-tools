@@ -40,6 +40,7 @@ import {
   formatTranscriptionToTranscript,
   formatVideoSummaryAsMarkdown,
   normalizeImportedTextContent,
+  normalizeTranscriptText,
   parseChunkSummaryOutput,
   parseVideoSummaryOutput,
   splitTranscriptIntoChunks,
@@ -162,6 +163,16 @@ export function VideoSummarizer() {
   const reqSeqRef = useRef(0);
   const inFlightRef = useRef(false);
   const extractAbortRef = useRef<AbortController | null>(null);
+  const mediaUrlRef = useRef<string | null>(null);
+  const mediaDropzoneWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const replaceMediaUrl = (nextUrl: string | null) => {
+    if (mediaUrlRef.current && mediaUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(mediaUrlRef.current);
+    }
+    mediaUrlRef.current = nextUrl;
+    setMediaUrl(nextUrl);
+  };
 
   useEffect(() => {
     let active = true;
@@ -179,17 +190,27 @@ export function VideoSummarizer() {
 
   useEffect(() => {
     return () => {
-      if (mediaUrl) URL.revokeObjectURL(mediaUrl);
-    };
-  }, [mediaUrl]);
-
-  useEffect(() => {
-    return () => {
+      if (mediaUrlRef.current) {
+        URL.revokeObjectURL(mediaUrlRef.current);
+        mediaUrlRef.current = null;
+      }
       extractAbortRef.current?.abort();
     };
   }, []);
 
   const fileSignature = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
+
+  const resetFileInputs = () => {
+    if (textImportInputRef.current) {
+      textImportInputRef.current.value = "";
+    }
+    const mediaInput = mediaDropzoneWrapRef.current?.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement | null;
+    if (mediaInput) {
+      mediaInput.value = "";
+    }
+  };
 
   const resetSummaryOutputs = () => {
     setSummary(null);
@@ -198,10 +219,43 @@ export function VideoSummarizer() {
     setIsMockResult(false);
   };
 
+  const clearMediaState = () => {
+    reqSeqRef.current += 1;
+    inFlightRef.current = false;
+    extractAbortRef.current?.abort();
+    extractAbortRef.current = null;
+    replaceMediaUrl(null);
+    setMediaFile(null);
+    setMediaIsVideo(false);
+    setTranscribedFileSignature(null);
+    setTranscriptionNotice(null);
+    setExtractionStatus(null);
+    setInspectingMedia(false);
+    setExtractingMedia(false);
+    setTranscribing(false);
+    setSamplingMedia(false);
+    const mediaInput = mediaDropzoneWrapRef.current?.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement | null;
+    if (mediaInput) {
+      mediaInput.value = "";
+    }
+  };
+
+  const handleClearWorkspace = () => {
+    clearMediaState();
+    resetFileInputs();
+    setTranscript("");
+    setImportedFileNotice(null);
+    setBusy(false);
+    resetSummaryOutputs();
+    setErr(null);
+  };
+
   const handleTranscriptChange = (nextValue: string) => {
     setTranscript(nextValue);
     setErr(null);
-    if (chunkState && chunkState.transcriptSnapshot !== nextValue.trim()) {
+    if (chunkState && chunkState.transcriptSnapshot !== normalizeTranscriptText(nextValue)) {
       setChunkState(null);
     }
   };
@@ -228,16 +282,18 @@ export function VideoSummarizer() {
       return;
     }
 
+    const importSeq = ++reqSeqRef.current;
     try {
       const rawText = await file.text();
+      if (importSeq !== reqSeqRef.current) return;
       const cleaned = normalizeImportedTextContent(rawText, file.name);
       if (!cleaned) {
         setErr(`No readable text or captions were found in "${file.name}".`);
         return;
       }
 
+      clearMediaState();
       setTranscript(cleaned);
-      setTranscriptionNotice(null);
       resetSummaryOutputs();
       const foundTs = extractSourceTimestamps(cleaned);
       setImportedFileNotice(
@@ -246,7 +302,9 @@ export function VideoSummarizer() {
           : `Imported "${file.name}" (${cleaned.length.toLocaleString("en-US")} chars · untimed).`,
       );
     } catch {
-      setErr(`Could not read "${file.name}". Please paste the transcript text directly.`);
+      if (importSeq === reqSeqRef.current) {
+        setErr(`Could not read "${file.name}". Please paste the transcript text directly.`);
+      }
     }
   };
 
@@ -296,18 +354,20 @@ export function VideoSummarizer() {
       let uploadMime = validation.mimeType;
       const sourceIsVideo = uploadMime.startsWith("video/") || file.type.startsWith("video/");
 
+      if (extractAudioFirst && !opts?.skipExtraction && file.size > MAX_BROWSER_EXTRACT_SOURCE_BYTES) {
+        setErr(
+          `Source file is ${formatMb(file.size)}, which exceeds the ${formatMb(MAX_BROWSER_EXTRACT_SOURCE_BYTES)} limit for in-browser audio extraction.`,
+        );
+        return null;
+      }
+
+      if (mediaFile !== file || !mediaUrlRef.current) {
+        replaceMediaUrl(URL.createObjectURL(file));
+      }
       setMediaFile(file);
-      setMediaUrl(URL.createObjectURL(file));
       setMediaIsVideo(sourceIsVideo);
 
       if (extractAudioFirst && !opts?.skipExtraction) {
-        if (file.size > MAX_BROWSER_EXTRACT_SOURCE_BYTES) {
-          setErr(
-            `Source file is ${formatMb(file.size)}, which exceeds the ${formatMb(MAX_BROWSER_EXTRACT_SOURCE_BYTES)} limit for in-browser audio extraction.`,
-          );
-          return null;
-        }
-
         const abortController = new AbortController();
         extractAbortRef.current = abortController;
         setExtractingMedia(true);
@@ -320,6 +380,7 @@ export function VideoSummarizer() {
           if (seq !== reqSeqRef.current) return null;
 
           const postHeader = new Uint8Array(await extracted.file.slice(0, 16).arrayBuffer());
+          if (seq !== reqSeqRef.current) return null;
           const extractedCheck = validateClientMediaFile(extracted.file, postHeader);
           if (!extractedCheck.ok) {
             setExtractingMedia(false);
@@ -420,22 +481,35 @@ export function VideoSummarizer() {
 
   const handlePickMediaFile = async (f?: File, opts?: { skipExtraction?: boolean }) => {
     if (!f) return;
-    if (inFlightRef.current || inspectingMedia || extractingMedia || transcribing || busy) return;
-    setTranscribedFileSignature(null);
+    if (inFlightRef.current || inspectingMedia || extractingMedia || transcribing || busy || samplingMedia) return;
+    clearMediaState();
+    setTranscript("");
+    setImportedFileNotice(null);
+    resetSummaryOutputs();
     await transcribePickedFile(f, opts);
   };
 
   const handleLoadSampleAudio = async () => {
-    if (samplingMedia || inspectingMedia || extractingMedia || transcribing || busy) return;
+    if (inFlightRef.current || samplingMedia || inspectingMedia || extractingMedia || transcribing || busy) return;
+    clearMediaState();
+    setTranscript("");
+    setImportedFileNotice(null);
+    resetSummaryOutputs();
+    const seq = ++reqSeqRef.current;
     setSamplingMedia(true);
     setErr(null);
     try {
       const sampleFile = await loadSample("narration");
-      await handlePickMediaFile(sampleFile, { skipExtraction: true });
+      if (seq !== reqSeqRef.current) return;
+      await transcribePickedFile(sampleFile, { skipExtraction: true, seq });
     } catch (e) {
-      setErr(errMsg(e));
+      if (seq === reqSeqRef.current) {
+        setErr(errMsg(e));
+      }
     } finally {
-      setSamplingMedia(false);
+      if (seq === reqSeqRef.current) {
+        setSamplingMedia(false);
+      }
     }
   };
 
@@ -449,6 +523,7 @@ export function VideoSummarizer() {
   ) => {
     const validated = validateTranscriptInput(sourceText);
     if (!validated.ok) {
+      resetSummaryOutputs();
       setErr(validated.error);
       return;
     }
@@ -682,7 +757,6 @@ export function VideoSummarizer() {
     if (
       activeTab === "media" &&
       mediaFile &&
-      !textForSummary.trim() &&
       transcribedFileSignature !== fileSignature(mediaFile)
     ) {
       const transcribed = await transcribePickedFile(mediaFile);
@@ -700,16 +774,30 @@ export function VideoSummarizer() {
 
   const trimmedLen = transcript.trim().length;
   const detectedTimestamps = extractSourceTimestamps(transcript);
+  const hasPendingMediaTranscription =
+    activeTab === "media" &&
+    Boolean(mediaFile) &&
+    transcribedFileSignature !== (mediaFile ? fileSignature(mediaFile) : null);
   const callBudget = calculateCallBudget({
     textLength: trimmedLen,
-    includesTranscription: activeTab === "media" && Boolean(mediaFile) && !transcribedFileSignature,
+    includesTranscription: hasPendingMediaTranscription,
   });
+  const hasClearableState = Boolean(
+    transcript ||
+      mediaFile ||
+      mediaUrl ||
+      summary ||
+      chunkState ||
+      importedFileNotice ||
+      transcriptionNotice ||
+      extractionStatus,
+  );
   const exceedsMaxChars = trimmedLen > VIDEO_SUMMARIZER_MAX_CHARS;
   const presetLabel = VIDEO_SUMMARIZER_PRESETS.find((p) => p.id === preset)?.label ?? "General Summary";
   const canRetryPartial =
     Boolean(chunkState) &&
     (chunkState?.failedStage === "map" || chunkState?.failedStage === "reduce");
-  const isBusyAny = busy || transcribing || extractingMedia || inspectingMedia;
+  const isBusyAny = busy || transcribing || extractingMedia || inspectingMedia || samplingMedia;
 
   const markdownExport = summary ? formatVideoSummaryAsMarkdown(summary, { presetLabel }) : "";
 
@@ -812,18 +900,11 @@ export function VideoSummarizer() {
                 }}
               />
 
-              {transcript && (
+              {hasClearableState && (
                 <button
                   type="button"
-                  disabled={isBusyAny}
-                  onClick={() => {
-                    setTranscript("");
-                    setImportedFileNotice(null);
-                    setTranscriptionNotice(null);
-                    resetSummaryOutputs();
-                    setErr(null);
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 font-semibold text-[#000000]/65 hover:text-red-600 disabled:opacity-50"
+                  onClick={handleClearWorkspace}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 font-semibold text-[#000000]/65 hover:text-red-600"
                 >
                   <RotateCcw className="h-3 w-3" aria-hidden="true" />
                   <span>Clear</span>
@@ -893,9 +974,9 @@ export function VideoSummarizer() {
                   type="button"
                   disabled={isBusyAny}
                   onClick={() => {
+                    clearMediaState();
                     setTranscript(s.text);
                     setImportedFileNotice(null);
-                    setTranscriptionNotice(null);
                     resetSummaryOutputs();
                     setErr(null);
                   }}
@@ -944,27 +1025,42 @@ export function VideoSummarizer() {
             )}
           </div>
 
-          <Dropzone
-            accept={SUBTITLE_FILE_ACCEPT}
-            disabled={isBusyAny || samplingMedia}
-            hint="Drag & drop or click to choose · MP3, WAV, OGG, FLAC, AAC, M4A, MP4, WebM, MOV · max 24 MiB direct (uploaded to our AI gateway)"
-            label={
-              inspectingMedia
-                ? "Checking media format and size..."
-                : extractingMedia
-                  ? "Extracting mono audio in your browser..."
-                  : transcribing
-                    ? "Transcribing speech... this can take a moment"
-                    : "Drop an audio or video file (up to 24 MiB)"
-            }
-            onFiles={([f]) => void handlePickMediaFile(f)}
-            sample={{
-              label: "Try sample audio narration",
-              busy: samplingMedia,
-              onPick: () => void handleLoadSampleAudio(),
-              note: "Uploads the 15-second sample clip through Kajal's transcription path.",
-            }}
-          />
+          <div ref={mediaDropzoneWrapRef}>
+            <Dropzone
+              accept={SUBTITLE_FILE_ACCEPT}
+              disabled={isBusyAny || samplingMedia}
+              hint="Drag & drop or click to choose · MP3, WAV, OGG, FLAC, AAC, M4A, MP4, WebM, MOV · max 24 MiB direct (uploaded to our AI gateway)"
+              label={
+                inspectingMedia
+                  ? "Checking media format and size..."
+                  : extractingMedia
+                    ? "Extracting mono audio in your browser..."
+                    : transcribing
+                      ? "Transcribing speech... this can take a moment"
+                      : "Drop an audio or video file (up to 24 MiB)"
+              }
+              onFiles={([f]) => void handlePickMediaFile(f)}
+              sample={{
+                label: "Try sample audio narration",
+                busy: samplingMedia,
+                onPick: () => void handleLoadSampleAudio(),
+                note: "Uploads the 15-second sample clip through Kajal's transcription path.",
+              }}
+            />
+          </div>
+
+          {hasClearableState && (
+            <div className="flex justify-end text-xs">
+              <button
+                type="button"
+                onClick={handleClearWorkspace}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 font-semibold text-[#000000]/65 hover:text-red-600"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>Clear</span>
+              </button>
+            </div>
+          )}
 
           {extractionStatus && (
             <p className="rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3.5 py-2 text-xs text-[#4A4740]">

@@ -575,4 +575,276 @@ describe("VideoSummarizer UI & End-to-End Workflows", () => {
     expect(mockRunAiTool).toHaveBeenCalledTimes(4);
     expect(container.textContent).toContain("Release readiness checkpoints verified cleanly.");
   });
+
+  it("BUG 2 & 3 UI: keeps spoken clock references untimed in UI while enabling chapters for punctuated timestamps", async () => {
+    await renderComponent();
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      setTextareaValue(
+        textarea,
+        "We will meet at 09:30. The presentation starts at 10:00 and concludes by 11:30.",
+      );
+    });
+    expect(container.textContent).toContain("No timestamps detected (chapters omitted cleanly)");
+
+    await act(async () => {
+      setTextareaValue(
+        textarea,
+        "00:30. Introduction\n01:20, Main discussion\n02:15! Important moment\n03:40? Audience question",
+      );
+    });
+    expect(container.textContent).toContain("4 verified timestamps detected (chapters enabled)");
+  });
+
+  it("BUG 4: resets media preview, object URLs, extraction/transcription notices, summary output, and file input on Clear, allowing same-file reselection and blocking stale Generate Summary", async () => {
+    createObjectUrlSpy
+      .mockReturnValueOnce("blob:media-first")
+      .mockReturnValueOnce("blob:media-reselected");
+
+    await renderComponent();
+
+    // 1. Switch to Audio / Video Upload tab, enable extraction, and upload a video file
+    await act(async () => {
+      clickButtonContaining("Audio / Video Upload");
+    });
+
+    const checkbox = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    await act(async () => {
+      checkbox.click();
+    });
+
+    const videoFile = makeOversizedMp4("demo-clip.mp4", 30 * 1024 * 1024);
+    const extractedWav = makeWavFile("demo-clip-audio.wav", 128, "audio/wav");
+    mockExtractAudioInBrowser.mockResolvedValueOnce({
+      file: extractedWav,
+      originalBytes: 30 * 1024 * 1024,
+      extractedBytes: 128,
+      durationSeconds: 25,
+      reducedSize: true,
+    });
+    mockRunTranscribe.mockResolvedValueOnce(
+      makeSuccessTranscribe({
+        text: "00:00 Product overview.\n00:30 Feature walkthrough.",
+        timingSource: "provider",
+        segments: [
+          { start: 0, end: 12, text: "Product overview." },
+          { start: 30, end: 45, text: "Feature walkthrough." },
+        ],
+      }),
+    );
+
+    const mediaInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(mediaInput, "files", { configurable: true, value: [videoFile] });
+    await act(async () => {
+      mediaInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushUi(45);
+
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("blob:media-first");
+    expect(container.textContent).toContain("demo-clip.mp4");
+    expect(container.textContent).toContain("Extracted mono WAV");
+    expect(container.textContent).toContain("Transcribed: demo-clip.mp4");
+
+    // Generate a summary so summary state is also active
+    mockRunAiTool.mockResolvedValueOnce(
+      makeSuccessText(
+        JSON.stringify({
+          tldr: "Product overview achieved 99.5% satisfaction. Feature walkthrough completed.",
+          keyPoints: ["Product overview", "Feature walkthrough"],
+          chapters: [{ timestamp: "00:30", title: "Walkthrough", summary: "Core flow" }],
+          actionItems: [],
+        }),
+      ),
+    );
+    await act(async () => {
+      clickButtonContaining("Generate Summary");
+    });
+    await flushUi(30);
+    expect(container.textContent).toContain("Summary Result");
+    expect(container.textContent).toContain("99.5% satisfaction.");
+
+    // 2. Switch to Transcript Input tab and click Clear -> must purge transcript, media preview, notices, summary, and revoke blob URL
+    await act(async () => {
+      clickButtonContaining("Transcript Input");
+    });
+    await act(async () => {
+      clickButtonContaining("Clear");
+    });
+    await flushUi(20);
+
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:media-first");
+    const transcriptBox = container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(transcriptBox.value).toBe("");
+    expect(container.textContent).not.toContain("Summary Result");
+
+    // Switch back to Media tab -> zero stale preview, zero stale notices, and Generate Summary rejects missing input
+    await act(async () => {
+      clickButtonContaining("Audio / Video Upload");
+    });
+    expect(container.querySelector("video")).toBeNull();
+    expect(container.querySelector("audio")).toBeNull();
+    expect(container.textContent).not.toContain("demo-clip.mp4");
+    expect(container.textContent).not.toContain("Extracted mono WAV");
+    expect(container.textContent).not.toContain("Transcribed:");
+    expect(mediaInput.value).toBe("");
+
+    await act(async () => {
+      clickButtonContaining("Generate Summary");
+    });
+    await flushUi(20);
+    expect(container.textContent).toMatch(/Please paste a video transcript/i);
+    expect(mockRunTranscribe).toHaveBeenCalledTimes(1);
+    expect(mockRunAiTool).toHaveBeenCalledTimes(1);
+
+    // 3. Even if a file upload fails transcription (leaving untranscribed mediaFile), clicking Clear on Media tab prevents stale retry and allows reselecting the exact same file
+    const remountedCheckbox = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(remountedCheckbox.checked).toBe(true);
+    await act(async () => {
+      remountedCheckbox.click(); // turn off browser extraction for direct WAV test
+    });
+    expect(remountedCheckbox.checked).toBe(false);
+    const sameWav = makeWavFile("repeat.wav");
+    mockRunTranscribe.mockResolvedValueOnce({
+      ok: false,
+      error: {
+        code: "rate_limited",
+        message: "Temporary transcription limit.",
+        status: 429,
+        retryAfter: 5,
+        requestId: "req-tx-429",
+      },
+    });
+
+    const liveMediaInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(liveMediaInput, "files", { configurable: true, value: [sameWav] });
+    await act(async () => {
+      liveMediaInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushUi(30);
+    expect(container.querySelector("audio")?.getAttribute("src")).toBe("blob:media-reselected");
+    expect(mockRunTranscribe).toHaveBeenCalledTimes(2);
+
+    // Click Clear directly on the Media tab
+    await act(async () => {
+      clickButtonContaining("Clear");
+    });
+    await flushUi(20);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:media-reselected");
+    expect(container.querySelector("audio")).toBeNull();
+    expect(liveMediaInput.value).toBe("");
+
+    // Clicking Generate Summary after Clear must validate current empty state (NOT retry cleared repeat.wav)
+    await act(async () => {
+      clickButtonContaining("Generate Summary");
+    });
+    await flushUi(20);
+    expect(container.textContent).toMatch(/Please paste a video transcript/i);
+    expect(mockRunTranscribe).toHaveBeenCalledTimes(2);
+
+    // Reselecting the exact same `sameWav` File instance works cleanly
+    createObjectUrlSpy.mockReturnValueOnce("blob:media-third");
+    mockRunTranscribe.mockResolvedValueOnce(
+      makeSuccessTranscribe({
+        text: "Reselected file transcribed cleanly after reset.",
+        timingSource: "estimated",
+      }),
+    );
+    Object.defineProperty(liveMediaInput, "files", { configurable: true, value: [sameWav] });
+    await act(async () => {
+      liveMediaInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushUi(35);
+    expect(mockRunTranscribe).toHaveBeenCalledTimes(3);
+    expect(container.querySelector("audio")?.getAttribute("src")).toBe("blob:media-third");
+    expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toContain(
+      "Reselected file transcribed cleanly after reset.",
+    );
+  });
+
+  it("BUG 4 async race & URL lifecycle: cancels in-flight transcription/summarization on Clear and revokes each replaced blob URL exactly once without revoking active preview", async () => {
+    createObjectUrlSpy
+      .mockReturnValueOnce("blob:url-1")
+      .mockReturnValueOnce("blob:url-2")
+      .mockReturnValueOnce("blob:url-3");
+
+    await renderComponent();
+
+    await act(async () => {
+      clickButtonContaining("Audio / Video Upload");
+    });
+
+    let resolveLateTranscribe!: (val: AiGatewayResult<AiTranscriptionResult>) => void;
+    mockRunTranscribe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLateTranscribe = resolve;
+        }),
+    );
+
+    const mediaInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const wav1 = makeWavFile("slow-first.wav");
+    Object.defineProperty(mediaInput, "files", { configurable: true, value: [wav1] });
+    await act(async () => {
+      mediaInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushUi(25);
+
+    // Preview `blob:url-1` is currently active and has NOT been revoked
+    expect(container.querySelector("audio")?.getAttribute("src")).toBe("blob:url-1");
+    expect(revokeObjectUrlSpy).not.toHaveBeenCalled();
+
+    // Click Clear WHILE `runTranscribe` is still in-flight
+    await act(async () => {
+      clickButtonContaining("Clear");
+    });
+    await flushUi(15);
+
+    expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectUrlSpy).toHaveBeenNthCalledWith(1, "blob:url-1");
+    expect(container.querySelector("audio")).toBeNull();
+
+    // Late transcription resolves AFTER Clear -> must NOT restore stale transcript, notice, or media state
+    await act(async () => {
+      resolveLateTranscribe(
+        makeSuccessTranscribe({
+          text: "Stale late transcript that must be ignored.",
+          timingSource: "estimated",
+        }),
+      );
+    });
+    await flushUi(25);
+
+    expect(container.textContent).not.toContain("Stale late transcript");
+    expect(container.textContent).not.toContain("Transcribed:");
+    expect(container.querySelector("audio")).toBeNull();
+
+    // Upload `wav2` (`blob:url-2`), then replace directly with `wav3` (`blob:url-3`):
+    // `blob:url-2` must be revoked once, while active `blob:url-3` remains unrevoked until unmount
+    mockRunTranscribe
+      .mockResolvedValueOnce(
+        makeSuccessTranscribe({ text: "Second file transcript.", timingSource: "estimated" }),
+      )
+      .mockResolvedValueOnce(
+        makeSuccessTranscribe({ text: "Third file transcript.", timingSource: "estimated" }),
+      );
+
+    Object.defineProperty(mediaInput, "files", { configurable: true, value: [makeWavFile("second.wav")] });
+    await act(async () => {
+      mediaInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushUi(30);
+    expect(container.querySelector("audio")?.getAttribute("src")).toBe("blob:url-2");
+    expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(1); // `blob:url-2` NOT revoked while active
+
+    Object.defineProperty(mediaInput, "files", { configurable: true, value: [makeWavFile("third.wav")] });
+    await act(async () => {
+      mediaInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushUi(30);
+    expect(container.querySelector("audio")?.getAttribute("src")).toBe("blob:url-3");
+    expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(2);
+    expect(revokeObjectUrlSpy).toHaveBeenNthCalledWith(2, "blob:url-2");
+    expect(revokeObjectUrlSpy).not.toHaveBeenCalledWith("blob:url-3");
+  });
 });
