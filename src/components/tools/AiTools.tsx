@@ -925,7 +925,7 @@ export function SubtitleGenerator() {
       )}
 
       {cues.length > 0 && (
-        <div className="grid gap-4">
+        <div className="grid min-w-0 gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-[#000000]">
@@ -950,7 +950,7 @@ export function SubtitleGenerator() {
                 </span>
               ) : null}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-[#4A4740]">Start (s) · End (s) · Speaker · Text</span>
               <button
                 type="button"
@@ -973,15 +973,18 @@ export function SubtitleGenerator() {
             <ErrorNote msg={`Fix timing or empty cue text before exporting: ${cueValidation.summary}`} />
           )}
 
-          <div className="grid max-h-[440px] gap-2 overflow-y-auto pr-1">
+          <div className="grid max-h-[440px] min-w-0 gap-2.5 overflow-x-hidden overflow-y-auto pr-1 sm:gap-2">
             {cues.map((c, i) => {
               const rowError = cueValidation?.errors[i];
               return (
-                <div key={i} className="grid gap-1">
-                  <div className="grid grid-cols-[84px_84px_110px_1fr_auto] gap-2 items-center">
+                <div key={i} className="grid min-w-0 gap-1">
+                  <div
+                    data-testid={`subtitle-cue-row-${i + 1}`}
+                    className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-[#D6CCB5]/70 bg-[#FAF7F0]/55 p-2 sm:grid-cols-[84px_84px_110px_minmax(0,1fr)_auto] sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0"
+                  >
                     <input
                       aria-label={`Cue ${i + 1} start time`}
-                      className={`${inputCls} font-mono text-xs tabular-nums text-center ${rowError ? "border-red-500" : ""}`}
+                      className={`${inputCls} min-w-0 px-2 font-mono text-xs tabular-nums text-center sm:px-3.5 ${rowError ? "border-red-500" : ""}`}
                       type="number"
                       min={0}
                       step={0.01}
@@ -990,7 +993,7 @@ export function SubtitleGenerator() {
                     />
                     <input
                       aria-label={`Cue ${i + 1} end time`}
-                      className={`${inputCls} font-mono text-xs tabular-nums text-center ${rowError ? "border-red-500" : ""}`}
+                      className={`${inputCls} min-w-0 px-2 font-mono text-xs tabular-nums text-center sm:px-3.5 ${rowError ? "border-red-500" : ""}`}
                       type="number"
                       min={0}
                       step={0.01}
@@ -1000,7 +1003,7 @@ export function SubtitleGenerator() {
                     <input
                       aria-label={`Cue ${i + 1} speaker`}
                       placeholder="Speaker"
-                      className={`${inputCls} text-xs`}
+                      className={`${inputCls} col-span-2 min-w-0 px-2.5 text-xs sm:col-span-1 sm:px-3.5`}
                       value={c.speaker ?? ""}
                       onChange={(e) =>
                         setCues((prev) =>
@@ -1014,7 +1017,8 @@ export function SubtitleGenerator() {
                     />
                     <input
                       aria-label={`Cue ${i + 1} text`}
-                      className={`${inputCls} text-xs ${rowError ? "border-red-500" : ""}`}
+                      placeholder="Caption text"
+                      className={`${inputCls} col-span-3 min-w-0 text-xs sm:col-span-1 ${rowError ? "border-red-500" : ""}`}
                       value={c.text}
                       onChange={(e) =>
                         setCues((prev) =>
@@ -1026,7 +1030,7 @@ export function SubtitleGenerator() {
                       type="button"
                       aria-label={`Delete cue ${i + 1}`}
                       onClick={() => deleteCue(i)}
-                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-red-400 hover:text-red-700"
+                      className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center justify-self-end rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-red-400 hover:text-red-700 sm:justify-self-auto"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
