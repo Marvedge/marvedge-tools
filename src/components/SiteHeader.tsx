@@ -177,14 +177,15 @@ export function SiteHeader() {
         </nav>
 
         {/* Right CTA Actions */}
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <a
             href={MARVEDGE_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="btn-pure-black hidden whitespace-nowrap text-xs font-semibold tracking-wide sm:inline-flex"
+            className="btn-pure-black inline-flex shrink-0 items-center justify-center whitespace-nowrap px-2.5 py-1.5 text-[10px] leading-none font-semibold tracking-wide sm:px-4 sm:py-2 sm:text-xs"
           >
-            Launch Marvedge
+            <span className="sm:hidden">Launch</span>
+            <span className="hidden sm:inline">Launch Marvedge</span>
           </a>
 
           {/* Mobile hamburger button */}

@@ -2805,8 +2805,16 @@ export function QrGenerator() {
     const c = canvasRef.current;
     if (!c) return;
 
-    if (qrError || !value) {
-      c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+    c.width = size;
+    c.height = size;
+
+    const ctx = c.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, size, size);
+    }
+
+    if (qrError || !value.trim()) {
       trackQrEvent("qr_generation_failed", {
         reason: "invalid_input",
       });
@@ -2814,14 +2822,34 @@ export function QrGenerator() {
     }
 
     try {
-      drawQr(c, value, { fg, bg, size, level: effectiveLevel, shape, corner, frame, logo });
+      drawQr(c, value, {
+        fg,
+        bg,
+        size,
+        level: effectiveLevel,
+        shape,
+        corner,
+        frame,
+        logo,
+      });
     } catch {
       c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
       trackQrEvent("qr_generation_failed", {
         reason: "generation_error",
       });
     }
-  }, [value, fg, bg, size, effectiveLevel, shape, corner, frame, logo, qrError]);
+  }, [
+    value,
+    fg,
+    bg,
+    size,
+    effectiveLevel,
+    shape,
+    corner,
+    frame,
+    logo,
+    qrError,
+  ]);
 
   const cardDetails = getQrCardDetails({
     type,
