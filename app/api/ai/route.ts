@@ -2,6 +2,7 @@ import {
   executeAiSpeech,
   executeAiText,
   executeAiTranscription,
+  executeAiVision,
   getAiGatewayStatus,
 } from "@/lib/ai/gateway.server";
 import { toAiErrorPayload, AiGatewayError } from "@/lib/ai/errors";
@@ -90,11 +91,25 @@ export async function POST(request: Request): Promise<Response> {
     result = await executeAiTranscription(body, deps);
   } else if (operation === "speech") {
     result = await executeAiSpeech(body, deps);
+  } else if (operation === "vision") {
+    const disallowedFields = DISALLOWED_PUBLIC_TEXT_FIELDS.filter((field) =>
+      Object.prototype.hasOwnProperty.call(bodyRecord, field),
+    );
+    if (disallowedFields.length > 0) {
+      return jsonErrorResponse(
+        new AiGatewayError(
+          "validation_error",
+          `Client-supplied vision parameters are not allowed: ${disallowedFields.join(", ")}.`,
+        ),
+        requestId,
+      );
+    }
+    result = await executeAiVision(body, deps);
   } else {
     return jsonErrorResponse(
       new AiGatewayError(
         "unsupported_operation",
-        "Supported operations are: text, transcription, speech.",
+        "Supported operations are: text, transcription, speech, vision.",
       ),
       requestId,
     );

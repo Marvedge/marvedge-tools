@@ -57,6 +57,7 @@ const DEFAULT_FALLBACK_RESERVATION_MICROUSD: Record<AiOperation, number> = {
   text: 15_000, // $0.015 conservative pre-call reserve
   transcription: 25_000, // $0.025 conservative pre-call reserve
   speech: 30_000, // $0.030 conservative pre-call reserve
+  vision: 35_000, // $0.035 conservative pre-call reserve
 };
 
 export function getDailySpendCapMicrousd(): number {
@@ -78,6 +79,7 @@ export function estimateReservationMicrousd(params: {
   inputChars?: number;
   maxOutputTokens?: number;
   audioBytesLength?: number;
+  imageCount?: number;
 }): number {
   if (params.provider === "mock") {
     return 0;
@@ -88,12 +90,15 @@ export function estimateReservationMicrousd(params: {
     return DEFAULT_FALLBACK_RESERVATION_MICROUSD[params.operation];
   }
 
-  if (params.operation === "text") {
-    const estInputTokens = Math.max(100, Math.ceil((params.inputChars ?? 500) / 4));
+  if (params.operation === "text" || params.operation === "vision") {
+    const estImageTokens =
+      params.operation === "vision" ? Math.max(1, params.imageCount ?? 1) * 1000 : 0;
+    const estInputTokens =
+      Math.max(100, Math.ceil((params.inputChars ?? 500) / 4)) + estImageTokens;
     const estOutputTokens = params.maxOutputTokens ?? 2000;
     const inCost = ((pricing.inputPer1MTokensMicrousd ?? 0) * estInputTokens) / 1_000_000;
     const outCost = ((pricing.outputPer1MTokensMicrousd ?? 0) * estOutputTokens) / 1_000_000;
-    return Math.max(100, Math.ceil(inCost + outCost));
+    return Math.max(params.operation === "vision" ? 300 : 100, Math.ceil(inCost + outCost));
   }
 
   if (params.operation === "transcription") {
@@ -160,7 +165,7 @@ export function assessCompletedCost(params: {
     };
   }
 
-  if (params.operation === "text") {
+  if (params.operation === "text" || params.operation === "vision") {
     if (
       params.usage.inputTokens !== undefined &&
       params.usage.outputTokens !== undefined &&

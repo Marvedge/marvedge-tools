@@ -7,6 +7,8 @@ import type {
   AdapterTextResponse,
   AdapterTranscriptionRequest,
   AdapterTranscriptionResponse,
+  AdapterVisionRequest,
+  AdapterVisionResponse,
   AiProviderAdapter,
 } from "../types";
 
@@ -309,6 +311,60 @@ Bullets:
         isMock: true,
         usage: {
           characterCount: req.text.length,
+          usageSource: "mock",
+        },
+      };
+    },
+
+    async analyzeImages(
+      req: AdapterVisionRequest,
+    ): Promise<AdapterVisionResponse> {
+      const format = extractLabeledField(req.userPrompt, "Output Format")?.toLowerCase() === "tutorial"
+        ? "tutorial"
+        : "sop";
+      const goal = extractLabeledField(req.userPrompt, "Guide Goal") || "Complete the documented workflow";
+
+      const steps = req.images.map((img) => {
+        const cleanLabel = img.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
+        const noteText = img.note ? `${img.note} (${cleanLabel})` : cleanLabel;
+        return {
+          stepNumber: img.index,
+          screenshotIndex: img.index,
+          heading:
+            format === "tutorial"
+              ? `Step ${img.index}: Work through ${noteText}`
+              : `Verify and act on ${noteText}`,
+          instruction: img.note
+            ? `[MOCK] Using screenshot ${img.index} (${img.name}), follow the action "${img.note}" in order and confirm the updated UI state.`
+            : `[MOCK] Inspect screenshot ${img.index} (${img.name}) in sequence, select the primary highlighted control (verify), and continue to the next screen.`,
+          actionLabel: (img.note || cleanLabel || `Step ${img.index}`).slice(0, 28),
+          tip: format === "tutorial"
+            ? `Check that screen ${img.index} matches your workspace state before continuing.`
+            : "Confirm required fields before saving changes.",
+          targetCoordinates: {
+            x: 30 + ((img.index * 19) % 50),
+            y: 30 + ((img.index * 17) % 45),
+          },
+        };
+      });
+
+      const payload = JSON.stringify({
+        title: goal.startsWith("How to") ? goal : `How to ${goal.charAt(0).toLowerCase()}${goal.slice(1)}`,
+        summary: `[MOCK ${format.toUpperCase()}] Structured ${req.images.length}-step guide generated safely in deterministic preview mode across ordered screenshots 1–${req.images.length}.`,
+        prerequisites: [
+          `Access to the target workspace (${req.images.length} ordered screenshots reviewed)`,
+        ],
+        steps,
+        verification: `Confirm all ${req.images.length} steps complete cleanly without error states.`,
+      });
+
+      return {
+        text: payload,
+        model: MOCK_MODEL_ID,
+        isMock: true,
+        usage: {
+          inputTokens: Math.ceil(req.userPrompt.length / 4) + req.images.length * 1000,
+          outputTokens: Math.ceil(payload.length / 4),
           usageSource: "mock",
         },
       };

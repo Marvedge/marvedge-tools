@@ -43,6 +43,7 @@ import {
   validateSpeechRequest,
   validateTextRequest,
   validateTranscriptionRequest,
+  validateVisionRequest,
 } from "./validation";
 
 export const AI_CONFIG_ERROR =
@@ -128,9 +129,12 @@ export function getOperationTimeoutMs(operation: AiOperation): number {
       ? "AI_TIMEOUT_TEXT_MS"
       : operation === "transcription"
         ? "AI_TIMEOUT_TRANSCRIPTION_MS"
-        : "AI_TIMEOUT_SPEECH_MS";
+        : operation === "vision"
+          ? "AI_TIMEOUT_VISION_MS"
+          : "AI_TIMEOUT_SPEECH_MS";
 
-  const fallback = operation === "transcription" ? 60_000 : 30_000;
+  const fallback =
+    operation === "transcription" || operation === "vision" ? 60_000 : 30_000;
   const raw = process.env[envName];
   if (!raw) return fallback;
   const parsed = parseInt(raw, 10);
@@ -302,7 +306,7 @@ function getModelForOperation(
   if (adapter.provider === "mock") return MOCK_MODEL_ID;
   const cfg = getAiConfig();
   if (!cfg) return "unknown";
-  if (operation === "text") return cfg.model;
+  if (operation === "text" || operation === "vision") return cfg.model;
   if (operation === "transcription") return cfg.transcriptionModel;
   return cfg.speechModel;
 }
@@ -930,6 +934,79 @@ export async function executeAiSpeech(
       );
       return {
         result: { audioBase64: res.audioBase64, mimeType: res.mimeType },
+        model: res.model,
+        usage: res.usage,
+        isMock: res.isMock,
+      };
+    },
+  });
+}
+
+export async function executeAiVision(
+  rawInput: unknown,
+  deps?: GatewayDeps,
+): Promise<{ response: AiGatewayResult<{ text: string }>; issuedCookieHeader?: string }> {
+  const toolHint =
+    typeof rawInput === "object" && rawInput !== null && "tool" in rawInput
+      ? String((rawInput as { tool?: unknown }).tool ?? "screenshot-to-guide")
+      : "screenshot-to-guide";
+
+  return runWithGatewayPipeline({
+    operation: "vision",
+    tool: toolHint,
+    rawInput,
+    deps,
+    validate: validateVisionRequest,
+    extractBotFields: (v) => ({ botToken: v.botToken, honeypot: v.honeypot }),
+    estimateReserve: (v, provider, model) =>
+      estimateReservationMicrousd({
+        operation: "vision",
+        provider,
+        model,
+        inputChars: (v.goal.length || 40) + (AI_PROMPTS[v.tool]?.length ?? 1200),
+        maxOutputTokens: v.maxTokens ?? 2500,
+        imageCount: v.images.length,
+      }),
+    invokeAdapter: async (adapter, v, signal) => {
+      if (!adapter.analyzeImages) {
+        throw new AiGatewayError(
+          "unsupported_operation",
+          `Provider ${adapter.provider} does not support vision analysis.`,
+        );
+      }
+      const systemPrompt = AI_PROMPTS[v.tool];
+      if (!systemPrompt) {
+        throw new AiGatewayError("unsupported_operation", `Unsupported vision tool: ${v.tool}`);
+      }
+
+      const orderedDescriptions = v.images
+        .map(
+          (img) =>
+            `- Screenshot ${img.index}: ${img.name}${img.note ? ` (User note: ${img.note})` : ""}`,
+        )
+        .join("\n");
+
+      const userPrompt = [
+        `Output Format: ${v.format}`,
+        `Guide Goal: ${v.goal || "Follow the ordered workflow shown in the screenshots"}`,
+        `Total Screenshots: ${v.images.length}`,
+        "Ordered Screenshot Manifest:",
+        orderedDescriptions,
+      ].join("\n");
+
+      const res = await adapter.analyzeImages(
+        {
+          tool: v.tool,
+          systemPrompt,
+          userPrompt,
+          images: v.images,
+          temperature: v.temperature,
+          maxTokens: v.maxTokens,
+        },
+        signal,
+      );
+      return {
+        result: { text: res.text },
         model: res.model,
         usage: res.usage,
         isMock: res.isMock,

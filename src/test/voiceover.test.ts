@@ -2014,6 +2014,7 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
     });
 
     afterEach(() => {
+      vi.unstubAllEnvs();
       process.env = { ...originalEnv };
       resetLocalVoiceoverRateLimitsForTests();
       vi.restoreAllMocks();
@@ -2024,13 +2025,16 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       vi.stubEnv("IP_HASH_SALT", "prod_salt_at_least_32_characters_long");
       vi.stubEnv("DATABASE_URL", "postgresql://user:pass@localhost:5432/marvedge");
 
-      // 1. Spoofed X-Forwarded-For or spoofed x-vercel-forwarded-for without VERCEL=1 is ignored
+      // 1. Generic production rejects spoofed proxy headers (including Vercel/Netlify headers outside their platforms)
       delete process.env["VERCEL"];
+      delete process.env["VERCEL_ENV"];
+      delete process.env["NETLIFY"];
       const spoofedReq = new Request("https://marvedge.com/api/voiceover/generate", {
         method: "POST",
         headers: {
           "x-forwarded-for": "1.2.3.4",
           "x-vercel-forwarded-for": "5.6.7.8",
+          "x-nf-client-connection-ip": "203.0.113.10",
           "user-agent": "SpoofAgent/1.0",
         },
       });
@@ -2053,13 +2057,17 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       });
       expect(resolveVoiceoverClientIp(vercelReq)).toBe("198.51.100.44");
 
-      // 3. Trusted Netlify header remains supported
+      // 3. Trusted Netlify header accepted strictly when NETLIFY=true (with Vercel env cleared)
       delete process.env["VERCEL"];
+      delete process.env["VERCEL_ENV"];
       const netlifyReq = new Request("https://marvedge.com/api/voiceover/generate", {
         method: "POST",
         headers: { "x-nf-client-connection-ip": "203.0.113.10" },
       });
+      expect(resolveVoiceoverClientIp(netlifyReq)).toBeNull();
+      vi.stubEnv("NETLIFY", "true");
       expect(resolveVoiceoverClientIp(netlifyReq)).toBe("203.0.113.10");
+      delete process.env["NETLIFY"];
 
       // 4. Development accepts local x-forwarded-for
       vi.stubEnv("NODE_ENV", "development");
