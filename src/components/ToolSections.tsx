@@ -13,7 +13,7 @@ import {
 function StatusBadge({ status }: { status: ToolStatusValue }) {
   if (status === "Yes") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
         <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
         Supported
       </span>
@@ -21,14 +21,14 @@ function StatusBadge({ status }: { status: ToolStatusValue }) {
   }
   if (status === "Partial") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
+      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
         <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
         Conditional
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
+    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
       <X className="h-3 w-3 shrink-0" aria-hidden="true" />
       Unsupported
     </span>
@@ -198,12 +198,15 @@ export function ToolEditorialSections({
           {seo.compatibility.intro}
         </p>
 
-        <div className="mt-8 overflow-hidden rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] shadow-xs">
-          {/* Table Header */}
-          <div className="grid grid-cols-12 border-b border-[#D6CCB5] bg-[#FAF7F0] px-5 py-3 text-xs font-semibold uppercase tracking-wider text-[#537190]">
-            <div className="col-span-4 sm:col-span-4">{seo.compatibility.columns[0] || "Target"}</div>
-            <div className="col-span-4 sm:col-span-3">{seo.compatibility.columns[1] || "Status"}</div>
-            <div className="col-span-4 sm:col-span-5">{seo.compatibility.columns[2] || "Details"}</div>
+        <div
+          data-testid="compatibility-table"
+          className="mt-8 rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] shadow-xs"
+        >
+          {/* Table Header (desktop/tablet; mobile stacks fields vertically per row) */}
+          <div className="hidden rounded-t-2xl border-b border-[#D6CCB5] bg-[#FAF7F0] px-5 py-3 text-xs font-semibold uppercase tracking-wider text-[#537190] sm:grid sm:grid-cols-12 sm:gap-4">
+            <div className="min-w-0 sm:col-span-4">{seo.compatibility.columns[0] || "Target"}</div>
+            <div className="min-w-0 sm:col-span-3">{seo.compatibility.columns[1] || "Status"}</div>
+            <div className="min-w-0 sm:col-span-5">{seo.compatibility.columns[2] || "Details"}</div>
           </div>
 
           {/* Table Rows */}
@@ -211,15 +214,16 @@ export function ToolEditorialSections({
             {seo.compatibility.rows.map((row) => (
               <div
                 key={row.target}
-                className="grid grid-cols-12 items-center px-5 py-3.5 text-xs transition-colors hover:bg-[#FAF7F0]/50"
+                data-testid="compatibility-row"
+                className="flex flex-col gap-2.5 px-4 py-4 text-xs transition-colors hover:bg-[#FAF7F0]/50 sm:grid sm:grid-cols-12 sm:items-center sm:gap-4 sm:px-5 sm:py-3.5"
               >
-                <div className="col-span-4 font-semibold text-[#000000]">
+                <div className="min-w-0 break-words font-semibold text-[#000000] sm:col-span-4">
                   {row.target}
                 </div>
-                <div className="col-span-4 sm:col-span-3">
+                <div className="min-w-0 sm:col-span-3">
                   <StatusBadge status={row.status} />
                 </div>
-                <div className="col-span-4 sm:col-span-5 text-[#4A4740] leading-relaxed">
+                <div className="min-w-0 break-words whitespace-normal leading-relaxed text-[#4A4740] sm:col-span-5">
                   {row.detail}
                 </div>
               </div>

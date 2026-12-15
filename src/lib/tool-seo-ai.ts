@@ -1097,118 +1097,118 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
   "voiceover-generator": {
     seoTitle: "AI Voiceover Generator (6 Voices + WAV) | Marvedge",
     metaDescription:
-      "Turn scripts up to 4,000 characters into studio narration across 6 AI voices (Kore, Puck, Charon, Aoede, Fenrir, Leda) with delivery direction and WAV export.",
+      "Convert scripts up to 1,000 characters into 24 kHz mono WAV narration across 6 voices (Clara, Mason, Graham, Hannah, Grant, Natalie) and 4 tones.",
     primaryKeyword: "ai voiceover generator",
     applicationCategory: "MultimediaApplication",
     definitionLead:
-      "Marvedge Voiceover Generator converts written narration scripts up to 4,000 characters into natural spoken audio directly in your browser. Choose among six distinct AI voices (Kore, Puck, Charon, Aoede, Fenrir, and Leda), guide tone with an optional Delivery direction prompt, audition playback inline, and download uncompressed `.wav` audio.",
-    lastUpdated: "November 2026",
-    lastUpdatedIso: "2026-11-12",
+      "Marvedge Voiceover Generator converts plain-text scripts up to 1,000 characters into 24 kHz, 16-bit mono WAV narration through a server-side Piper speech gateway (internal/staging preview). Choose among six US English voices (Clara, Mason, Graham, Hannah, Grant, and Natalie), apply one of four delivery tones (Natural, Energetic, Calm, Dramatic), audition inline at 0.75x to 1.5x preview speed, and download `.wav` audio.",
+    lastUpdated: "December 2026",
+    lastUpdatedIso: "2026-12-14",
     capabilities: [
-      "6 distinct studio AI voices",
-      "Custom tone & delivery prompt",
-      "Up to 4,000 characters per take",
-      "Instant inline play & .wav download",
+      "6 verified US English voices",
+      "4 preset delivery tones",
+      "Up to 1,000 chars (~500/take)",
+      "24 kHz 16-bit mono WAV export",
     ],
     howItWorks: {
       heading: "How to generate studio-grade voiceovers from text",
       intro:
-        "No microphone acoustic room setup or choppy rerecordings just to tweak one product feature name.",
+        "Skip microphone acoustic setup or choppy rerecordings just to tweak one product feature name.",
       steps: [
         {
-          title: "Write or paste your script (up to 4,000 characters)",
-          body: "Enter clean conversational narration (roughly 4 to 5 minutes of speech max) into the Script field. Punctuation controls natural breathing rhythm.",
+          title: "Write or paste plain text (up to 1,000 characters)",
+          body: "Enter plain-text narration (HTML and SSML tags are rejected) into the Script box. Scripts over 500 characters automatically split on word boundaries into ~500-character takes and stitch into one continuous WAV.",
         },
         {
-          title: "Pick a voice persona and optional Delivery style",
-          body: "Choose from Kore (Firm & clear), Puck (Upbeat), Charon (Informative), Aoede (Breezy), Fenrir (Excitable), or Leda (Youthful). Optionally cue tone in Delivery (e.g. 'warmly, calm pace' or 'confident documentary narrator').",
+          title: "Pick a voice persona and delivery tone",
+          body: "Select from Clara (Firm & clear), Mason (Bright & engaging), Graham (Informative), Hannah (Warm & natural), Grant (Crisp & resonant), or Natalie (Articulate & clear), then choose Natural, Energetic, Calm, or Dramatic.",
         },
         {
           title: "Generate, audition playback, and download WAV",
-          body: "Click Generate voiceover to hear instant autoplay playback right below the form, then click Download to save `voiceover.wav` cleanly for Premiere, CapCut, or slide decks.",
+          body: "Click Generate voiceover to synthesize WAV audio through `/api/voiceover/generate`, preview inline with client-side 0.75x to 1.5x playback speed, and click Download .wav to save `voiceover-<voice>.wav`.",
         },
       ],
     },
     environments: {
-      heading: "Six tuned voices across SaaS demos, explainers, and ads",
+      heading: "Six verified voices across demos, explainers, and walkthroughs",
       intro:
-        "Different channels call for distinct pacing. Test the exact same script across two voices cleanly before locking edits.",
+        "Different channels call for distinct pacing. Re-run the same script across different voices or tones to compare takes cleanly.",
       cards: [
         {
-          title: "Kore & Charon (Clear Authority)",
+          title: "Clara & Graham (Clear Authority)",
           steps: [
-            "Kore (Firm & clear) fits B2B product walkthroughs, onboarding tours, and executive feature updates.",
-            "Charon (Informative) keeps educational tutorials, course modules, and documentation videos calm and grounded.",
-            "Pair with subtle delivery notes like 'instructional pace, clear enunciation'.",
+            "Clara (Firm & clear) fits B2B product walkthroughs, onboarding tours, and technical documentation.",
+            "Graham (Informative) keeps educational tutorials, training modules, and deep-dive videos measured and grounded.",
+            "Pair with the Calm or Natural tone presets for steady instructional pacing.",
           ],
         },
         {
-          title: "Puck, Aoede & Fenrir",
+          title: "Mason, Hannah, Grant & Natalie",
           steps: [
-            "Puck (Upbeat) works cleanly on Product Hunt trailers, snappy feature launches, and Reels.",
-            "Aoede (Breezy) feels friendly and natural for lifestyle brands and creator intros.",
-            "Fenrir (Excitable) punches energetic hooks inside ads and short-form teasers.",
+            "Mason (Bright & engaging) works cleanly on product launch trailers and feature highlights.",
+            "Hannah (Warm & natural) suits conversational creator introductions and storytelling.",
+            "Grant (Crisp & resonant) and Natalie (Articulate & clear) deliver confident announcements and modern app demos.",
           ],
         },
         {
-          title: "Uncompressed WAV Ready to Cut",
+          title: "Normalized 24 kHz Mono WAV Export",
           steps: [
-            "Exports clean uncompressed `voiceover.wav` audio ready for editing.",
+            "Outputs valid uncompressed `voiceover-<voice>.wav` audio normalized to 24,000 Hz, 16-bit mono PCM.",
             "Drag straight into DaVinci Resolve, Premiere Pro, CapCut, iMovie, or Keynote.",
-            "Zero license strings or paid voice-seat watermarks.",
+            "Internal/staging preview builds on isolated Piper TTS models with OpenSLR 109 Hi-Fi TTS CC BY 4.0 attribution for Natalie.",
           ],
         },
       ],
-      note: "Controlling pacing with Delivery prompts & punctuation. Think of the Delivery field like directing a voice actor behind glass (`Say calmly, conversational tempo:`). Combine it with short crisp sentences, commas for brief breaths, and ellipses or line breaks where you want extra pause between UI steps.",
+      note: "Controlling tone and punctuation pauses: Choose Natural, Energetic, Calm, or Dramatic to steer synthesis prosody, and use commas, periods, and line breaks for natural breathing pauses. The 0.75x to 1.5x speed pills adjust browser playback preview only and are never sent as a synthesis parameter.",
     },
     specs: {
       heading: "Voice inventory, script limit, and audio export specs",
       intro:
-        "Review character boundaries and voice characteristics before scripting a full release narration.",
+        "Review character boundaries, voice models, and server timeout limits before scripting multi-take narration.",
       items: [
         {
           label: "Voice library",
-          value: "6 personas",
-          detail: "Kore, Puck, Charon, Aoede, Fenrir, and Leda built on Gemini speech synthesis.",
+          value: "6 US English voices",
+          detail: "Clara, Mason, Graham, Hannah, Grant, and Natalie running on our isolated Piper CPU sidecar (Kokoro fallback / Gemini planned).",
         },
         {
           label: "Script cap",
-          value: "4,000 chars max",
-          detail: "Visible live character counter (`.../4000`) updates as you type.",
+          value: "1,000 chars max",
+          detail: "Live character counter tracks up to 1,000 characters; scripts above 500 characters split into ~500-character takes.",
         },
         {
-          label: "Delivery field",
-          value: "Style steering",
-          detail: "Freeform tone guidance prepended cleanly (`Say <style>: <script>`).",
+          label: "Delivery tone",
+          value: "4 preset tones",
+          detail: "Natural, Energetic, Calm, and Dramatic map to verified prosody parameters; playback speed (0.75x to 1.5x) is browser-only.",
         },
         {
           label: "Audio container",
-          value: "voiceover.wav",
-          detail: "Clean uncompressed waveform export ideal for timeline NLE mixing.",
+          value: "24 kHz mono WAV",
+          detail: "Uncompressed 24,000 Hz 16-bit mono PCM exported as `voiceover-<voice>.wav` (MP3 export is not offered).",
         },
         {
           label: "Playback check",
-          value: "Built-in <audio>",
-          detail: "Instant inline scrubbing and auditioning directly under Generate button.",
+          value: "Inline <audio> + speed",
+          detail: "Browser preview loads the generated WAV Blob URL with 0.75x, 1x, 1.25x, and 1.5x preview controls.",
         },
         {
-          label: "Account wall",
-          value: "None",
-          detail: "Generate and test line reads immediately without voice-slot signups.",
+          label: "Timeout & access",
+          value: "Internal / staging preview",
+          detail: "Enforces a 25s per-take / 55s total server timeout and rate limits without account signups.",
         },
       ],
       callouts: [
         {
-          title: "Break long 10-minute scripts into scene takes",
-          body: "Even under 4,000 characters, generating scene-by-scene clips makes slipping animations around video edits way easier than fighting one monolithic 4-minute WAV track.",
+          title: "Split longer narrations into ~1,000-character sections",
+          body: "Generate each scene or section within the 1,000-character budget so audio stays well within the 25s per-take timeout and drops cleanly onto video timelines.",
         },
         {
           title: "Fixing tricky brand or technical pronunciation",
-          body: "If an unusual product name blends syllables awkwardly, swap it phonetically (e.g. writing 'Marv-edge' or 'Postgres' -> 'Post-gres') in a quick re-run without touching timing.",
+          body: "If an unusual product name blends syllables awkwardly, swap it phonetically (e.g. writing 'Marv-edge' or 'Postgres' -> 'Post-gres') in a quick re-run.",
         },
         {
           title: "Always pair spoken demos with subtitles",
-          body: "Drop your finished video cut with this WAV narration into Marvedge Subtitle Generator so social feeds keep silent viewers engaged automatically.",
+          body: "Drop your finished video cut with this WAV narration into Marvedge Subtitle Generator so social feeds keep silent viewers engaged.",
         },
       ],
     },
@@ -1220,58 +1220,58 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
         {
           target: "Product demo narration & feature announcements",
           status: "Yes",
-          detail: "Pair Kore or Puck with Demo Script Generator for crisp 60-second walks.",
+          detail: "Pair Clara or Mason with Demo Script Generator and Natural or Energetic tone.",
         },
         {
           target: "YouTube tutorial & SaaS help center explainers",
           status: "Yes",
-          detail: "Select Charon or Kore with a 'clear, friendly guide' delivery hint.",
+          detail: "Select Graham or Hannah with the Calm tone preset for steady pacing.",
         },
         {
-          target: "Vertical Reels, TikTok & launch teasers",
+          target: "Short launch hooks & promotional announcements",
           status: "Yes",
-          detail: "Use Puck, Aoede, or Fenrir with Delivery set to 'warmly, with energy'.",
+          detail: "Use Grant or Natalie with Energetic or Dramatic delivery tones.",
         },
         {
-          target: "Voice cloning from custom audio samples",
+          target: "Voice cloning, SSML markup, or regional accent filters",
           status: "No",
-          detail: "Provides 6 clean studio voices safely without personal voice-cloning risk.",
+          detail: "Plain-text English-first MVP with 6 curated voices; HTML and SSML tags are rejected.",
         },
         {
-          target: "Scripts above 4,000 characters in one click",
+          target: "Scripts above 1,000 characters in one request",
           status: "Partial",
           detail:
-            "Split multi-chapter narration into 2-3 clean takes (~3,500 chars each) and stitch in your editor.",
+            "Split longer scripts into separate runs of up to 1,000 characters (~500 chars per take) and join them in your video editor.",
         },
       ],
     },
     troubleshooting: {
       heading: "Troubleshooting AI voiceover takes",
-      intro: "Fix awkward pronunciation, cutoffs, or temporary rate errors cleanly.",
+      intro: "Fix awkward pronunciation, character-limit warnings, or temporary rate-limit errors cleanly.",
       items: [
         {
-          issue: "Pacing ran too fast through technical acronyms",
-          fix: "Add periods or commas around clauses, write out symbols like `&` as `and`, and include 'moderate pace, pause slightly between sentences' inside Delivery.",
+          issue: "Generate button disabled or limit warning appears",
+          fix: "Check that your script is plain text between 1 and 1,000 characters; scripts above 1,000 characters or with HTML/SSML tags are blocked.",
         },
         {
-          issue: "Text cut off near end of long paste",
-          fix: "The Script box caps cleanly at `4000` characters (`maxLength={4000}`). Trim trailing sentences into a second separate take cleanly.",
+          issue: "Pacing sounds too fast or lacks pauses between steps",
+          fix: "Try the Calm tone preset, add commas, periods, or line breaks in your script, or adjust 0.75x to 1.5x browser preview speed.",
         },
         {
-          issue: "Voice sounds different from requested Delivery tag",
-          fix: "Keep Delivery instructions short and expressive ('warmly, conversational', 'slow and reassuring') rather than multi-sentence formatting paragraphs.",
+          issue: "Inline preview blocked or won't play in browser",
+          fix: "Click Download .wav to save the file locally; blob: media playback requires CSP `media-src 'self' blob:` support.",
         },
         {
           issue: "Error: Too many requests or temporary timeout",
-          fix: "Wait briefly and hit Generate voiceover again; if converting large scripts, generate one clean section per take.",
+          fix: "Use the Retry button after the indicated cooldown, and keep scripts concise (under 1,000 characters) for fast multi-take synthesis.",
         },
       ],
     },
     privacy: {
-      heading: "Safe studio synthesis without voice impersonation risks",
+      heading: "Server-side synthesis & internal/staging release notice",
       paragraphs: [
-        "Six curated voices eliminate unauthorized celebrity likeness or talent clearance disputes. Rendered audio decodes directly into a browser `.wav` Blob you save locally.",
-        "Use downloaded `.wav` tracks inside product videos, docs, paid ads, and internal training.",
+        "Your plain-text script is sent to our server-side `/api/voiceover/generate` gateway and isolated Piper CPU sidecar to synthesize uncompressed `.wav` audio, with all outputs labeled as AI-generated speech.",
+        "This tool is currently an internal/staging preview pending final legal approval; Natalie (`en_US-kathleen-medium`) requires Hi-Fi Multi-Speaker English TTS Dataset (Reader 92 Cori Samuel, NVIDIA Corporation, OpenSLR 109, CC BY 4.0) attribution.",
       ],
     },
   },
