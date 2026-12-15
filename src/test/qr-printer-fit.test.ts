@@ -88,3 +88,25 @@ describe("QrPrinter page-fit & Marvedge branding", () => {
     expect(source).toContain('src="/marvedge-logo.png"');
   });
 });
+
+import { computePrintSuggestions } from "../components/tools/QrPrinter";
+
+describe("QrPrinter suggested fixes", () => {
+  it("suggests reducing rows to 2 or switching to A4 Portrait for A5 Landscape 3x4 at 35mm", () => {
+    const suggestions = computePrintSuggestions({
+      paper: "a5",
+      landscape: true,
+      margin: 10,
+      qrMm: 35,
+      borderOn: true,
+      borderMm: 1,
+      caption: "Scan me",
+      cols: 3,
+      rows: 4,
+      gap: 6,
+      moduleCount: 29,
+    });
+    expect(suggestions.some((s) => s.action.type === "rows" && s.action.rows === 2)).toBe(true);
+    expect(suggestions.some((s) => s.action.type === "paper" && s.action.paper === "a4" && !s.action.landscape)).toBe(true);
+  });
+});

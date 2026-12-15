@@ -1,349 +1,235 @@
-# Marvedge Shared Video Core (`src/lib/video-core`)
+# Marvedge Tools — Engineering Contributions & Shared Video Core
 
-> **Enterprise Engineering Documentation · Seven-Tool Media & QR Suite**  
-> **Primary Contributor:** Jitendra Kumar Verma (`jvjitendra`)  
-> **Last Updated:** 09 December 2026 — 10:44 PM IST
-
----
-
-## Table of Contents
-
-1. [Project Header and Engineering Overview](#1-project-header-and-engineering-overview)
-2. [Executive Technical Summary](#2-executive-technical-summary)
-3. [Seven-Tool Overview Dashboard](#3-seven-tool-overview-dashboard)
-4. [System Architecture & Pipelines](#4-system-architecture--pipelines)
-5. [Shared Video Core — Engineering Background](#5-shared-video-core--engineering-background)
-6. [Complete Development Timeline](#6-complete-development-timeline)
-7. [Module Structure and Responsibilities](#7-module-structure-and-responsibilities)
-8. [Public API and Integration Guide](#8-public-api-and-integration-guide)
-9. [Memory Management and Resource Limits](#9-memory-management-and-resource-limits)
-10. [Seven-Tool Technical Documentation](#10-seven-tool-technical-documentation)
-11. [Engineering Contribution Showcase — Jitendra Kumar Verma](#11-engineering-contribution-showcase--jitendra-kumar-verma)
-12. [Progress UI — Engineering Architecture](#12-progress-ui--engineering-architecture)
-13. [Data Visualization Dashboard](#13-data-visualization-dashboard)
-14. [Testing and Verification Dashboard](#14-testing-and-verification-dashboard)
-15. [Browser Compatibility and Technical Considerations](#15-browser-compatibility-and-technical-considerations)
-16. [Contributors, Ownership and Maintenance](#16-contributors-ownership-and-maintenance)
-17. [Release Readiness and Final Technical Status](#17-release-readiness-and-final-technical-status)
+> **Repository:** `Marvedge/marvedge-tools`
+> **Primary Contributor:** Jitendra Kumar Verma (`jvjitendra`)
+> **Last Updated:** 16 December 2026 — 01:34 AM IST
 
 ---
 
-## 1. Project Header and Engineering Overview
+## 1. Project Overview
 
-The **Marvedge Shared Video Core** (`src/lib/video-core`) is the browser-native media infrastructure powering client-side video, GIF, QR, and favicon utilities in `marvedge-tools`. All processing executes 100% client-side using standard Web APIs (`HTMLVideoElement`, `HTMLCanvasElement`, `Web Workers`, transferable `ArrayBuffer`s, `MediaRecorder`, and `AbortSignal`) with zero server-side uploads.
+Marvedge Tools is a suite of browser-based media and utility tools that run directly on the user's device with no server uploads. This document records the engineering improvements and new features contributed by **Jitendra Kumar Verma** across six core tools, along with the shared video-processing infrastructure.
 
-| Layer | Scope | Primary Modules |
-| --- | --- | --- |
-| **Shared Video Infrastructure** | Validation, probing, memory budgeting, worker GIF encoding | `src/lib/video-core/*`, `src/lib/video-preview-loop.ts` |
-| **Video & GIF Processing Tools** | MP4 to GIF, GIF Compressor, Video Compressor, Aspect Ratio | `src/components/tools/VideoTools.tsx`, `src/lib/gif-memory.ts` |
-| **QR & Image Utilities** | QR Code Generator (6 templates), Favicon Generator | `src/components/tools/ImageTools.tsx`, `src/lib/qr-*.ts` |
-| **Printing & Export** | QR Print Sheet layout, page-fit validation, Marvedge branding | `src/components/tools/QrPrinter.tsx`, `src/lib/qr-card.ts` |
-
----
-
-## 2. Executive Technical Summary
-
-- **Zero-Server Media Processing:** All seven tools run locally in the browser with deterministic memory guards (`250 MB` desktop / `150 MB` mobile) and explicit `URL.revokeObjectURL()` + `AbortController` cleanup.
-- **Unified Progress Language:** MP4 to GIF, GIF Compressor, Video Compressor, Video Aspect Ratio Converter, and Favicon Generator share the Marvedge cream/border progress-card design (`#FAF7F0` / `#D6CCB5`, `role="progressbar"`).
-- **Complete QR Redesign:** Jitendra Kumar Verma redesigned the QR Code Generator UI, all six individual QR templates (Website, Text, Wi-Fi, Email, Phone, vCard 3.0), and Marvedge branding beneath generated QR codes and print sheets.
+1. **QR Code Generator & Printer**
+2. **Video Aspect Ratio Changer**
+3. **Video Compressor**
+4. **Favicon Generator**
+5. **MP4 to GIF**
+6. **GIF Compressor**
 
 ---
 
-## 3. Seven-Tool Overview Dashboard
+## 2. My Contributions — Six Tools
 
-| Tool | Main Functionality | Major Engineering Areas | Primary Source |
-| --- | --- | --- | --- |
-| **MP4 to GIF** | Video-to-GIF conversion | Worker encoding, 20s trim, preview loop, progress | `VideoTools.tsx` (`Mp4ToGif`) |
-| **GIF Compressor** | GIF optimization | Streaming `decompressFrame()`, memory guard, size summary | `VideoTools.tsx` (`GifCompressor`) |
-| **Video Compressor** | Video compression | `compressToTargetSize()` (WebCodecs via Mediabunny, VP9 constant bitrate with a correction loop), `computeCompressionBitrates()` for the MediaRecorder fallback, relative presets, before/after summary | `VideoTools.tsx` (`VideoCompressor`), `compress-to-target.ts` |
-| **Video Aspect Ratio Converter** | Video reframing | 16:9 / 9:16 / 1:1 / 4:5, blur/pad/crop, `MediaRecorder` | `VideoTools.tsx` (`AspectRatio`) |
-| **QR Code Generator** | QR generation | 6 redesigned templates, `libphonenumber-js/max`, branding | `ImageTools.tsx` (`QrGenerator`) |
-| **QR Printer** | QR sheet printing | `computePrintFitMetrics()`, A4/A5/A6/Letter, `/marvedge-logo.png` | `QrPrinter.tsx` (`QrPrinter`) |
-| **Favicon Generator** | Favicon packaging | Multi-size `.ico`, `site.webmanifest`, `snippet.html`, ZIP | `ImageTools.tsx` (`FaviconGenerator`) |
+### 2.1 QR Code Generator & Printer
+
+**Initially**
+- Users could generate basic QR codes and print a sheet of QR codes.
+- Website and Text inputs were combined, and the print sheet had fixed preview sizing.
+
+**Problems Identified**
+- Long URLs and text overflowed exported QR cards.
+- Phone numbers lacked country selection and international formatting validation.
+- The print sheet leaked onto mobile screens, clipped previews/warnings, and offered no guidance when QR codes did not fit on the selected paper.
+
+**My Contributions — Jitendra Kumar Verma**
+- Redesigned the QR Code Generator interface with six dedicated templates: **Website**, **Text**, **Wi-Fi**, **Email**, **Phone**, and **vCard 3.0**.
+- Added Marvedge branding beneath generated QR codes for PNG and SVG downloads.
+- Added a searchable global country selector (defaulting to India `+91`) with international phone number validation and clean `tel:` URI formatting.
+- Fixed print-sheet screen overflow and made the print preview resize automatically to fit desktop and mobile screens.
+- Added smart print-layout suggestions when QR codes do not fit the selected paper, with one-click **Apply** buttons that update controls and refresh the preview immediately.
+- Restored the Marvedge logo in the print-sheet footer.
+
+**Final Improvements**
+- Users can create, customize, brand, download (PNG/SVG), and print scannable QR codes for six use cases without layout clipping or manual trial-and-error.
+
+**Technical Details**
+- Files: `src/components/tools/ImageTools.tsx` (`QrGenerator`), `src/components/tools/QrPrinter.tsx`, `src/components/tools/PhoneCountryInput.tsx`, `src/lib/qr-payload.ts`, `src/lib/qr-phone.ts`, `src/lib/qr-card.ts`
+- Functions: `buildQrPayload()`, `getAllPhoneCountries()`, `computePrintFitMetrics()`, `computePrintSuggestions()`, `exportBrandedQrPng()`, `wrapBrandedQrSvg()`
+- Libraries: `qrcode`, `libphonenumber-js/max`
+- Tests: `src/test/qr-payload.test.ts`, `src/test/qr-phone-and-vcard.test.ts`, `src/test/qr-render.test.ts`, `src/test/qr-printer-fit.test.ts`
 
 ---
 
-## 4. System Architecture & Pipelines
+### 2.2 Video Aspect Ratio Changer
 
-### A. Complete System Architecture
+**Initially**
+- Originally introduced by **Abhishek Singh Chauhan** (`T-00024`) as a standalone page for changing video aspect ratios.
+
+**Problems Identified**
+- Lacked shared file-size/metadata validation, clear progress stages, and reliable cancellation/cleanup.
+
+**My Contributions — Jitendra Kumar Verma**
+- Integrated the tool into the unified Marvedge tool layout (`T-00019`) with shared video validation and metadata checks.
+- Verified support for four aspect ratios (**16:9**, **9:16**, **1:1**, **4:5**) and three fill modes (**blur**, **padding**, **crop**).
+- Added a live progress bar with six clear stage messages and accurate percentage updates.
+- Added clean cancellation and automatic memory cleanup when switching or removing videos.
+
+**Final Improvements**
+- Users can reframe videos for social platforms with live preview, clear progress feedback, and reliable cancellation.
+
+**Technical Details**
+- Files: `src/components/tools/VideoTools.tsx` (`AspectRatio`), `src/lib/video-core/validation.ts`, `src/lib/video-core/probe.ts`
+- Functions: `paintAspectFrame()`, `recordVideo()`, `getAspectRatioMilestoneMessage()`, `validateVideoFile()`, `probeVideo()`
+- Tests: `src/test/video-aspect-ratio.test.tsx`
+
+---
+
+### 2.3 Video Compressor
+
+**Initially**
+- Originally implemented by **Abhishek Singh Chauhan** (`T-00023`) with a 100 MB input limit, 25/50/100 MB presets, and 128 kbps audio.
+
+**Problems Identified**
+- Small clips could be inflated to much larger file sizes because target presets were not capped against the source video's bitrate.
+- Decode errors were not surfaced immediately, and users only saw the output size without a clear before/after comparison.
+
+**My Contributions — Jitendra Kumar Verma**
+- Improved bitrate calculation so small videos are capped at 75% of their source bitrate instead of being inflated.
+- Added immediate decode error reporting when a browser cannot read a video codec.
+- Added stale-job protection so cancelled or older compression jobs cannot overwrite newer UI state.
+- Added a six-stage live progress bar and a before/after file-size summary showing original size, output size, space saved (or additional size), and percentage change.
+- Fixed the Cancel button so pressing Cancel immediately stops the spinner and exits the processing state.
+
+**Final Improvements**
+- Users get honest file-size estimates, clear progress updates, working cancellation, and transparent before/after compression results.
+
+**Technical Details**
+- File: `src/components/tools/VideoTools.tsx` (`VideoCompressor`)
+- Functions: `computeCompressionBitrates()`, `getCompressionMilestoneMessage()`
+- Tests: `src/test/video-compressor-regression.test.ts`
+
+---
+
+### 2.4 Favicon Generator
+
+**Initially**
+- Basic favicon generator creating individual icon sizes without bundled web integration files or progress feedback.
+
+**Problems Identified**
+- Users had to assemble manifest and HTML snippets manually, and temporary preview URLs were not cleaned up.
+
+**My Contributions — Jitendra Kumar Verma**
+- Added multi-size PNG and `.ico` generation packaged together with `site.webmanifest` and an HTML `<head>` `snippet.html` inside a single ZIP download.
+- Added a five-stage progress bar, empty-output protection, and automatic memory cleanup on logo replacement.
+
+**Final Improvements**
+- Users can upload a logo once and download a complete, ready-to-deploy favicon kit.
+
+**Technical Details**
+- File: `src/components/tools/ImageTools.tsx` (`FaviconGenerator`)
+- Tests: `src/test/favicon-generator.test.ts`, `src/test/favicon-generator-progress.test.ts`
+
+---
+
+### 2.5 MP4 to GIF
+
+**Initially**
+- Converted video frames to GIF synchronously on the browser's main thread without pre-flight validation or memory limits.
+
+**Problems Identified**
+- Main-thread processing froze the browser UI, invalid videos caused errors, and large files risked mobile browser crashes.
+
+**My Contributions — Jitendra Kumar Verma**
+- Built the Shared Video Core (`T-00012`) to move GIF encoding into a background Web Worker so the browser stays responsive.
+- Added video format validation, metadata probing, a 20-second trim limit, and live loop preview controls.
+- Added desktop (250 MB) and mobile (150 MB) memory safeguards, live progress updates, cancellation, and automatic resource cleanup.
+
+**Final Improvements**
+- Users can trim and convert videos into GIFs smoothly in the browser without freezing their device.
+
+**Technical Details**
+- Files: `src/components/tools/VideoTools.tsx` (`Mp4ToGif`), `src/lib/video-core/*`, `src/lib/video-preview-loop.ts`
+- Functions: `encodeVideoToGif()`, `validateVideoFile()`, `probeVideo()`, `estimateMemoryBudget()`, `normalizeLoopBounds()`
+- Tests: `src/test/mp4-to-gif.test.ts`, `src/test/mp4-to-gif-progress.test.ts`, `src/test/video-core.test.ts`, `src/test/probe.test.ts`, `src/test/memory-guard.test.ts`
+
+---
+
+### 2.6 GIF Compressor
+
+**Initially**
+- Decoded all GIF frames into memory at full resolution before compressing.
+
+**Problems Identified**
+- Caused high memory usage on large animated GIFs and lacked clear stage-by-stage progress feedback.
+
+**My Contributions — Jitendra Kumar Verma**
+- Switched to streaming frame-by-frame decoding with immediate output-canvas resizing to cut memory usage.
+- Added a dedicated GIF memory guard (100 MB input limit; 250 MB desktop / 150 MB mobile budgets).
+- Added a five-stage progress bar, working cancellation, and a before/after size-reduction summary.
+
+**Final Improvements**
+- Users can compress large animated GIFs safely with clear progress and space-saved feedback.
+
+**Technical Details**
+- Files: `src/components/tools/VideoTools.tsx` (`GifCompressor`), `src/lib/gif-memory.ts`
+- Functions: `validateGifFile()`, `estimateGifProcessingMemory()`
+- Tests: `src/test/gif-compressor.test.ts`, `src/test/gif-compressor-progress.test.ts`, `src/test/gif-memory.test.ts`
+
+---
+
+## 3. Important Engineering Improvements
+
+- **Client-Side Privacy:** All six tools process files locally in the browser with zero server uploads.
+- **Memory & Lifecycle Safety:** Added `AbortController` cancellation, `URL.revokeObjectURL()` cleanup, and desktop/mobile memory budgets (`250 MB` / `150 MB`).
+- **Honest Output Reporting:** Video Compressor and GIF Compressor report actual before/after sizes and warn if an output is larger.
+
+---
+
+## 4. Shared Video Core — Technical Overview
 
 ```mermaid
 flowchart TD
-    IN["User File Input"] --> VAL["validateVideoFile() / validateGifFile()"]
+    IN["User File Input"] --> VAL["validateVideoFile()"]
     VAL -->|"250 MB Desktop / 150 MB Mobile"| PROBE["probeVideo()"]
-    PROBE -->|"Metadata: Duration, Width, Height"| MEM["estimateMemoryBudget()"]
-    MEM --> ROUTE{"Tool Pipeline"}
+    PROBE -->|"Duration, Width, Height, Codec"| MEM["estimateMemoryBudget()"]
+    MEM --> ROUTE{"Pipeline"}
     ROUTE -->|"MP4 to GIF"| GIFW["encodeVideoToGif() -> video.worker.ts"]
     ROUTE -->|"Aspect Ratio"| AR["paintAspectFrame() + recordVideo()"]
-    ROUTE -->|"Video Compressor"| VC["computeCompressionBitrates() + MediaRecorder"]
-    GIFW --> PROG["Progress Card + Preview + Download"]
-    AR --> PROG
-    VC --> PROG
-    PROG --> CLEAN["AbortController + URL.revokeObjectURL()"]
-```
-
-*Shared validation, probing, and memory-budgeting feed tool-specific pipelines, all converging on unified progress feedback and deterministic resource cleanup.*
-
-### B. GIF Processing Pipeline
-
-```mermaid
-flowchart LR
-    A["Input Video"] --> B["validateVideoFile()"]
-    B --> C["probeVideo()"]
-    C --> D["Canvas Frame Extraction"]
-    D -->|"Transferable ArrayBuffer"| E["video.worker.ts"]
-    E --> F["NeuQuant + LZW"]
-    F --> G["GIF Blob + Download"]
-    D -.->|"AbortSignal"| H["Cancel & Revoke URL"]
-```
-
-### C. Video Compressor Lifecycle
-
-```mermaid
-flowchart LR
-    A["Upload (<=100 MB)"] --> B["Metadata + Duration"]
-    B --> C["Preset (25/50/100 MB)"]
-    C --> D["computeCompressionBitrates() (75% Source Cap)"]
-    D --> E["MediaRecorder + Milestone Progress"]
-    E --> F["Before/After Size Summary + Download"]
-    B -.->|"onError"| G["Decode Error Alert"]
-```
-
-### D. Aspect Ratio Processing Diagram
-
-```mermaid
-flowchart LR
-    A["Input Video"] --> B["Ratio (16:9, 9:16, 1:1, 4:5)"]
-    B --> C["Fill Mode (Blur / Pad / Crop)"]
-    C --> D["paintAspectFrame() Preview"]
-    D --> E["recordVideo() + Audio Capture"]
-    E --> F["Milestone Progress + Download"]
-```
-
-### E. QR Generation & Printing Architecture
-
-```mermaid
-flowchart TD
-    T["6 QR Types: Website, Text, Wi-Fi, Email, Phone, vCard 3.0"] --> P["qr-payload.ts + qr-phone.ts (+91 Default)"]
-    P --> R["QrGenerator Redesigned Templates"]
-    R --> B["Marvedge Branding: exportBrandedQrPng / wrapBrandedQrSvg"]
-    R --> PR["QrPrinter: computePrintFitMetrics()"]
-    PR -->|"A4 / A5 / A6 / Letter"| OUT["Print Sheet + /marvedge-logo.png Footer"]
-```
-
-### F. Favicon Export Pipeline
-
-```mermaid
-flowchart LR
-    A["Input Image"] --> B["Validation + Crop"]
-    B --> C["Multi-Size Canvas Icons"]
-    C --> D[".ico + site.webmanifest + snippet.html"]
-    D --> E["ZIP Download + URL Cleanup"]
+    GIFW --> CLEAN["AbortController + URL.revokeObjectURL()"]
+    AR --> CLEAN
 ```
 
 ---
 
-## 5. Shared Video Core — Engineering Background
+## 5. Progress Tracking
 
-Prior to Shared Video Core extraction, `Mp4ToGif` ran frame extraction and `gifenc` quantization synchronously on the main UI thread, lacked pre-flight format/size validation, had no working-memory budget checks (risking mobile OOM crashes), and lacked `AbortSignal` or `URL.revokeObjectURL()` cleanup. Extracting `src/lib/video-core` isolated these concerns behind strict TypeScript contracts.
-
----
-
-## 6. Complete Development Timeline
-
-```mermaid
-timeline
-    title Marvedge Tools & Shared Video Core Timeline
-    2026-11-22 : 7e067ee Repository bootstrap (Sarthak Kumar Behera)
-    2026-11-25 : T-00021 Architecture Decision & T-00023 Compressor Presets (Abhishek Singh Chauhan)
-    2026-11-25 : T-00012 Shared Video Core & MP4-to-GIF + UI Migration (Jitendra Kumar Verma)
-    2026-11-26 : T-00024 Initial Video Aspect Ratio (Abhishek Singh Chauhan)
-    2026-12-03 : T-00019 Aspect Ratio Peer Review, validation.ts & README Redesign (Jitendra Kumar Verma)
-    2026-12-05 : 082ef74 Media & QR Generator Regressions Fixed (Jitendra Kumar Verma)
-    2026-12-07 : Release Readiness, Milestone Progress UI, QR Printer & Video Core Docs (Jitendra Kumar Verma)
-    2026-12-09 : B0001–B0004 Production Bug Fixes — QR Printer Portal/Preview & MP4-to-GIF/Video Compressor Verification (Jitendra Kumar Verma)
-```
-
----
-
-## 7. Module Structure and Responsibilities
-
-```text
-src/lib/video-core/
-├── types.ts          # VideoMetadata, EncodingOptions, MemoryBudgetEstimate, Worker messages
-├── validation.ts     # Authoritative VIDEO_CONFIG, isMobileDevice(), validateVideoFile()
-├── probe.ts          # HTMLVideoElement metadata prober & early format rejection
-├── gifenc.ts         # Universal ESM/CJS resolver for GIFEncoder, quantize, applyPalette
-├── memory-guard.ts   # Working-memory estimator & 250 MB / 150 MB budget guard
-├── video.worker.ts   # Dedicated Web Worker for off-thread NeuQuant + LZW encoding
-├── controller.ts     # encodeVideoToGif() orchestrator, seekVideo(), AbortSignal & cleanup
-├── index.ts          # Public barrel exports (@/lib/video-core)
-└── README.md         # Engineering documentation
-```
-
----
-
-## 8. Public API and Integration Guide
-
-```ts
-import {
-  VIDEO_CONFIG,
-  validateVideoFile,
-  isMobileDevice,
-  probeVideo,
-  estimateMemoryBudget,
-  encodeVideoToGif,
-  type VideoMetadata,
-} from "@/lib/video-core";
-```
-
----
-
-## 9. Memory Management and Resource Limits
-
-| Platform / Tool | Input File Limit | Working-Memory Budget | Enforcement |
+| Tool | Progress Mechanism | Processing Stages | Progress Source |
 | --- | --- | --- | --- |
-| **Desktop** (`Mp4ToGif`, `AspectRatio`) | `250 MB` | `250 MB` | `validateVideoFile()` + `estimateMemoryBudget()` |
-| **Mobile** (Android / iPhone / iPad) | `150 MB` | `150 MB` | `isMobileDevice()` + `validateVideoFile()` |
-| **Video Compressor** (`T-00023`) | `100 MB` | Browser `MediaRecorder` | `COMPRESS_MAX_FILE_SIZE_MB = 100` |
-| **GIF Compressor** (`gif-memory.ts`) | `100 MB` | `250 MB` / `150 MB` | `validateGifFile()` + `estimateGifProcessingMemory()` |
+| **MP4 to GIF** | Callback + stage-based | Worker-driven status + `100%` | `encodeVideoToGif()` worker callbacks |
+| **GIF Compressor** | Stage + frame-loop | 5-stage status + `100%` | Streaming `decompressFrame()` loop |
+| **Video Compressor** | Milestone-based | 6 milestones (`getCompressionMilestoneMessage`) | `vid.currentTime / v.dur` (`MediaRecorder`) |
+| **Aspect Ratio** | Milestone-based | 6 milestones (`getAspectRatioMilestoneMessage`) | `recordVideo()` (`currentTime / duration`) |
+| **Favicon Generator** | Stage-based | 5-stage status + `100%` | Multi-size canvas & ZIP packaging |
+| **QR Generator** | Synchronous render | Instant canvas/SVG update (no progress bar) | `QRCode.create()` + `drawQr()` |
 
 ---
 
-## 10. Seven-Tool Technical Documentation
+## 6. Testing & Verification
 
-### 10.1 MP4 to GIF
-- **Component & Route:** `Mp4ToGif` (`/mp4-to-gif`)
-- **Contributor:** Jitendra Kumar Verma (`T-00012`)
-- **Processing:** Off-thread `encodeVideoToGif()` via `video.worker.ts` with transferable `ArrayBuffer`s and a 20-second trim cap.
-- **Preview & Cleanup:** `video-preview-loop.ts` (`normalizeLoopBounds`, `computeLoopAction`, `playVideoSafely`), `AbortController` cancellation, and `URL.revokeObjectURL()` teardown.
-- **Relevant Files:** `src/components/tools/VideoTools.tsx`, `src/lib/video-core/*`, `src/lib/video-preview-loop.ts`, `src/test/mp4-to-gif.test.ts`.
-
-### 10.2 GIF Compressor
-- **Component & Route:** `GifCompressor` (`/gif-compressor`)
-- **Contributor:** Jitendra Kumar Verma
-- **Processing & Memory:** Streaming per-frame `decompressFrame()` with immediate output-canvas resizing and `estimateGifProcessingMemory()` (`100 MB` limit, `250 MB` desktop / `150 MB` mobile).
-- **Progress & Output:** 5-stage `progressStatus` with `role="progressbar"` card, cancellation, and before/after file-size summary (`origSize → outSize (% smaller)`).
-- **Relevant Files:** `src/components/tools/VideoTools.tsx`, `src/lib/gif-memory.ts`, `src/test/gif-compressor.test.ts`, `src/test/gif-memory.test.ts`.
-
-### 10.3 Video Compressor
-- **Component & Route:** `VideoCompressor` (`/video-compressor`)
-- **Original Implementation:** Abhishek Singh Chauhan (`T-00023`: `100 MB` input limit, `25/50/100 MB` presets, `128 kbps` audio bitrate).
-- **Improvements by:** Jitendra Kumar Verma
-- **Bitrate & Decode Safety:** Added `computeCompressionBitrates()` (treats target preset as a maximum cap, capping total bitrate at `75%` of source bitrate), `<video onError>` decode reporting, and `jobIdRef` stale-callback guard.
-- **Progress & Output:** Single `role="progressbar"` card with `getCompressionMilestoneMessage(p)` (6 milestones) and GIF-Compressor-style before/after summary (Original size, Compressed/Output size, Space saved / Additional size generated, percentage change).
-- **Relevant Files:** `src/components/tools/VideoTools.tsx`, `src/test/video-compressor-regression.test.ts`.
-
-### 10.4 Video Aspect Ratio Converter
-- **Component & Route:** `AspectRatio` (`/video-aspect-ratio`)
-- **Original Implementation:** Abhishek Singh Chauhan (`T-00024` initial route).
-- **Improvements by:** Jitendra Kumar Verma (`T-00019` & Release Integration)
-- **Processing:** `validateVideoFile()`, `probeVideo()`, `16:9` / `9:16` / `1:1` / `4:5` ratios with `blur` / `pad` / `crop` modes, `paintAspectFrame()`, `recordVideo()`, and `AbortController` cleanup.
-- **Progress & Output:** Single `role="progressbar"` card with `getAspectRatioMilestoneMessage(p)` (6 milestones). Compression statistics are intentionally excluded.
-- **Relevant Files:** `src/components/tools/VideoTools.tsx`, `src/test/video-aspect-ratio.test.tsx`.
-
-### 10.5 QR Code Generator — Core UI & Template Design
-- **Component & Route:** `QrGenerator` (`/qr-code-generator`)
-- **Core QR Interface & Template Design:** Jitendra Kumar Verma
-- **UI/UX Redesign:** Complete UI redesign with individually redesigned templates for all 6 QR types: **Website**, **Text**, **Wi-Fi**, **Email**, **Phone**, and **vCard 3.0**.
-- **Branding & Export:** Marvedge branding beneath generated QR codes (`exportBrandedQrPng`, `wrapBrandedQrSvg`), `margin: 4` SVG quiet-zone, and multi-line text wrapping.
-- **Validation:** `qr-payload.ts`, `qr-phone.ts` (`libphonenumber-js/max`, India `+91` default), `PhoneCountryInput.tsx`, and RFC 2426 vCard `URL:` normalization.
-- **Relevant Files:** `src/components/tools/ImageTools.tsx`, `src/lib/qr-payload.ts`, `src/lib/qr-phone.ts`, `src/lib/qr-card.ts`, `src/components/tools/PhoneCountryInput.tsx`, `src/test/qr-payload.test.ts`, `src/test/qr-phone-and-vcard.test.ts`, `src/test/qr-render.test.ts`.
-
-### 10.6 QR Printer
-- **Component & Route:** `QrPrinter` (`/qr-code-generator` → Print a sheet)
-- **Contributor:** Jitendra Kumar Verma
-- **Layout & Branding:** `computePrintFitMetrics()` validates A4, A5, A6, and Letter (Portrait/Landscape) with border, gap, margin, and caption dimensions; disables `"Print this sheet"` on overflow; offers `Fit to page`; and restores `/marvedge-logo.png` in the print sheet footer.
-- **Relevant Files:** `src/components/tools/QrPrinter.tsx`, `src/test/qr-printer-fit.test.ts`.
-
-### 10.7 Favicon Generator
-- **Component & Route:** `FaviconGenerator` (`/favicon-generator`)
-- **Contributor:** Jitendra Kumar Verma
-- **Output & Workflow:** Multi-size `.ico`, `site.webmanifest`, and `snippet.html` ZIP packaging, object URL cleanup, empty output guard, and 5-stage `role="progressbar"` card.
-- **Relevant Files:** `src/components/tools/ImageTools.tsx`, `src/test/favicon-generator.test.ts`, `src/test/favicon-generator-progress.test.ts`.
+- **Automated Suites:** `video-core.test.ts`, `memory-guard.test.ts`, `probe.test.ts`, `mp4-to-gif.test.ts`, `gif-compressor.test.ts`, `video-aspect-ratio.test.tsx`, `video-compressor-regression.test.ts`, `qr-payload.test.ts`, `qr-phone-and-vcard.test.ts`, `qr-render.test.ts`, `qr-printer-fit.test.ts`, `favicon-generator.test.ts`.
+- **Browser Compatibility:** Client-side `MediaRecorder` output format (`mp4` vs `webm`) depends on `MediaRecorder.isTypeSupported()`, and HEVC/H.265 decoding depends on OS/browser codec support.
 
 ---
 
-## 11. Engineering Contribution Showcase — Jitendra Kumar Verma
+## 7. Development Timeline
 
-```mermaid
-flowchart LR
-    JKV["Jitendra Kumar Verma"] --> A["Shared Video Core (T-00012 / T-00019)"]
-    JKV --> B["Video & GIF Pipelines (MP4-to-GIF, GIF/Video Compressor, Aspect Ratio)"]
-    JKV --> C["QR Redesign & 6 Templates + Marvedge Branding"]
-    JKV --> D["QR Printer Fit Validation & Favicon ZIP"]
-```
-
-- **Shared Infrastructure:** `src/lib/video-core/*`, `src/lib/gif-memory.ts`, `src/lib/video-preview-loop.ts`.
-- **Progress & Processing:** Unified cream/border progress cards, 6-milestone live messaging, `computeCompressionBitrates()`, streaming GIF decoding.
-- **QR & Print:** Complete `QrGenerator` redesign, 6 custom templates, `exportBrandedQrPng` / `wrapBrandedQrSvg`, `computePrintFitMetrics()`, and `/marvedge-logo.png` footer.
+- **2026-11-22 (`7e067ee`):** Repository bootstrap — Sarthak Kumar Behera.
+- **2026-11-25 (`T-00021`, `T-00023`):** Browser-only video decision & Video Compressor presets — Abhishek Singh Chauhan.
+- **2026-11-25 (`T-00012`):** Shared Video Core, MP4-to-GIF worker pipeline, and UI migration — Jitendra Kumar Verma.
+- **2026-11-26 (`T-00024`):** Initial Video Aspect Ratio feature — Abhishek Singh Chauhan.
+- **2026-12-03 (`T-00019`):** Aspect Ratio peer review, `validation.ts`, and Video Core documentation — Jitendra Kumar Verma.
+- **2026-12-05 (`082ef74`):** Media & QR Generator regression fixes — Jitendra Kumar Verma.
+- **2026-12-07:** Milestone progress UI, QR Printer branding, and release readiness — Jitendra Kumar Verma.
+- **2026-12-09:** Production bug fixes (`B0001`–`B0004`) — Jitendra Kumar Verma.
+- **2026-12-16:** Six-tool audit, Cancel state fix, Print Sheet smart suggestions, and README restructuring — Jitendra Kumar Verma.
 
 ---
 
-## 12. Progress UI — Engineering Architecture
-
-All progress cards use `bg-[#FAF7F0]`, `border-[#D6CCB5]`, `rounded-2xl`, `shadow-xs`, a pulsing indicator, tabular percentage, and `role="progressbar"`:
-
-| Tool | Progress Source | Status Messaging |
-| --- | --- | --- |
-| **MP4 to GIF** | `encodeVideoToGif()` worker callbacks | Stage-specific `progressStatus` |
-| **GIF Compressor** | Streaming `decompressFrame()` loop | 5-stage `progressStatus` |
-| **Video Compressor** | `vid.currentTime / v.dur` (`MediaRecorder`) | `getCompressionMilestoneMessage(p)` (0–19%, 20–39%, 40–59%, 60–79%, 80–99%, 100%) |
-| **Aspect Ratio** | `recordVideo()` (`currentTime / duration`) | `getAspectRatioMilestoneMessage(p)` (0–19%, 20–39%, 40–59%, 60–79%, 80–99%, 100%) |
-| **Favicon Generator** | Multi-size canvas & ZIP packaging | 5-stage `progressStatus` |
-
----
-
-## 13. Data Visualization Dashboard
-
-- **Compression Formula (`VideoCompressor`):**
-  - `diffBytes = origSize - outSize`
-  - `pct = Math.round((Math.abs(diffBytes) / origSize) * 100)`
-  - If `diffBytes > 0`: `File size reduced: {pct}%` and `Space saved: {fmtBytes(diffBytes)}`
-  - If `diffBytes <= 0`: `Output is {pct}% larger than the original` and `Additional size generated: {fmtBytes(Math.abs(diffBytes))}`
-- **Aspect Ratios (`AspectRatio`):** `16:9` (`1280×720`), `9:16` (`720×1280`), `1:1` (`1080×1080`), `4:5` (`1080×1350`).
-
----
-
-## 14. Testing and Verification Dashboard
-
-### Latest Verification (`07 December 2026 — 11:31 PM IST`)
-
-| Check | Scope | Result |
-| --- | --- | --- |
-| `pnpm run typecheck` | Full TypeScript project (`tsc --noEmit`) | **0 errors** |
-| `pnpm exec vitest run` (9 suites) | `memory-guard`, `probe`, `favicon-generator`, `gif-compressor`, `mp4-to-gif`, `video-core`, `video-compressor-regression`, `qr-printer-fit`, `video-aspect-ratio` | **9/9 files, 101/101 tests passed** |
-| `pnpm build` | Next.js 16.4.6 Turbopack production build | **Exit code 0 (35 routes)** |
-| Browser Verification (`http://localhost:3000`) | `/mp4-to-gif` & `/qr-code-generator` | **Passed (0 console errors)** |
-
-### Historical Baseline (`03 December 2026`)
-
-- `pnpm exec tsc --noEmit`: **0 errors** · `pnpm exec vitest run`: **11/11 test files passed** · `pnpm build`: **Exit code 0 (24 routes)**.
-
----
-
-## 15. Browser Compatibility and Technical Considerations
-
-1. **HEVC / H.265 Decoding:** QuickTime/iOS HEVC clips may fail on browsers lacking OS-level HEVC support; `probeVideo()` and `VideoCompressor` `<video onError>` surface decode errors immediately.
-2. **Browser-Dependent `MediaRecorder`:** Output container (`mp4` vs `webm`) depends on `MediaRecorder.isTypeSupported()`.
-3. **Client-Side Memory Heuristics:** `estimateMemoryBudget()` uses deterministic pixel/frame math rather than querying OS hardware RAM.
-
----
-
-## 16. Contributors, Ownership and Maintenance
+## 8. Contributors & Attribution
 
 | Contributor | Ownership & Verified Contributions |
 | --- | --- |
-| **Jitendra Kumar Verma (`jvjitendra`)** | Shared Video Core (`T-00012`, `T-00019`), MP4-to-GIF, GIF Compressor, Video Compressor & Aspect Ratio improvements, QR Code Generator redesign & 6 templates, Marvedge QR branding, QR Printer, Favicon Generator, tests & docs. |
+| **Jitendra Kumar Verma (`jvjitendra`)** | Shared Video Core (`T-00012`, `T-00019`), MP4-to-GIF, GIF Compressor, Video Compressor & Aspect Ratio improvements, QR Code Generator redesign & 6 templates, global phone validation, QR Printer (`B0001`/`B0002` + smart suggestions), Favicon Generator, tests & docs. |
 | **Abhishek Singh Chauhan** | `T-00021` architecture decision, `T-00023` original Video Compressor presets, `T-00024` original Aspect Ratio feature. |
-| **Sarthak Kumar Behera** | Repository initialization (`7e067ee`) and original PR merges (#1, #2, #3). |
-
----
-
-## 17. Release Readiness and Final Technical Status
-
-- All seven tools are integrated on `fix/tool-regressions-and-qr-validation` with both `stash@{0}` and `stash@{1}` preserved.
-- TypeScript typecheck, targeted Vitest suites (101/101), and Next.js production build (35 routes) all passed.
-
-
----
+| **Sarthak Kumar Behera** | Repository initialization (`7e067ee`) and PR merges. |

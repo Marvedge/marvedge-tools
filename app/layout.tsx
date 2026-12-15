@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { headers } from "next/headers";
 import { Instrument_Serif, Inter } from "next/font/google";
 import "./globals.css";
-import { SiteHeader } from "@/components/SiteHeader";
+import { Navbar } from "@/components/Navbar";
 import { SiteFooter } from "@/components/MarvedgeCTA";
 import { AnalyticsConsent } from "@/components/AnalyticsConsent";
 
@@ -41,7 +41,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         >
           Skip to content
         </a>
-        <SiteHeader />
+        <Navbar />
         <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
           {children}
         </main>
