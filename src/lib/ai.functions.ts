@@ -17,6 +17,8 @@
  * in production without Next.js generic error redaction.
  */
 
+import { randomUUID } from "node:crypto";
+import { AiGatewayError, toAiErrorPayload } from "./ai/errors";
 import {
   executeAiSpeech,
   executeAiText,
@@ -47,9 +49,19 @@ export async function checkAiStatus(): Promise<GatewayStatus> {
   return status;
 }
 
-export async function runAiTool({
-  data,
-}: {
+const TUNABLE_SERVER_ACTION_TOOLS = new Set(["video-summarizer"]);
+
+function serverActionValidationError(message: string): AiGatewayResult<never> {
+  return {
+    ok: false,
+    error: toAiErrorPayload(
+      new AiGatewayError("validation_error", message),
+      randomUUID(),
+    ),
+  };
+}
+
+export async function runAiTool(payload: {
   data: {
     tool: string;
     input: string;
@@ -59,7 +71,45 @@ export async function runAiTool({
     honeypot?: string;
   };
 }): Promise<AiGatewayResult<{ text: string }>> {
-  const { response } = await executeAiText(data);
+  const rawData = payload?.data as unknown;
+  if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) {
+    return serverActionValidationError("Invalid AI tool request payload.");
+  }
+
+  const record = rawData as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(record, "systemPrompt")) {
+    return serverActionValidationError(
+      "Client-supplied systemPrompt is not allowed.",
+    );
+  }
+
+  const tool = typeof record.tool === "string" ? record.tool.trim() : "";
+  const allowTuning = TUNABLE_SERVER_ACTION_TOOLS.has(tool);
+  if (!allowTuning) {
+    const disallowed = (["temperature", "maxTokens"] as const).filter((field) =>
+      Object.prototype.hasOwnProperty.call(record, field),
+    );
+    if (disallowed.length > 0) {
+      return serverActionValidationError(
+        `Client-supplied text parameters are not allowed: ${disallowed.join(", ")}.`,
+      );
+    }
+  }
+
+  const sanitizedData = {
+    tool: record.tool,
+    input: record.input,
+    ...(record.botToken !== undefined ? { botToken: record.botToken } : {}),
+    ...(record.honeypot !== undefined ? { honeypot: record.honeypot } : {}),
+    ...(allowTuning && record.temperature !== undefined
+      ? { temperature: record.temperature }
+      : {}),
+    ...(allowTuning && record.maxTokens !== undefined
+      ? { maxTokens: record.maxTokens }
+      : {}),
+  };
+
+  const { response } = await executeAiText(sanitizedData);
   return response;
 }
 
