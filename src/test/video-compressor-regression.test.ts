@@ -9,7 +9,7 @@ import {
   resolveCompressionTargetMb,
   getAspectRatioMilestoneMessage,
   getCompressionMilestoneMessage,
-} from "../components/tools/VideoTools";
+} from "../components/tools/VideoCompressor";
 
 describe("VideoCompressor & AspectRatio regressions", () => {
   it("caps bitrate for small videos so a 2.72 MB clip with 25 MB preset is not inflated", () => {
@@ -30,22 +30,29 @@ describe("VideoCompressor & AspectRatio regressions", () => {
   });
 
   it("renders only one progressbar block in VideoCompressor and one in AspectRatio", () => {
-    const source = fs.readFileSync(
-      path.resolve(process.cwd(), "src/components/tools/VideoTools.tsx"),
+    const compressorSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/tools/VideoCompressor.tsx"),
       "utf8",
     );
-    const compressorMatches = source.match(/aria-label="Video compression progress"/g) ?? [];
-    const aspectMatches = source.match(/aria-label="Video aspect ratio export progress"/g) ?? [];
+    const aspectSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/tools/VideoAspectRatioChanger.tsx"),
+      "utf8",
+    );
+    const compressorMatches = compressorSource.match(/aria-label="Video compression progress"/g) ?? [];
+    const aspectMatches = aspectSource.match(/aria-label="Video aspect ratio export progress"/g) ?? [];
 
     expect(compressorMatches).toHaveLength(1);
     expect(aspectMatches).toHaveLength(1);
   });
 
   it("renders compression statistics only once (in VideoCompressor, not in AspectRatio or Mp4ToGif)", () => {
-    const source = fs.readFileSync(
-      path.resolve(process.cwd(), "src/components/tools/VideoTools.tsx"),
-      "utf8",
-    );
+    const source = [
+      "src/components/tools/VideoCompressor.tsx",
+      "src/components/tools/VideoAspectRatioChanger.tsx",
+      "src/components/tools/Mp4ToGif.tsx",
+    ]
+      .map((file) => fs.readFileSync(path.resolve(process.cwd(), file), "utf8"))
+      .join("\n");
     const summaryMatches = source.match(/File size reduced:/g) ?? [];
     expect(summaryMatches).toHaveLength(1);
   });
