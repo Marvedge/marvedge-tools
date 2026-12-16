@@ -12,7 +12,7 @@ import {
   MOBILE_SAFE_THRESHOLD_MB,
 } from "@/lib/video-core";
 import * as videoCore from "@/lib/video-core";
-import { AspectRatio, ASPECT_RATIOS, paintAspectFrame } from "@/components/tools/VideoTools";
+import { AspectRatio, ASPECT_RATIOS, paintAspectFrame } from "@/components/tools/VideoAspectRatioChanger";
 
 function makeSizedFile(name: string, sizeBytes: number, type = "video/mp4"): File {
   const file = new File(["x"], name, { type });
