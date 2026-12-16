@@ -1006,8 +1006,10 @@ export function VideoCompressor() {
     if (recorder && recorder.state !== "inactive") {
       recorder.stop();
     }
+    setBusy(false);
     setP(0);
     setProgressStatus("");
+    setErr("Compression cancelled.");
   };
 
   const handleReset = () => {
@@ -1597,6 +1599,7 @@ export function AspectRatio() {
   const cancelExport = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    setBusy(false);
     setP(0);
     setProgressStatus("");
   };
@@ -2184,25 +2187,27 @@ export function GifCompressor() {
   const saved = res && file ? Math.round((1 - res.blob.size / file.size) * 100) : 0;
   return (
     <Panel>
-      <Dropzone
-        accept="image/gif"
-        label={file ? `Selected: ${file.name} (${fmtBytes(file.size)})` : "Drop a GIF to compress"}
-        onFiles={([f]) => choose(f)}
-        sample={{
-          label: "Try a sample GIF",
-          busy: sampling,
-          onPick: async () => {
-            setSampling(true);
-            try {
-              choose(await loadSample("gif"));
-            } catch {
-              setErr("Couldn't load the sample GIF.");
-            }
-            setSampling(false);
-          },
-          note: "A dummy animation so you can see the size drop before using your own.",
-        }}
-      />
+      {!file && (
+        <Dropzone
+          accept="image/gif"
+          label="Drop a GIF to compress"
+          onFiles={([f]) => choose(f)}
+          sample={{
+            label: "Try a sample GIF",
+            busy: sampling,
+            onPick: async () => {
+              setSampling(true);
+              try {
+                choose(await loadSample("gif"));
+              } catch {
+                setErr("Couldn't load the sample GIF.");
+              }
+              setSampling(false);
+            },
+            note: "A dummy animation so you can see the size drop before using your own.",
+          }}
+        />
+      )}
       {file && origUrl && (
         <div className="grid gap-6 lg:grid-cols-2">
           {/* Left column: Original animated GIF preview matching MP4-to-GIF layout */}

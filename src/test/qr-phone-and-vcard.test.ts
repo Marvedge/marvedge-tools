@@ -164,3 +164,19 @@ describe("Country-Wise Phone Validation & vCard Contact Integrity", () => {
     expect(svg).toContain("marvedge.com ↗");
   });
 });
+
+describe("Phone QR regression: India +91 9113123082", () => {
+  it("encodes India +91 9113123082 cleanly as tel:+919113123082 without extra digits", () => {
+    const res = buildQrPayload({ type: "phone", phone: "9113123082", phoneCountry: "IN" });
+    expect(res.error).toBeNull();
+    expect(res.value).toBe("tel:+919113123082");
+  });
+});
+
+describe("Global country-wise Phone QR encoding (libphonenumber-js/max)", () => {
+  it("normalizes UK (+44) trunk prefix 0, US (+1) formatted, and UAE (+971) numbers to E.164 tel: URIs", () => {
+    expect(buildQrPayload({ type: "phone", phone: "07911 123456", phoneCountry: "GB" }).value).toBe("tel:+447911123456");
+    expect(buildQrPayload({ type: "phone", phone: "(202) 555-0143", phoneCountry: "US" }).value).toBe("tel:+12025550143");
+    expect(buildQrPayload({ type: "phone", phone: "050 123 4567", phoneCountry: "AE" }).value).toBe("tel:+971501234567");
+  });
+});

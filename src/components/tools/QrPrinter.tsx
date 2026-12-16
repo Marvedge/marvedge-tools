@@ -91,6 +91,91 @@ export function computePrintFitMetrics(params: {
   };
 }
 
+export interface PrintFitSuggestion {
+  id: string;
+  label: string;
+  detail: string;
+  action:
+    | { type: "rows"; rows: number }
+    | { type: "cols"; cols: number }
+    | { type: "paper"; paper: PaperId; landscape: boolean };
+}
+
+export function computePrintSuggestions(params: {
+  paper: PaperId;
+  landscape: boolean;
+  margin: number;
+  qrMm: number;
+  borderOn: boolean;
+  borderMm: number;
+  caption: string;
+  cols: number;
+  rows: number;
+  gap: number;
+  moduleCount: number;
+}): PrintFitSuggestion[] {
+  const suggestions: PrintFitSuggestion[] = [];
+  const { paper, landscape, margin, qrMm, borderOn, borderMm, caption, cols, rows, gap, moduleCount } = params;
+
+  // 1. Reduce rows
+  for (let r = rows - 1; r >= 1; r--) {
+    const pObj = PAPERS.find((x) => x.id === paper)!;
+    const pW = landscape ? pObj.h : pObj.w;
+    const pH = landscape ? pObj.w : pObj.h;
+    if (
+      computePrintFitMetrics({ paperW: pW, paperH: pH, margin, qrMm, borderOn, borderMm, caption, cols, rows: r, gap, moduleCount }).fits
+    ) {
+      suggestions.push({
+        id: `rows-${r}`,
+        label: `Reduce rows to ${r}`,
+        detail: `${cols * r} QR code${cols * r > 1 ? "s" : ""} per sheet`,
+        action: { type: "rows", rows: r },
+      });
+      break;
+    }
+  }
+
+  // 2. Reduce columns
+  for (let c = cols - 1; c >= 1; c--) {
+    const pObj = PAPERS.find((x) => x.id === paper)!;
+    const pW = landscape ? pObj.h : pObj.w;
+    const pH = landscape ? pObj.w : pObj.h;
+    if (
+      computePrintFitMetrics({ paperW: pW, paperH: pH, margin, qrMm, borderOn, borderMm, caption, cols: c, rows, gap, moduleCount }).fits
+    ) {
+      suggestions.push({
+        id: `cols-${c}`,
+        label: `Reduce columns to ${c}`,
+        detail: `${c * rows} QR code${c * rows > 1 ? "s" : ""} per sheet`,
+        action: { type: "cols", cols: c },
+      });
+      break;
+    }
+  }
+
+  // 3. Switch paper size / orientation
+  for (const candPaper of PAPERS) {
+    for (const candLand of [false, true]) {
+      if (candPaper.id === paper && candLand === landscape) continue;
+      const pW = candLand ? candPaper.h : candPaper.w;
+      const pH = candLand ? candPaper.w : candPaper.h;
+      if (
+        computePrintFitMetrics({ paperW: pW, paperH: pH, margin, qrMm, borderOn, borderMm, caption, cols, rows, gap, moduleCount }).fits
+      ) {
+        suggestions.push({
+          id: `paper-${candPaper.id}-${candLand ? "land" : "port"}`,
+          label: `Switch to ${candPaper.label} ${candLand ? "Landscape" : "Portrait"}`,
+          detail: `Keeps all ${cols * rows} codes at ${qrMm} mm`,
+          action: { type: "paper", paper: candPaper.id, landscape: candLand },
+        });
+        return suggestions;
+      }
+    }
+  }
+
+  return suggestions;
+}
+
 type SheetProps = {
   png: string | null; paperW: number; paperH: number; margin: number;
   qrMm: number; borderOn: boolean; borderMm: number; borderColor: string; radiusMm: number;
@@ -395,6 +480,52 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
                 Fit to page ({qrMm} mm → {maxFittingQrMm} mm)
               </button>
             )}
+            {(() => {
+              const suggestions = computePrintSuggestions({
+                paper,
+                landscape,
+                margin,
+                qrMm,
+                borderOn,
+                borderMm,
+                caption,
+                cols,
+                rows,
+                gap,
+                moduleCount,
+              });
+              if (suggestions.length === 0) return null;
+              return (
+                <div className="mt-1 grid gap-1.5 border-t border-[#D95338]/20 pt-2">
+                  <span className="text-[11px] font-semibold text-[#000000]">Suggested fixes</span>
+                  {suggestions.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[#FFFFFF]/80 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-[#000000]">{s.label}</span>
+                        <span className="ml-1.5 text-[#4A4740]">· {s.detail}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (s.action.type === "rows") setRows(s.action.rows);
+                          else if (s.action.type === "cols") setCols(s.action.cols);
+                          else {
+                            setPaper(s.action.paper);
+                            setLandscape(s.action.landscape);
+                          }
+                        }}
+                        className="shrink-0 cursor-pointer rounded-full bg-[#000000] px-2.5 py-1 text-[11px] font-semibold text-[#FFFFFF] hover:bg-[#1A1A1A]"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
         )}
         {fitNote && fits && (
