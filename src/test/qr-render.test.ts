@@ -99,7 +99,7 @@ describe("QR rendering and scannability", () => {
 });
 
 import { getQrCardDetails, wrapBrandedQrSvg } from "@/lib/qr-card";
-import { computePrintFitMetrics } from "@/components/tools/QrPrinter";
+import { computePrintFitMetrics } from "@/components/tools/QrCodeGenerator";
 
 describe("QR branded card & print fit calculations", () => {
   it("never exposes Wi-Fi password in card details and includes Scan to connect", () => {

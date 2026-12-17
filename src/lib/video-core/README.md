@@ -2,7 +2,7 @@
 
 > **Repository:** `Marvedge/marvedge-tools`
 > **Primary Contributor:** Jitendra Kumar Verma (`jvjitendra`)
-> **Last Updated:** 16 December 2026 — 01:34 AM IST
+> **Last Updated:** 16 December 2026 — 12:05 AM IST
 
 ---
 
@@ -16,6 +16,8 @@ Marvedge Tools is a suite of browser-based media and utility tools that run dire
 4. **Favicon Generator**
 5. **MP4 to GIF**
 6. **GIF Compressor**
+
+Each of these six tools is implemented in its own dedicated component file under `src/components/tools/` (`QrCodeGenerator.tsx`, `VideoAspectRatioChanger.tsx`, `VideoCompressor.tsx`, `FaviconGenerator.tsx`, `Mp4ToGif.tsx`, and `GifCompressor.tsx`), backed by the shared `src/lib/video-core/` engine.
 
 ---
 
@@ -176,7 +178,47 @@ Marvedge Tools is a suite of browser-based media and utility tools that run dire
 
 ---
 
-## 4. Shared Video Core — Technical Overview
+## 4. Architecture & Separation of Responsibilities
+
+```
+src/
+├── components/tools/               # Dedicated tool UIs, controls, previews, & registry
+│   ├── Mp4ToGif.tsx
+│   ├── QrCodeGenerator.tsx
+│   ├── VideoCompressor.tsx
+│   ├── GifCompressor.tsx
+│   ├── FaviconGenerator.tsx
+│   ├── VideoAspectRatioChanger.tsx
+│   └── registry.tsx                # Lazy-loaded ToolWorkspace routing
+└── lib/
+    ├── video-core/                 # Shared client-side video processing engine
+    │   ├── compress-to-target.ts   # Target-size bitrate & WebCodecs/MediaRecorder compression
+    │   ├── controller.ts           # Cancellation & AbortController orchestration
+    │   ├── gifenc.ts               # GIFEncoder, quantize, applyPalette re-exports
+    │   ├── index.ts                # Public Video Core barrel exports
+    │   ├── memory-guard.ts         # Frame/memory budget estimation
+    │   ├── probe.ts                # Video metadata probing (duration, dimensions, codec)
+    │   ├── types.ts                # Shared TypeScript interfaces
+    │   ├── validation.ts           # File size, format & device threshold checks
+    │   └── video.worker.ts         # Off-main-thread GIF encoding worker
+    ├── qr-render.ts                # QR canvas/SVG rendering (frames, shapes, corners)
+    ├── qr-phone.ts                 # Global country calling codes & tel: URI normalization
+    ├── gif-memory.ts               # GIF frame memory estimation & validation
+    └── video-preview-loop.ts       # Safe preview playback & loop helpers
+```
+
+- **`src/components/tools/`**: Owns individual tool interfaces, layouts, templates, progress bars, previews, and user interactions (1 tool = 1 file).
+- **`src/lib/video-core/`**: Owns reusable video probing, validation, memory guarding, worker-based GIF encoding, and target-size video compression.
+- **Other `src/lib/` modules**: Own non-video shared utilities (`qr-render.ts`, `qr-phone.ts`, `gif-memory.ts`).
+
+### Six Dedicated Tool Components & Their Processing Libraries
+
+1. **`src/components/tools/Mp4ToGif.tsx`** — Uses `src/lib/video-core/` (`probeVideo`, `validateVideoFile`, `encodeVideoToGif`, `video.worker.ts`) for metadata probing, trimming, and worker-based GIF encoding.
+2. **`src/components/tools/QrCodeGenerator.tsx`** — Uses `qrcode`, `src/lib/qr-render.ts`, and `src/lib/qr-phone.ts` for synchronous QR generation, 6 templates, and print-sheet layout/smart-fix calculations (does not use `video-core`).
+3. **`src/components/tools/VideoCompressor.tsx`** — Uses `src/lib/video-core/compress-to-target.ts` (`canCompressToTarget`, `compressToTargetSize`) and `probeVideo`/`validateVideoFile` for preset-based bitrate capping and compression.
+4. **`src/components/tools/GifCompressor.tsx`** — Uses `gifuct-js` (`parseGIF`, `decompressFrame`), `src/lib/gif-memory.ts`, and `gifenc` (`GIFEncoder`, `quantize`, `applyPalette`) for client-side GIF re-encoding (does not use `video.worker.ts`).
+5. **`src/components/tools/FaviconGenerator.tsx`** — Uses browser Canvas APIs and `jszip` directly inside the component for multi-size icon generation and ZIP export (does not use `video-core`).
+6. **`src/components/tools/VideoAspectRatioChanger.tsx`** — Uses `src/lib/video-core/` (`probeVideo`, `validateVideoFile`) alongside its local `recordVideo()` canvas-stream exporter for aspect-ratio reframing.
 
 ```mermaid
 flowchart TD
@@ -185,8 +227,10 @@ flowchart TD
     PROBE -->|"Duration, Width, Height, Codec"| MEM["estimateMemoryBudget()"]
     MEM --> ROUTE{"Pipeline"}
     ROUTE -->|"MP4 to GIF"| GIFW["encodeVideoToGif() -> video.worker.ts"]
+    ROUTE -->|"Video Compressor"| COMP["compressToTargetSize()"]
     ROUTE -->|"Aspect Ratio"| AR["paintAspectFrame() + recordVideo()"]
     GIFW --> CLEAN["AbortController + URL.revokeObjectURL()"]
+    COMP --> CLEAN
     AR --> CLEAN
 ```
 
@@ -222,7 +266,7 @@ flowchart TD
 - **2026-12-05 (`082ef74`):** Media & QR Generator regression fixes — Jitendra Kumar Verma.
 - **2026-12-07:** Milestone progress UI, QR Printer branding, and release readiness — Jitendra Kumar Verma.
 - **2026-12-09:** Production bug fixes (`B0001`–`B0004`) — Jitendra Kumar Verma.
-- **2026-12-16:** Six-tool audit, Cancel state fix, Print Sheet smart suggestions, and README restructuring — Jitendra Kumar Verma.
+- **2026-12-16:** Six-tool modular refactoring (`Mp4ToGif.tsx`, `QrCodeGenerator.tsx`, `VideoCompressor.tsx`, `GifCompressor.tsx`, `FaviconGenerator.tsx`, `VideoAspectRatioChanger.tsx`), `registry.tsx` & `ImageTools.tsx` cleanup, removal of consolidated `VideoTools.tsx` & `QrPrinter.tsx`, test updates, and `tsc --noEmit` / Vitest (53/53) / `pnpm build` / browser smoke verification — Jitendra Kumar Verma.
 
 ---
 

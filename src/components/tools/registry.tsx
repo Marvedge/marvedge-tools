@@ -3,16 +3,16 @@
 import { type ReactNode, lazy, Suspense } from "react";
 
 // --- Lazy wrappers for named tool exports ---
-const Mp4ToGif = lazy(() => import("./VideoTools").then((m) => ({ default: m.Mp4ToGif })));
-const VideoCompressor = lazy(() => import("./VideoTools").then((m) => ({ default: m.VideoCompressor })));
-const AspectRatio = lazy(() => import("./VideoTools").then((m) => ({ default: m.AspectRatio })));
-const GifCompressor = lazy(() => import("./VideoTools").then((m) => ({ default: m.GifCompressor })));
+const Mp4ToGif = lazy(() => import("./Mp4ToGif").then((m) => ({ default: m.Mp4ToGif })));
+const VideoCompressor = lazy(() => import("./VideoCompressor").then((m) => ({ default: m.VideoCompressor })));
+const AspectRatio = lazy(() => import("./VideoAspectRatioChanger").then((m) => ({ default: m.AspectRatio })));
+const GifCompressor = lazy(() => import("./GifCompressor").then((m) => ({ default: m.GifCompressor })));
 
 const ImageCompressor = lazy(() => import("./ImageTools").then((m) => ({ default: m.ImageCompressor })));
 const ImageResizer = lazy(() => import("./ImageTools").then((m) => ({ default: m.ImageResizer })));
 const FormatConverter = lazy(() => import("./ImageTools").then((m) => ({ default: m.FormatConverter })));
-const QrGenerator = lazy(() => import("./ImageTools").then((m) => ({ default: m.QrGenerator })));
-const FaviconGenerator = lazy(() => import("./ImageTools").then((m) => ({ default: m.FaviconGenerator })));
+const QrGenerator = lazy(() => import("./QrCodeGenerator").then((m) => ({ default: m.QrGenerator })));
+const FaviconGenerator = lazy(() => import("./FaviconGenerator").then((m) => ({ default: m.FaviconGenerator })));
 const PdfTool = lazy(() => import("./ImageTools").then((m) => ({ default: m.PdfTool })));
 
 const LinkShortener = lazy(() => import("./LinkShortener").then((m) => ({ default: m.LinkShortener })));

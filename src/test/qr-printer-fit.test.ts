@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { computePrintFitMetrics } from "../components/tools/QrPrinter";
+import { computePrintFitMetrics } from "../components/tools/QrCodeGenerator";
 
 describe("QrPrinter page-fit & Marvedge branding", () => {
   it("accepts A4 Portrait 3x4 with 35mm QR, 6mm gap, 10mm margin", () => {
@@ -82,14 +82,14 @@ describe("QrPrinter page-fit & Marvedge branding", () => {
 
   it("includes /marvedge-logo.png in QrPrinter sheet footer", () => {
     const source = fs.readFileSync(
-      path.resolve(process.cwd(), "src/components/tools/QrPrinter.tsx"),
+      path.resolve(process.cwd(), "src/components/tools/QrCodeGenerator.tsx"),
       "utf8",
     );
     expect(source).toContain('src="/marvedge-logo.png"');
   });
 });
 
-import { computePrintSuggestions } from "../components/tools/QrPrinter";
+import { computePrintSuggestions } from "../components/tools/QrCodeGenerator";
 
 describe("QrPrinter suggested fixes", () => {
   it("suggests reducing rows to 2 or switching to A4 Portrait for A5 Landscape 3x4 at 35mm", () => {
