@@ -57,7 +57,10 @@ import {
   type LabelTheme,
   type StepAnnotation,
 } from "@/lib/ai/screenshot-guide";
+import { checkAiStatus } from "@/lib/ai.functions";
+import type { GatewayStatus } from "@/lib/ai/gateway.server";
 import type { AiGatewayResult } from "@/lib/ai/types";
+import { AiStatusBanner, TurnstileWidget, isTurnstileMisconfigured } from "./AiGatewayUi";
 
 export type {
   HotspotPresetColor,
@@ -255,6 +258,9 @@ export function ScreenshotGuide() {
   const [draggedShotIdx, setDraggedShotIdx] = useState<number | null>(null);
   const [activeDragStep, setActiveDragStep] = useState<number | null>(null);
   const [expandedPropsStep, setExpandedPropsStep] = useState<number | null>(null);
+  const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
+  const [botToken, setBotToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dropzoneRef = useRef<HTMLDivElement>(null);
@@ -263,6 +269,13 @@ export function ScreenshotGuide() {
 
   useEffect(() => {
     mountedRef.current = true;
+    checkAiStatus()
+      .then((status) => {
+        if (mountedRef.current) {
+          setGatewayStatus(status);
+        }
+      })
+      .catch(() => {});
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
@@ -543,6 +556,12 @@ export function ScreenshotGuide() {
 
   // Generate with multimodal AI vision in exact screenshot sequence
   const handleGenerate = async () => {
+    if (isTurnstileMisconfigured(gatewayStatus)) {
+      const msg = "Bot verification is required by the server, but no public Turnstile site key is configured.";
+      setErrorMessage(msg);
+      showToast(msg);
+      return;
+    }
     if (!shots.length) {
       const msg = "Please upload at least 1 screenshot.";
       setErrorMessage(msg);
@@ -605,6 +624,7 @@ export function ScreenshotGuide() {
           format: outputStyle,
           goal: goalContext.trim(),
           images: payloadImages,
+          ...(botToken ? { botToken } : {}),
         }),
         signal: controller.signal,
       });
@@ -664,6 +684,10 @@ export function ScreenshotGuide() {
       showToast(message);
     } finally {
       if (mountedRef.current && !controller.signal.aborted) {
+        if (gatewayStatus?.botProtectionRequired) {
+          setBotToken("");
+          setTurnstileResetKey((k) => k + 1);
+        }
         setBusy(false);
       }
     }
@@ -1017,6 +1041,15 @@ export function ScreenshotGuide() {
 
             {/* "Generate Guide" CTA Button */}
             <div className="mt-6 space-y-3">
+              <AiStatusBanner status={gatewayStatus} />
+              {gatewayStatus?.botProtectionRequired && (
+                <TurnstileWidget
+                  required={gatewayStatus.botProtectionRequired}
+                  siteKey={gatewayStatus.turnstileSiteKey}
+                  onToken={setBotToken}
+                  resetKey={turnstileResetKey}
+                />
+              )}
               <button
                 type="button"
                 disabled={busy || !shots.length}

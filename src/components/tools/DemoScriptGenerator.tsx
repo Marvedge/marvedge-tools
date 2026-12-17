@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, Loader2, RotateCcw, Sparkles } from "lucide-react";
-import { checkAiStatus, generateDemoScript } from "@/lib/ai.functions";
+import { Loader2, RotateCcw, Sparkles } from "lucide-react";
+import { checkAiStatus, runDemoScriptTool } from "@/lib/ai.functions";
+import type { GatewayStatus } from "@/lib/ai/gateway.server";
+import { AiStatusBanner, TurnstileWidget, formatGatewayError, isTurnstileMisconfigured } from "./AiGatewayUi";
 import {
   DEMO_SCRIPT_LIMITS,
   demoScriptInputSchema,
@@ -69,12 +71,14 @@ export function DemoScriptGenerator() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [script, setScript] = useState<ParsedDemoScript | null>(null);
-  const [aiStatus, setAiStatus] = useState<{ configured: boolean; provider?: string | null } | null>(null);
+  const [aiStatus, setAiStatus] = useState<GatewayStatus | null>(null);
+  const [botToken, setBotToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   useEffect(() => {
     checkAiStatus()
       .then(setAiStatus)
-      .catch(() => setAiStatus({ configured: false }));
+      .catch(() => setAiStatus(null));
   }, []);
 
   const updateField = (field: keyof DemoScriptInput, value: string) => {
@@ -83,6 +87,10 @@ export function DemoScriptGenerator() {
 
   const runGenerate = async () => {
     setErr(null);
+    if (isTurnstileMisconfigured(aiStatus)) {
+      setErr("Bot verification is required by the server, but no public Turnstile site key is configured.");
+      return;
+    }
     const parsed = demoScriptInputSchema.safeParse(form);
     if (!parsed.success) {
       setErr(parsed.error.issues[0]?.message || "Please check your product details.");
@@ -91,11 +99,24 @@ export function DemoScriptGenerator() {
 
     setBusy(true);
     try {
-      const res = await generateDemoScript({ data: parsed.data });
-      setScript({ act1: res.act1, act2: res.act2, act3: res.act3 });
+      const res = await runDemoScriptTool({
+        data: {
+          ...parsed.data,
+          ...(botToken ? { botToken } : {}),
+        },
+      });
+      if (!res.ok) {
+        setErr(formatGatewayError(res.error));
+        return;
+      }
+      setScript({ act1: res.data.act1, act2: res.data.act2, act3: res.data.act3 });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to generate demo script. Please try again.");
     } finally {
+      if (aiStatus?.botProtectionRequired) {
+        setBotToken("");
+        setTurnstileResetKey((k) => k + 1);
+      }
       setBusy(false);
     }
   };
@@ -127,21 +148,7 @@ export function DemoScriptGenerator() {
 
   return (
     <Panel>
-      {aiStatus && !aiStatus.configured && (
-        <div className="flex items-start gap-3 rounded-2xl border border-amber-300/70 bg-amber-50/70 p-4 text-sm text-amber-950">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-          <div>
-            <p className="font-semibold">AI provider not configured</p>
-            <p className="mt-0.5 text-xs text-amber-900">
-              Set <code className="rounded bg-amber-100 px-1">OPENAI_API_KEY</code>,{" "}
-              <code className="rounded bg-amber-100 px-1">LOVABLE_API_KEY</code>, or{" "}
-              <code className="rounded bg-amber-100 px-1">GEMINI_API_KEY</code> in{" "}
-              <code className="rounded bg-amber-100 px-1">.env.local</code> to enable live script
-              generation.
-            </p>
-          </div>
-        </div>
-      )}
+      <AiStatusBanner status={aiStatus} />
 
       <form onSubmit={handleSubmit} className="grid gap-5" noValidate>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -270,6 +277,15 @@ export function DemoScriptGenerator() {
         </div>
 
         <ErrorNote msg={err} />
+
+        {aiStatus?.botProtectionRequired && (
+          <TurnstileWidget
+            required={aiStatus.botProtectionRequired}
+            siteKey={aiStatus.turnstileSiteKey}
+            onToken={setBotToken}
+            resetKey={turnstileResetKey}
+          />
+        )}
 
         <div className="flex flex-wrap items-center gap-3">
           <Btn onClick={runGenerate} disabled={busy}>

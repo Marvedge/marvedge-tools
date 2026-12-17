@@ -125,9 +125,9 @@ function extractValidIpCandidate(rawHeader: string | null): string | null {
 
 /**
  * Resolves a verified client IP for voiceover rate limiting:
- * 1. Preserves shared `getClientIp(req)` (`x-nf-client-connection-ip` always; `x-forwarded-for` in non-prod only).
- * 2. On Vercel deployments (`VERCEL === "1"`), extracts `x-vercel-forwarded-for`
- *    (which Vercel's edge overwrites cleanly and ignores when not running on Vercel).
+ * 1. Delegates to shared platform-aware `getClientIp(req)` (`x-vercel-forwarded-for` / `x-real-ip`
+ *    on Vercel, `x-nf-client-connection-ip` only on Netlify, and `x-forwarded-for` in non-prod only).
+ * 2. On Vercel (`VERCEL === "1"`), falls back to `x-vercel-forwarded-for`.
  * 3. Never uses `User-Agent` or an anonymous shared production bucket.
  */
 export function resolveVoiceoverClientIp(request: Request): string | null {

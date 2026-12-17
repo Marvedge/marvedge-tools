@@ -1,13 +1,16 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { tools } from "@/lib/tools";
+import { getPublicTools, isToolPubliclyEnabled, resolvePublicTool, tools } from "@/lib/tools";
+import { isPublicVoiceoverEnabled } from "@/lib/voiceover/config";
 import { getToolSeo, buildToolJsonLd } from "@/lib/tool-seo";
 import { toolFaqs } from "@/lib/tool-faqs";
 import { ToolPage } from "@/components/ToolPage";
 
+export const maxDuration = 60;
+
 export function generateStaticParams() {
-  return tools.map((t) => ({
+  return getPublicTools().map((t) => ({
     slug: t.slug,
   }));
 }
@@ -18,8 +21,9 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
+  const voiceoverEnabled = isPublicVoiceoverEnabled();
   const tool = tools.find((t) => t.slug === slug);
-  if (!tool) return {};
+  if (!tool || !isToolPubliclyEnabled(slug, voiceoverEnabled)) return {};
   const seo = getToolSeo(slug);
 
   return {
@@ -42,7 +46,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 async function ToolPageContent({ params }: Props) {
   const { slug } = await params;
-  const tool = tools.find((t) => t.slug === slug);
+  const voiceoverEnabled = isPublicVoiceoverEnabled();
+  const tool = resolvePublicTool(slug, voiceoverEnabled);
   if (!tool) notFound();
 
   const seo = getToolSeo(slug);
@@ -55,7 +60,7 @@ async function ToolPageContent({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <ToolPage tool={tool} />
+      <ToolPage tool={tool} voiceoverEnabled={voiceoverEnabled} />
     </>
   );
 }

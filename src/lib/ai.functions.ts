@@ -17,6 +17,7 @@
  * in production without Next.js generic error redaction.
  */
 
+import { randomUUID } from "node:crypto";
 import {
   executeAiSpeech,
   executeAiText,
@@ -24,9 +25,8 @@ import {
   getAiGatewayStatus,
   type GatewayStatus,
 } from "./ai/gateway.server";
+import { AiGatewayError, toAiErrorPayload } from "./ai/errors";
 import type { AiGatewayResult, AiTranscriptionResult } from "./ai/types";
-import { generateText } from "./ai/service.server";
-import { AI_PROMPTS } from "./ai/prompts";
 import {
   buildDemoScriptUserPrompt,
   demoScriptInputSchema,
@@ -42,6 +42,20 @@ import {
   type ProductDescriptionVariant,
 } from "./ai/product-description";
 
+const DISALLOWED_PUBLIC_TEXT_FIELDS = [
+  "systemPrompt",
+  "temperature",
+  "maxTokens",
+] as const;
+
+const VIDEO_SUMMARIZER_STAGE_PRESETS = {
+  single: { temperature: 0.2, maxTokens: 2500 },
+  chunk: { temperature: 0.2, maxTokens: 1600 },
+  reduce: { temperature: 0.2, maxTokens: 2800 },
+} as const;
+
+export type VideoSummarizerStage = keyof typeof VIDEO_SUMMARIZER_STAGE_PRESETS;
+
 export async function checkAiStatus(): Promise<GatewayStatus> {
   const { status } = await getAiGatewayStatus({ issueVisitorCookie: true });
   return status;
@@ -53,13 +67,66 @@ export async function runAiTool({
   data: {
     tool: string;
     input: string;
-    temperature?: number;
-    maxTokens?: number;
+    stage?: VideoSummarizerStage;
     botToken?: string;
     honeypot?: string;
   };
 }): Promise<AiGatewayResult<{ text: string }>> {
-  const { response } = await executeAiText(data);
+  const requestId = randomUUID();
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return {
+      ok: false,
+      error: toAiErrorPayload(
+        new AiGatewayError("validation_error", "AI tool payload must be a JSON object."),
+        requestId,
+      ),
+    };
+  }
+
+  const rawRecord = data as Record<string, unknown>;
+  const disallowedFields = DISALLOWED_PUBLIC_TEXT_FIELDS.filter((field) =>
+    Object.prototype.hasOwnProperty.call(rawRecord, field),
+  );
+  if (disallowedFields.length > 0) {
+    return {
+      ok: false,
+      error: toAiErrorPayload(
+        new AiGatewayError(
+          "validation_error",
+          `Client-supplied text parameters are not allowed: ${disallowedFields.join(", ")}.`,
+        ),
+        requestId,
+      ),
+    };
+  }
+
+  let stagePreset: { temperature: number; maxTokens: number } | undefined;
+  if (Object.prototype.hasOwnProperty.call(rawRecord, "stage") && rawRecord.stage !== undefined) {
+    if (
+      rawRecord.tool !== "video-summarizer" ||
+      typeof rawRecord.stage !== "string" ||
+      !Object.prototype.hasOwnProperty.call(VIDEO_SUMMARIZER_STAGE_PRESETS, rawRecord.stage)
+    ) {
+      return {
+        ok: false,
+        error: toAiErrorPayload(
+          new AiGatewayError("validation_error", "Invalid AI tool stage preset."),
+          requestId,
+        ),
+      };
+    }
+    stagePreset = VIDEO_SUMMARIZER_STAGE_PRESETS[rawRecord.stage as VideoSummarizerStage];
+  }
+
+  const sanitizedInput = {
+    tool: rawRecord.tool,
+    input: rawRecord.input,
+    ...(rawRecord.botToken !== undefined ? { botToken: rawRecord.botToken } : {}),
+    ...(rawRecord.honeypot !== undefined ? { honeypot: rawRecord.honeypot } : {}),
+    ...(stagePreset ?? {}),
+  };
+
+  const { response } = await executeAiText(sanitizedInput);
   return response;
 }
 
@@ -93,32 +160,70 @@ export async function runSpeech({
   return response;
 }
 
-export async function generateDemoScript({
+export async function runDemoScriptTool({
   data,
 }: {
-  data: DemoScriptInput;
-}): Promise<ParsedDemoScript & { raw: string }> {
+  data: DemoScriptInput & { botToken?: string; honeypot?: string };
+}): Promise<AiGatewayResult<ParsedDemoScript & { raw: string }>> {
   const parsed = demoScriptInputSchema.safeParse(data);
   if (!parsed.success) {
-    throw new Error(parsed.error.issues[0]?.message || "Invalid demo script input.");
-  }
-
-  const systemPrompt = AI_PROMPTS["demo-script-generator"];
-  if (!systemPrompt) {
-    throw new Error("Demo script prompt is not configured.");
+    return {
+      ok: false,
+      error: toAiErrorPayload(
+        new AiGatewayError(
+          "validation_error",
+          parsed.error.issues[0]?.message || "Invalid demo script input.",
+        ),
+        randomUUID(),
+      ),
+    };
   }
 
   const userPrompt = buildDemoScriptUserPrompt(parsed.data);
-  const raw = await generateText({
+  const { response } = await executeAiText({
     tool: "demo-script-generator",
-    systemPrompt,
-    userPrompt,
+    input: userPrompt,
     temperature: 0.6,
     maxTokens: 2500,
+    ...(typeof data?.botToken === "string" && data.botToken ? { botToken: data.botToken } : {}),
+    ...(typeof data?.honeypot === "string" && data.honeypot ? { honeypot: data.honeypot } : {}),
   });
 
-  const sections = parseDemoScriptOutput(raw);
-  return { ...sections, raw };
+  if (!response.ok) {
+    return response;
+  }
+
+  try {
+    const sections = parseDemoScriptOutput(response.data.text);
+    return {
+      ok: true,
+      data: { ...sections, raw: response.data.text },
+      meta: response.meta,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: toAiErrorPayload(
+        new AiGatewayError(
+          "provider_error",
+          err instanceof Error ? err.message : "Failed to parse demo script output.",
+        ),
+        response.meta.requestId,
+      ),
+    };
+  }
+}
+
+export async function generateDemoScript({
+  data,
+}: {
+  data: DemoScriptInput & { botToken?: string; honeypot?: string };
+}): Promise<ParsedDemoScript & { raw: string }> {
+  const res = await runDemoScriptTool({ data });
+  if (!res.ok) {
+    throw new Error(res.error.message);
+  }
+  return res.data;
 }
 
 export async function runVoiceover(_params: {
@@ -130,31 +235,69 @@ export async function runVoiceover(_params: {
   );
 }
 
-export async function generateProductDescription({
+export async function runProductDescriptionTool({
   data,
 }: {
-  data: ProductDescriptionInput;
-}): Promise<{ variants: ProductDescriptionVariant[]; raw: string }> {
+  data: ProductDescriptionInput & { botToken?: string; honeypot?: string };
+}): Promise<AiGatewayResult<{ variants: ProductDescriptionVariant[]; raw: string }>> {
   const parsed = productDescriptionInputSchema.safeParse(data);
   if (!parsed.success) {
-    throw new Error(parsed.error.issues[0]?.message || "Invalid product description input.");
-  }
-
-  const systemPrompt = AI_PROMPTS["product-description-generator"];
-  if (!systemPrompt) {
-    throw new Error("Product description prompt is not configured.");
+    return {
+      ok: false,
+      error: toAiErrorPayload(
+        new AiGatewayError(
+          "validation_error",
+          parsed.error.issues[0]?.message || "Invalid product description input.",
+        ),
+        randomUUID(),
+      ),
+    };
   }
 
   const userPrompt = buildProductDescriptionUserPrompt(parsed.data);
-  const raw = await generateText({
+  const { response } = await executeAiText({
     tool: "product-description-generator",
-    systemPrompt,
-    userPrompt,
+    input: userPrompt,
     temperature: 0.7,
     maxTokens: 2500,
+    ...(typeof data?.botToken === "string" && data.botToken ? { botToken: data.botToken } : {}),
+    ...(typeof data?.honeypot === "string" && data.honeypot ? { honeypot: data.honeypot } : {}),
   });
 
-  const specs = `${parsed.data.tone} Tone • For ${parsed.data.targetAudience || "General Shoppers"} • ${parsed.data.language || "English"} • ${parsed.data.detailLevel.toUpperCase()}`;
-  const variants = parseProductDescriptionVariants(raw, specs);
-  return { variants, raw };
+  if (!response.ok) {
+    return response;
+  }
+
+  try {
+    const specs = `${parsed.data.tone} Tone • For ${parsed.data.targetAudience || "General Shoppers"} • ${parsed.data.language || "English"} • ${parsed.data.detailLevel.toUpperCase()}`;
+    const variants = parseProductDescriptionVariants(response.data.text, specs);
+    return {
+      ok: true,
+      data: { variants, raw: response.data.text },
+      meta: response.meta,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: toAiErrorPayload(
+        new AiGatewayError(
+          "provider_error",
+          err instanceof Error ? err.message : "Failed to parse product description output.",
+        ),
+        response.meta.requestId,
+      ),
+    };
+  }
+}
+
+export async function generateProductDescription({
+  data,
+}: {
+  data: ProductDescriptionInput & { botToken?: string; honeypot?: string };
+}): Promise<{ variants: ProductDescriptionVariant[]; raw: string }> {
+  const res = await runProductDescriptionTool({ data });
+  if (!res.ok) {
+    throw new Error(res.error.message);
+  }
+  return res.data;
 }

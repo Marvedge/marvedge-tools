@@ -13,8 +13,7 @@ const mockRunAiTool = vi.fn<
     data: {
       tool: string;
       input: string;
-      temperature?: number;
-      maxTokens?: number;
+      stage?: "single" | "chunk" | "reduce";
       botToken?: string;
     };
   }) => Promise<AiGatewayResult<{ text: string }>>
@@ -30,7 +29,7 @@ const mockLoadSample = vi.fn();
 vi.mock("@/lib/ai.functions", () => ({
   checkAiStatus: () => mockCheckAiStatus(),
   runAiTool: (arg: {
-    data: { tool: string; input: string; temperature?: number; maxTokens?: number; botToken?: string };
+    data: { tool: string; input: string; stage?: "single" | "chunk" | "reduce"; botToken?: string };
   }) => mockRunAiTool(arg),
   runTranscribe: (arg: {
     data: { audio: string; mime: string; name: string; botToken?: string };
@@ -211,6 +210,9 @@ describe("VideoSummarizer UI & End-to-End Workflows", () => {
     await flushUi(30);
 
     expect(mockRunAiTool).toHaveBeenCalledTimes(1);
+    expect(mockRunAiTool.mock.calls[0]?.[0]?.data.stage).toBe("single");
+    expect(mockRunAiTool.mock.calls[0]?.[0]?.data).not.toHaveProperty("temperature");
+    expect(mockRunAiTool.mock.calls[0]?.[0]?.data).not.toHaveProperty("maxTokens");
     expect(container.textContent).toContain("Migration is prioritized for Q1.");
     expect(container.textContent).toContain("Publish migration timeline");
     expect(container.textContent).not.toContain("Invented Chapter");
@@ -328,6 +330,8 @@ describe("VideoSummarizer UI & End-to-End Workflows", () => {
     await flushUi(40);
 
     expect(mockRunAiTool).toHaveBeenCalledTimes(4);
+    expect(mockRunAiTool.mock.calls[0]?.[0]?.data.stage).toBe("chunk");
+    expect(mockRunAiTool.mock.calls[3]?.[0]?.data.stage).toBe("reduce");
     expect(container.textContent).toContain("Rollout milestones and deployment checklist were approved");
     expect(container.textContent).toContain("Opening");
   });
@@ -574,5 +578,174 @@ describe("VideoSummarizer UI & End-to-End Workflows", () => {
     // Only 1 extra call for final consolidation (no repeated map calls!)
     expect(mockRunAiTool).toHaveBeenCalledTimes(4);
     expect(container.textContent).toContain("Release readiness checkpoints verified cleanly.");
+  });
+
+  it("refreshes Turnstile tokens on failure and success without mid-run chunk resets and surfaces site-key mismatch", async () => {
+    // 1. Site-key mismatch blocks submission before invoking runAiTool or runTranscribe
+    mockCheckAiStatus.mockResolvedValueOnce({
+      ...DEFAULT_STATUS,
+      botProtectionRequired: true,
+    });
+    await renderComponent();
+    const mismatchArea = container.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      setTextareaValue(mismatchArea, "Valid transcript for Turnstile mismatch verification check.");
+    });
+    await act(async () => {
+      clickButtonContaining("Generate Summary");
+    });
+    expect(container.textContent).toContain("Human Verification Misconfigured");
+    expect(container.textContent).toContain("no public Turnstile site key is configured");
+    expect(mockRunAiTool).not.toHaveBeenCalled();
+
+    // Re-mount cleanly with valid Turnstile site key
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+
+    let renderOpts: { callback: (tok: string) => void } | null = null;
+    let issuedCount = 0;
+    const resetSpy = vi.fn(() => {
+      issuedCount += 1;
+      renderOpts?.callback(`ts-vs-token-${issuedCount}`);
+    });
+    window.turnstile = {
+      render: (_el, opts) => {
+        renderOpts = opts;
+        issuedCount = 1;
+        opts.callback("ts-vs-token-1");
+        return "widget-vs-1";
+      },
+      reset: resetSpy,
+      remove: vi.fn(),
+    };
+    mockCheckAiStatus.mockResolvedValue({
+      ...DEFAULT_STATUS,
+      botProtectionRequired: true,
+      turnstileSiteKey: "site-vs-test",
+    });
+
+    try {
+      await renderComponent();
+
+      // 2. Empty validation failure must NOT reset Turnstile token
+      await act(async () => {
+        clickButtonContaining("Generate Summary");
+      });
+      expect(resetSpy).not.toHaveBeenCalled();
+      expect(mockRunAiTool).not.toHaveBeenCalled();
+
+      // 3. Single-pass failure resets consumed token ts-vs-token-1 -> ts-vs-token-2
+      const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+      await act(async () => {
+        setTextareaValue(
+          textarea,
+          "Release engineering walkthrough discussing gateway controls and budget safety.",
+        );
+      });
+      mockRunAiTool.mockResolvedValueOnce({
+        ok: false,
+        error: {
+          code: "bot_blocked",
+          message: "Bot verification failed.",
+          status: 403,
+          requestId: "req-vs-err-1",
+        },
+      });
+      await act(async () => {
+        clickButtonContaining("Generate Summary");
+      });
+      await flushUi(25);
+      expect(mockRunAiTool.mock.calls[0]?.[0]?.data.botToken).toBe("ts-vs-token-1");
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(resetSpy).toHaveBeenCalledWith("widget-vs-1");
+
+      // 4. Retry succeeds with ts-vs-token-2 and rotates to ts-vs-token-3
+      mockRunAiTool.mockResolvedValueOnce(
+        makeSuccessText(
+          JSON.stringify({
+            tldr: "Gateway controls and budget safety verified cleanly.",
+            keyPoints: ["Budget caps active"],
+            chapters: [],
+            actionItems: [],
+          }),
+        ),
+      );
+      await act(async () => {
+        clickButtonContaining("Generate Summary");
+      });
+      await flushUi(25);
+      expect(mockRunAiTool.mock.calls[1]?.[0]?.data.botToken).toBe("ts-vs-token-2");
+      expect(resetSpy).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toContain("Gateway controls and budget safety verified cleanly.");
+
+      // 5. Multi-chunk map-reduce run does NOT reset Turnstile mid-run; resets once at end (ts-vs-token-3 -> ts-vs-token-4)
+      const longTranscript = "Sentence discussing release readiness checkpoint.\n".repeat(820);
+      await act(async () => {
+        setTextareaValue(textarea, longTranscript);
+      });
+      let resetCallsDuringChunk1 = -1;
+      mockRunAiTool
+        .mockImplementationOnce(async () => {
+          resetCallsDuringChunk1 = resetSpy.mock.calls.length;
+          return makeSuccessText(
+            JSON.stringify({
+              sectionSummary: "Chunk 1 summary.",
+              keyPoints: ["K1"],
+              chapters: [],
+              actionItems: [],
+            }),
+          );
+        })
+        .mockResolvedValueOnce(
+          makeSuccessText(
+            JSON.stringify({
+              sectionSummary: "Chunk 2 summary.",
+              keyPoints: ["K2"],
+              chapters: [],
+              actionItems: [],
+            }),
+          ),
+        )
+        .mockResolvedValueOnce(
+          makeSuccessText(
+            JSON.stringify({
+              tldr: "Long transcript consolidated cleanly.",
+              keyPoints: ["K1", "K2"],
+              chapters: [],
+              actionItems: [],
+            }),
+          ),
+        );
+
+      await act(async () => {
+        clickButtonContaining("Generate Summary");
+      });
+      await flushUi(40);
+      expect(resetCallsDuringChunk1).toBe(2);
+      expect(mockRunAiTool.mock.calls[2]?.[0]?.data.botToken).toBe("ts-vs-token-3");
+      expect(mockRunAiTool.mock.calls[3]?.[0]?.data.botToken).toBe("ts-vs-token-3");
+      expect(mockRunAiTool.mock.calls[4]?.[0]?.data.botToken).toBe("ts-vs-token-3");
+      expect(resetSpy).toHaveBeenCalledTimes(3);
+
+      // 6. Media tab transcription uses ts-vs-token-4 and rotates after completion
+      await act(async () => {
+        clickButtonContaining("Audio / Video Upload");
+      });
+      mockRunTranscribe.mockResolvedValueOnce(
+        makeSuccessTranscribe({ text: "Uploaded audio sample transcript.", timingSource: "estimated" }),
+      );
+      const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(fileInput, "files", { configurable: true, value: [makeWavFile("ts-media.wav", 64)] });
+      await act(async () => {
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flushUi(40);
+      expect(mockRunTranscribe.mock.calls[0]?.[0]?.data.botToken).toBe("ts-vs-token-4");
+      expect(resetSpy).toHaveBeenCalledTimes(4);
+    } finally {
+      delete window.turnstile;
+    }
   });
 });

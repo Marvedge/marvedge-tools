@@ -74,9 +74,54 @@ export interface AiAccountingStore {
   ): Promise<SettlementResult>;
   logUsage(record: AiUsageLogRecord): Promise<{ ok: boolean }>;
   getBudgetSnapshot?(day: string): Promise<BudgetSnapshot | null>;
+  claimSpendAlertOnce?(dedupeKey: string): Promise<boolean>;
+  acquireAlertWebhookDelivery?(dedupeKey: string, maxAttempts?: number): Promise<boolean>;
+  markAlertWebhookDelivered?(dedupeKey: string): Promise<void>;
 }
 
 const UTC_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ALERT_WEBHOOK_DELIVERED_SENTINEL = 1_000_000;
+const MAX_FALLBACK_WEBHOOK_KEYS = 256;
+const fallbackWebhookAttemptedKeys = new Set<string>();
+
+function recordFallbackWebhookAttempt(dedupeKey: string): boolean {
+  if (fallbackWebhookAttemptedKeys.has(dedupeKey)) {
+    return false;
+  }
+  if (fallbackWebhookAttemptedKeys.size >= MAX_FALLBACK_WEBHOOK_KEYS) {
+    const oldest = fallbackWebhookAttemptedKeys.values().next().value;
+    if (oldest !== undefined) fallbackWebhookAttemptedKeys.delete(oldest);
+  }
+  fallbackWebhookAttemptedKeys.add(dedupeKey);
+  console.warn(
+    JSON.stringify({
+      event: "ai_spend_alert_webhook_db_fallback",
+      key: dedupeKey,
+    }),
+  );
+  return true;
+}
+
+/**
+ * Computes a UTC window_start timestamp strictly past the active alert day (+2 days)
+ * so hourly `cleanup_rate_limits_batch(..., 2)` never purges active UTC-day alert rows,
+ * while still allowing bounded cleanup after the UTC day has closed.
+ */
+export function resolveAlertWindowStartIso(dedupeKey: string, now = new Date()): string {
+  const prefixMatch = dedupeKey.match(/^(\d{4})-(\d{2})-(\d{2})(?::|$)/);
+  if (prefixMatch) {
+    const year = Number(prefixMatch[1]);
+    const month = Number(prefixMatch[2]);
+    const day = Number(prefixMatch[3]);
+    const dt = new Date(Date.UTC(year, month - 1, day + 2, 0, 0, 0, 0));
+    if (!Number.isNaN(dt.getTime())) {
+      return dt.toISOString();
+    }
+  }
+  return new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 2, 0, 0, 0, 0),
+  ).toISOString();
+}
 
 /**
  * Prisma + Neon PostgreSQL persistent accounting store
@@ -329,6 +374,73 @@ export function createPostgresAccountingStore(dbOverride?: unknown): AiAccountin
         return null;
       }
     },
+
+    async claimSpendAlertOnce(dedupeKey: string): Promise<boolean> {
+      const normalized = dedupeKey.trim();
+      if (!normalized) return false;
+      try {
+        const db = getDb();
+        if (typeof db?.$queryRaw === "function") {
+          const alertWindow = resolveAlertWindowStartIso(normalized);
+          const rows = (await db.$queryRaw`
+            INSERT INTO public.rate_limits (key, window_start, count)
+            VALUES (${`ai_alert:${normalized}`}::text, ${alertWindow}::timestamptz, 1)
+            ON CONFLICT (key, window_start)
+            DO UPDATE SET count = public.rate_limits.count + 1
+            RETURNING count
+          `) as Array<{ count: number | bigint }> | undefined;
+          const count = Number(rows?.[0]?.count ?? 1);
+          return count === 1;
+        }
+        return true;
+      } catch {
+        return true;
+      }
+    },
+
+    async acquireAlertWebhookDelivery(dedupeKey: string, maxAttempts = 3): Promise<boolean> {
+      const normalized = dedupeKey.trim();
+      if (!normalized) return false;
+      const boundedAttempts = Math.max(1, Math.min(10, Math.trunc(maxAttempts)));
+      try {
+        const db = getDb();
+        if (typeof db?.$queryRaw === "function") {
+          const alertWindow = resolveAlertWindowStartIso(normalized);
+          const rows = (await db.$queryRaw`
+            INSERT INTO public.rate_limits (key, window_start, count)
+            VALUES (${`ai_alert_wh:${normalized}`}::text, ${alertWindow}::timestamptz, 1)
+            ON CONFLICT (key, window_start)
+            DO UPDATE SET count = public.rate_limits.count + 1
+              WHERE public.rate_limits.count < ${boundedAttempts}::int
+            RETURNING count
+          `) as Array<{ count: number | bigint }> | undefined;
+          return Boolean(rows && rows.length > 0 && Number(rows[0]!.count ?? 0) <= boundedAttempts);
+        }
+        return recordFallbackWebhookAttempt(normalized);
+      } catch {
+        return recordFallbackWebhookAttempt(normalized);
+      }
+    },
+
+    async markAlertWebhookDelivered(dedupeKey: string): Promise<void> {
+      const normalized = dedupeKey.trim();
+      if (!normalized) return;
+      fallbackWebhookAttemptedKeys.add(normalized);
+      try {
+        const db = getDb();
+        if (typeof db?.$executeRaw === "function") {
+          const alertWindow = resolveAlertWindowStartIso(normalized);
+          await db.$executeRaw`
+            INSERT INTO public.rate_limits (key, window_start, count)
+            VALUES (${`ai_alert_wh:${normalized}`}::text, ${alertWindow}::timestamptz, ${ALERT_WEBHOOK_DELIVERED_SENTINEL}::int)
+            ON CONFLICT (key, window_start)
+            DO UPDATE SET count = GREATEST(public.rate_limits.count, ${ALERT_WEBHOOK_DELIVERED_SENTINEL}::int)
+          `;
+        }
+      } catch {
+        // Non-fatal persistence update
+      }
+    },
   };
 }
 
@@ -346,6 +458,8 @@ export function createInMemoryAccountingStore(): AiAccountingStore & {
   const budgets = new Map<string, { spent: number; reserved: number; count: number }>();
   const logs: AiUsageLogRecord[] = [];
   const settledRequestIds = new Set<string>();
+  const claimedAlertKeys = new Set<string>();
+  const webhookStates = new Map<string, { attempts: number; delivered: boolean }>();
 
   return {
     kind: "memory",
@@ -426,10 +540,42 @@ export function createInMemoryAccountingStore(): AiAccountingStore & {
         requestCount: current.count,
       };
     },
+
+    async claimSpendAlertOnce(dedupeKey: string): Promise<boolean> {
+      const normalized = dedupeKey.trim();
+      if (!normalized) return false;
+      if (claimedAlertKeys.has(normalized)) return false;
+      claimedAlertKeys.add(normalized);
+      return true;
+    },
+
+    async acquireAlertWebhookDelivery(dedupeKey: string, maxAttempts = 3): Promise<boolean> {
+      const normalized = dedupeKey.trim();
+      if (!normalized) return false;
+      const bounded = Math.max(1, Math.min(10, Math.trunc(maxAttempts)));
+      const current = webhookStates.get(normalized) ?? { attempts: 0, delivered: false };
+      if (current.delivered || current.attempts >= bounded) {
+        return false;
+      }
+      webhookStates.set(normalized, { attempts: current.attempts + 1, delivered: false });
+      return true;
+    },
+
+    async markAlertWebhookDelivered(dedupeKey: string): Promise<void> {
+      const normalized = dedupeKey.trim();
+      if (!normalized) return;
+      const current = webhookStates.get(normalized) ?? { attempts: 1, delivered: true };
+      webhookStates.set(normalized, { attempts: current.attempts, delivered: true });
+    },
   };
 }
 
 let defaultDevMemoryStore: ReturnType<typeof createInMemoryAccountingStore> | undefined;
+
+export function resetDefaultDevMemoryStoreForTests(): void {
+  defaultDevMemoryStore = undefined;
+  fallbackWebhookAttemptedKeys.clear();
+}
 
 export function resolveAccountingStore(opts?: {
   store?: AiAccountingStore;

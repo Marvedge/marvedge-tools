@@ -48,7 +48,7 @@ import {
   type YoutubeToneOption,
   type YoutubeVideoFormat,
 } from "@/lib/ai/youtube";
-import { AiStatusBanner, TurnstileWidget, formatGatewayError } from "./AiGatewayUi";
+import { AiStatusBanner, TurnstileWidget, formatGatewayError, isTurnstileMisconfigured } from "./AiGatewayUi";
 import { loadSample, loadScreens } from "@/lib/samples";
 import {
   Btn,
@@ -120,6 +120,7 @@ export function YoutubeTitleGenerator() {
   const [copiedDesc, setCopiedDesc] = useState(false);
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
   const [botToken, setBotToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const reqSeqRef = useRef(0);
 
   useEffect(() => {
@@ -183,6 +184,13 @@ export function YoutubeTitleGenerator() {
   };
 
   const handleGenerate = async () => {
+    if (isTurnstileMisconfigured(gatewayStatus)) {
+      setErr(
+        "Bot verification is required by the server, but no public Turnstile site key is configured.",
+      );
+      return;
+    }
+
     const validation = validateYoutubeInput({
       source: topic,
       keyword,
@@ -196,6 +204,7 @@ export function YoutubeTitleGenerator() {
     const seq = ++reqSeqRef.current;
     setBusy(true);
     setErr(null);
+    let requestAttempted = false;
 
     try {
       const input = buildYoutubePromptInput({
@@ -206,6 +215,7 @@ export function YoutubeTitleGenerator() {
         inputMode: validation.inputMode,
       });
 
+      requestAttempted = true;
       const res = await runAiTool({
         data: {
           tool: "youtube-title-generator",
@@ -236,6 +246,10 @@ export function YoutubeTitleGenerator() {
       }
     } finally {
       if (seq === reqSeqRef.current) {
+        if (requestAttempted && gatewayStatus?.botProtectionRequired) {
+          setBotToken("");
+          setTurnstileResetKey((k) => k + 1);
+        }
         setBusy(false);
       }
     }
@@ -275,10 +289,12 @@ export function YoutubeTitleGenerator() {
 
       <AiStatusBanner status={gatewayStatus} />
 
-      {gatewayStatus?.botProtectionRequired && gatewayStatus.turnstileSiteKey && (
+      {gatewayStatus?.botProtectionRequired && (
         <TurnstileWidget
+          required={gatewayStatus.botProtectionRequired}
           siteKey={gatewayStatus.turnstileSiteKey}
           onToken={setBotToken}
+          resetKey={turnstileResetKey}
         />
       )}
 
@@ -533,6 +549,7 @@ export function SubtitleGenerator() {
   const [lastFile, setLastFile] = useState<File | null>(null);
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
   const [botToken, setBotToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [timingSource, setTimingSource] = useState<TranscriptionTimingSource | null>(null);
   const [isMockResult, setIsMockResult] = useState(false);
   const [isSamplePreview, setIsSamplePreview] = useState(false);
@@ -620,9 +637,16 @@ export function SubtitleGenerator() {
   const handlePick = async (f?: File, options?: { skipExtraction?: boolean }) => {
     if (!f) return;
     if (inFlightRef.current || inspecting || extracting || busy) return;
+    if (isTurnstileMisconfigured(gatewayStatus)) {
+      setErr(
+        "Bot verification is required by the server, but no public Turnstile site key is configured.",
+      );
+      return;
+    }
 
     inFlightRef.current = true;
     const seq = ++reqSeqRef.current;
+    let transcribeAttempted = false;
     setErr(null);
     setCues([]);
     setTimingSource(null);
@@ -726,6 +750,7 @@ export function SubtitleGenerator() {
       const b64 = await fileToBase64(fileForUpload);
       if (seq !== reqSeqRef.current) return;
 
+      transcribeAttempted = true;
       const res = await runTranscribe({
         data: {
           audio: b64,
@@ -757,6 +782,10 @@ export function SubtitleGenerator() {
       }
     } finally {
       if (seq === reqSeqRef.current) {
+        if (transcribeAttempted && gatewayStatus?.botProtectionRequired) {
+          setBotToken("");
+          setTurnstileResetKey((k) => k + 1);
+        }
         inFlightRef.current = false;
         setInspecting(false);
         setExtracting(false);
@@ -848,10 +877,12 @@ export function SubtitleGenerator() {
 
       <AiStatusBanner status={gatewayStatus} />
 
-      {gatewayStatus?.botProtectionRequired && gatewayStatus.turnstileSiteKey && (
+      {gatewayStatus?.botProtectionRequired && (
         <TurnstileWidget
+          required={gatewayStatus.botProtectionRequired}
           siteKey={gatewayStatus.turnstileSiteKey}
           onToken={setBotToken}
+          resetKey={turnstileResetKey}
         />
       )}
 

@@ -2,13 +2,19 @@
 
 import Link from "next/link";
 import { ArrowLeft, ArrowUpRight, Check, ShieldCheck } from "lucide-react";
-import { getTool, MARVEDGE_URL, type Tool } from "@/lib/tools";
+import { getTool, isToolPubliclyEnabled, MARVEDGE_URL, type Tool } from "@/lib/tools";
 import { getToolSeo } from "@/lib/tool-seo";
 import { ToolWorkspace } from "@/components/tools/registry";
 import { ToolEditorialSections } from "./ToolSections";
 import { ToolFaqSection } from "./ToolFaq";
 
-export function ToolPage({ tool }: { tool: Tool }) {
+export function ToolPage({
+  tool,
+  voiceoverEnabled = false,
+}: {
+  tool: Tool;
+  voiceoverEnabled?: boolean;
+}) {
   const seo = getToolSeo(tool.slug);
 
   return (
@@ -106,8 +112,10 @@ export function ToolPage({ tool }: { tool: Tool }) {
             Related tools
           </h2>
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            {tool.related.map((slug) => {
-              const r = getTool(slug);
+            {tool.related
+              .filter((slug) => isToolPubliclyEnabled(slug, voiceoverEnabled))
+              .map((slug) => {
+                const r = getTool(slug);
               return (
                 <Link
                   key={slug}

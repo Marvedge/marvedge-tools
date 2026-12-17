@@ -11,6 +11,14 @@ import type {
 
 export const DEFAULT_VOICEOVER_PROVIDER: VoiceoverProviderId = "piper";
 
+/**
+ * Explicit public release gate for Voiceover Generator.
+ * Fails closed (`false`) by default until `ENABLE_PUBLIC_VOICEOVER=true` is explicitly set.
+ */
+export function isPublicVoiceoverEnabled(): boolean {
+  return process.env["ENABLE_PUBLIC_VOICEOVER"]?.trim().toLowerCase() === "true";
+}
+
 export const SCRIPT_MAX_CHARACTER_LIMIT = 1000;
 export const SCRIPT_TAKE_TARGET_CHARACTERS = 500;
 export const SERVER_PAYLOAD_SAFETY_LIMIT = 20000;
