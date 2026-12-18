@@ -27,6 +27,33 @@ describe("security headers, CSP nonces, and rate-limit cleanup (T-00040)", () =>
     expect(n1.length).toBeGreaterThanOrEqual(20);
   });
 
+  it("allows Cloudflare Turnstile connect/frame sources only when Turnstile is active", () => {
+    vi.stubEnv("ENABLE_TURNSTILE_REPORTING", "");
+    vi.stubEnv("AI_BOT_PROTECTION_MODE", "");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "");
+    vi.stubEnv("NEXT_PUBLIC_TURNSTILE_SITE_KEY", "");
+    vi.stubEnv("TURNSTILE_SITE_KEY", "");
+
+    const strictDefault = buildAppCsp("n1", true);
+    expect(strictDefault).toContain("connect-src 'self';");
+    expect(strictDefault).toContain("frame-src 'self';");
+    expect(strictDefault).not.toContain("challenges.cloudflare.com");
+
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "ts-secret");
+    const withAiTurnstile = buildAppCsp("n2", true);
+    expect(withAiTurnstile).toContain("connect-src 'self' https://challenges.cloudflare.com");
+    expect(withAiTurnstile).toContain("frame-src 'self' https://challenges.cloudflare.com");
+
+    vi.stubEnv("AI_BOT_PROTECTION_MODE", "origin_only");
+    const withOriginOnlyOverride = buildAppCsp("n3", true);
+    expect(withOriginOnlyOverride).not.toContain("challenges.cloudflare.com");
+
+    vi.stubEnv("ENABLE_TURNSTILE_REPORTING", "true");
+    const withReporting = buildAppCsp("n4", true);
+    expect(withReporting).toContain("connect-src 'self' https://challenges.cloudflare.com");
+    expect(withReporting).toContain("frame-src 'self' https://challenges.cloudflare.com");
+  });
+
   it("builds strict production App CSP without unsafe-inline or unsafe-eval in script-src", () => {
     const csp = buildAppCsp("abc-nonce", true);
     expect(csp).toContain("script-src 'self' 'nonce-abc-nonce' 'strict-dynamic'");

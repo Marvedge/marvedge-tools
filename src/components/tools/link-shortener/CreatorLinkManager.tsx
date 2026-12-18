@@ -251,7 +251,13 @@ function CreatorLinkCard({
   }, [item.code, item.creatorToken, item.url, onUpdateStored]);
 
   useEffect(() => {
-    void fetchStats();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void fetchStats();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fetchStats]);
 
   const toggleStatus = async () => {

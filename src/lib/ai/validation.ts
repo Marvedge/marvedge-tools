@@ -46,7 +46,10 @@ export const MAX_AUDIO_BASE64_CHARS = Math.ceil(MAX_AUDIO_FILE_BYTES / 3) * 4 + 
 
 export const MAX_SPEECH_TEXT_CHARS = 4_000;
 
-export const SUPPORTED_VISION_TOOLS = ["screenshot-to-guide"] as const;
+export const SUPPORTED_VISION_TOOLS = [
+  "screenshot-to-guide",
+  "product-description-generator",
+] as const;
 export const MAX_VISION_IMAGES = 10;
 export const MAX_VISION_IMAGE_BYTES = 2 * 1024 * 1024;
 export const MAX_VISION_TOTAL_BYTES = 8 * 1024 * 1024;
@@ -508,7 +511,7 @@ const visionImageItemSchema = z.object({
 const visionRequestSchema = z.object({
   tool: z.enum(SUPPORTED_VISION_TOOLS),
   format: z.enum(["sop", "tutorial"]).default("sop"),
-  goal: z.string().max(500, "Guide goal cannot exceed 500 characters.").optional().default(""),
+  goal: z.string().max(8000, "Vision goal/prompt cannot exceed 8,000 characters.").optional().default(""),
   images: z
     .array(visionImageItemSchema)
     .min(1, "Upload at least 1 screenshot before generating a guide.")
@@ -587,6 +590,9 @@ export function validateVisionRequest(raw: unknown): ValidatedVisionInput {
   }
 
   const goal = parsed.data.goal.trim();
+  if (parsed.data.tool === "screenshot-to-guide" && goal.length > 500) {
+    throw new AiGatewayError("validation_error", "Guide goal cannot exceed 500 characters.");
+  }
   if (goal && hasControlOrMalformedChars(goal)) {
     throw new AiGatewayError(
       "validation_error",

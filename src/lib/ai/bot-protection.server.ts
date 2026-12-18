@@ -11,6 +11,7 @@ export interface BotCheckInput {
   botToken?: string;
   honeypot?: string;
   fetchFn?: typeof fetch;
+  isMockMode?: boolean;
 }
 
 export function getBotProtectionConfig(): {
@@ -18,6 +19,7 @@ export function getBotProtectionConfig(): {
   turnstileSecretKey?: string;
   turnstileSiteKey?: string;
   required: boolean;
+  misconfigured: boolean;
 } {
   const rawMode = (process.env["AI_BOT_PROTECTION_MODE"] || "auto").toLowerCase();
   const mode: BotProtectionMode =
@@ -33,12 +35,14 @@ export function getBotProtectionConfig(): {
 
   const turnstileActive =
     mode === "turnstile" || (mode === "auto" && Boolean(turnstileSecretKey));
+  const misconfigured = turnstileActive && (!turnstileSecretKey || !turnstileSiteKey);
 
   return {
     mode,
     turnstileSecretKey,
     turnstileSiteKey,
     required: turnstileActive,
+    misconfigured,
   };
 }
 
@@ -123,6 +127,13 @@ export async function verifyBotProtection(input: BotCheckInput): Promise<void> {
       throw new AiGatewayError(
         "misconfigured",
         "Bot verification provider secret is not configured.",
+      );
+    }
+
+    if (!cfg.turnstileSiteKey && (isProductionStrictSecurity() || !input.isMockMode)) {
+      throw new AiGatewayError(
+        "misconfigured",
+        "Bot verification is required, but no public Turnstile site key is configured.",
       );
     }
 

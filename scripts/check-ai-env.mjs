@@ -71,6 +71,17 @@ export function evaluateEnvKeys(presentKeys, targetMode = "status") {
       present: has("AI_SPEND_ALERT_WARNING_PCT"),
     },
     { group: "Admin", name: "ADMIN_API_KEY", present: has("ADMIN_API_KEY") },
+    { group: "Cron", name: "CRON_SECRET", present: has("CRON_SECRET") },
+    {
+      group: "Alerts",
+      name: "AI_SPEND_ALERT_WEBHOOK_URL",
+      present: has("AI_SPEND_ALERT_WEBHOOK_URL"),
+    },
+    {
+      group: "Retention",
+      name: "AI_USAGE_RETENTION_DAYS",
+      present: has("AI_USAGE_RETENTION_DAYS"),
+    },
     {
       group: "Limits",
       name: "AI_RATE_LIMIT_VISITOR_PER_MIN",
@@ -94,7 +105,19 @@ export function evaluateEnvKeys(presentKeys, targetMode = "status") {
       name: "AI_TIMEOUT_TRANSCRIPTION_MS",
       present: has("AI_TIMEOUT_TRANSCRIPTION_MS"),
     },
+    {
+      group: "Timeouts",
+      name: "AI_TIMEOUT_VISION_MS",
+      present: has("AI_TIMEOUT_VISION_MS"),
+    },
     { group: "Timeouts", name: "AI_TIMEOUT_SPEECH_MS", present: has("AI_TIMEOUT_SPEECH_MS") },
+    {
+      group: "Voiceover",
+      name: "ENABLE_PUBLIC_VOICEOVER",
+      present: has("ENABLE_PUBLIC_VOICEOVER"),
+    },
+    { group: "Voiceover", name: "VOICEOVER_PROVIDER", present: has("VOICEOVER_PROVIDER") },
+    { group: "Voiceover", name: "VOICEOVER_PIPER_URL", present: has("VOICEOVER_PIPER_URL") },
   ];
 
   const missingProductionRequirements = [];
@@ -107,6 +130,27 @@ export function evaluateEnvKeys(presentKeys, targetMode = "status") {
   if (!hasSalt) missingProductionRequirements.push("IP_HASH_SALT");
   if (!has("PUBLIC_SITE_URL")) missingProductionRequirements.push("PUBLIC_SITE_URL");
 
+  const hasTurnstileSecret = has("TURNSTILE_SECRET_KEY");
+  const hasTurnstileSite = has("NEXT_PUBLIC_TURNSTILE_SITE_KEY") || has("TURNSTILE_SITE_KEY");
+  if (hasTurnstileSecret && !hasTurnstileSite) {
+    missingProductionRequirements.push(
+      "NEXT_PUBLIC_TURNSTILE_SITE_KEY (required when TURNSTILE_SECRET_KEY is set)",
+    );
+  }
+  if (hasTurnstileSite && !hasTurnstileSecret) {
+    missingProductionRequirements.push(
+      "TURNSTILE_SECRET_KEY (required when a Turnstile site key is set)",
+    );
+  }
+
+  const recommendedProductionVariables = [];
+  if (!has("ADMIN_API_KEY")) recommendedProductionVariables.push("ADMIN_API_KEY");
+  if (!has("CRON_SECRET")) recommendedProductionVariables.push("CRON_SECRET");
+  if (!has("AI_SPEND_ALERT_WEBHOOK_URL")) {
+    recommendedProductionVariables.push("AI_SPEND_ALERT_WEBHOOK_URL");
+  }
+  if (!hasTurnstileSecret) recommendedProductionVariables.push("TURNSTILE_SECRET_KEY");
+
   const ok =
     targetMode === "production"
       ? missingProductionRequirements.length === 0
@@ -118,6 +162,7 @@ export function evaluateEnvKeys(presentKeys, targetMode = "status") {
     hasDatabase,
     hasSalt,
     missingProductionRequirements,
+    recommendedProductionVariables,
     checks,
   };
 }
@@ -156,6 +201,12 @@ function main() {
     );
   } else {
     console.log("All production live mode requirements are SET.");
+  }
+
+  if (result.recommendedProductionVariables.length > 0) {
+    console.log(
+      `Recommended for production operations: ${result.recommendedProductionVariables.join(", ")}`,
+    );
   }
 
   if (!result.ok) {

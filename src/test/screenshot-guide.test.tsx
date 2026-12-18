@@ -1,3 +1,4 @@
+import { Blob as NodeBufferBlob } from "node:buffer";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -757,6 +758,7 @@ describe("T-00056 — AI Screenshot-to-Guide Validation, Resizing, Vision Gatewa
       try {
         await act(async () => {
           root.render(React.createElement(ScreenshotGuide));
+          await new Promise((r) => setTimeout(r, 30));
         });
 
         // Privacy notice states private data + non-storage explicitly
@@ -791,7 +793,13 @@ describe("T-00056 — AI Screenshot-to-Guide Validation, Resizing, Vision Gatewa
         Object.defineProperty(fileInput, "files", { value: dt, configurable: true });
         await act(async () => {
           fileInput.dispatchEvent(new Event("change", { bubbles: true }));
-          await new Promise((r) => setTimeout(r, 40));
+          for (
+            let tick = 0;
+            tick < 30 && !container.querySelector('[role="alert"]');
+            tick++
+          ) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
         });
 
         // Invalid SVG rejected visibly while valid 2K images resized cleanly into 2 slots
@@ -962,6 +970,7 @@ describe("T-00056 — AI Screenshot-to-Guide Validation, Resizing, Vision Gatewa
       try {
         await act(async () => {
           root.render(React.createElement(ScreenshotGuide));
+          await new Promise((r) => setTimeout(r, 30));
         });
 
         const generateBtn = Array.from(container.querySelectorAll("button")).find(
@@ -982,6 +991,519 @@ describe("T-00056 — AI Screenshot-to-Guide Validation, Resizing, Vision Gatewa
           expect(img.getAttribute("src")?.startsWith("data:image/webp;base64,")).toBe(true);
         }
       } finally {
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    });
+
+    it("mounts TurnstileWidget when botProtectionRequired=true and forwards botToken to /api/ai", async () => {
+      process.env["AI_MOCK_MODE"] = "true";
+      process.env["TURNSTILE_SECRET_KEY"] = "secret-test-key";
+      process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-key-test";
+
+      const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      window.turnstile = {
+        render: (_el, opts) => {
+          expect(opts.sitekey).toBe("site-key-test");
+          opts.callback("ts-vision-token-123");
+          return "widget-sg-1";
+        },
+        reset: vi.fn(),
+        remove: vi.fn(),
+      };
+
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("/samples/screen-")) {
+          return new Response(new Uint8Array(makePngBytes(640, 480)), {
+            status: 200,
+            headers: { "Content-Type": "image/png" },
+          });
+        }
+        if (url === "/api/ai") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { botToken?: string };
+          expect(body.botToken).toBe("ts-vision-token-123");
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                text: JSON.stringify({
+                  title: "Turnstile verified guide",
+                  summary: "Verified",
+                  prerequisites: [],
+                  steps: [{ heading: "Step 1", instruction: "Click Settings", screenshotIndex: 1 }],
+                  verification: "Done",
+                }),
+              },
+              meta: {
+                requestId: "req-ts-sg",
+                provider: "mock",
+                model: "marvedge-mock-v1",
+                operation: "vision",
+                isMock: true,
+                usage: { usageSource: "mock" },
+                cost: { estimatedCostMicrousd: 0, costStatus: "zero_mock", reservationMicrousd: 0 },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      vi.spyOn(globalThis, "createImageBitmap").mockResolvedValue({
+        width: 640,
+        height: 480,
+        close: vi.fn(),
+      } as unknown as ImageBitmap);
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage: vi.fn(),
+      } as unknown as CanvasRenderingContext2D);
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb, type) => {
+        cb(new Blob([makeWebpBytes().buffer as ArrayBuffer], { type: type || "image/webp" }));
+      });
+
+      try {
+        await act(async () => {
+          root.render(React.createElement(ScreenshotGuide));
+          for (let tick = 0; tick < 10; tick++) {
+            await new Promise((r) => setTimeout(r, 10));
+          }
+        });
+
+        expect(container.textContent).toContain("Human Verification");
+
+        const generateBtn = Array.from(container.querySelectorAll("button")).find(
+          (b) => b.textContent?.trim() === "Generate Guide",
+        );
+        await act(async () => {
+          generateBtn?.click();
+          for (let tick = 0; tick < 30 && fetchMock.mock.calls.length < 4; tick++) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        });
+
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+        const hasTitleInput = Array.from(container.querySelectorAll("input")).some(
+          (el) => el.value === "Turnstile verified guide",
+        );
+        expect(hasTitleInput).toBe(true);
+        expect(container.textContent).toContain("Click Settings");
+      } finally {
+        delete window.turnstile;
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    });
+
+    it("clears consumed Turnstile token, resets widget safely on failure, and retries with fresh token", async () => {
+      process.env["AI_MOCK_MODE"] = "true";
+      process.env["TURNSTILE_SECRET_KEY"] = "secret-sg-retry";
+      process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-sg-retry";
+
+      const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      let renderOpts: { callback: (tok: string) => void } | null = null;
+      const resetSpy = vi.fn(() => {
+        renderOpts?.callback("ts-vision-fresh-token");
+      });
+      window.turnstile = {
+        render: (_el, opts) => {
+          renderOpts = opts;
+          opts.callback("ts-vision-stale-token");
+          return "widget-sg-retry";
+        },
+        reset: resetSpy,
+        remove: vi.fn(),
+      };
+
+      const sentTokens: string[] = [];
+      let aiCall = 0;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("/samples/screen-")) {
+          return new Response(new Uint8Array(makePngBytes(640, 480)), {
+            status: 200,
+            headers: { "Content-Type": "image/png" },
+          });
+        }
+        if (url === "/api/ai") {
+          aiCall += 1;
+          const body = JSON.parse(String(init?.body ?? "{}")) as { botToken?: string };
+          sentTokens.push(body.botToken ?? "");
+          if (aiCall === 1) {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                error: {
+                  code: "bot_blocked",
+                  message: "Challenge failed.",
+                  status: 403,
+                  requestId: "req-sg-fail",
+                },
+              }),
+              { status: 403, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                text: JSON.stringify({
+                  title: "Recovered Turnstile Guide",
+                  summary: "Recovered",
+                  prerequisites: [],
+                  steps: [{ heading: "Step 1", instruction: "Recovered step", screenshotIndex: 1 }],
+                  verification: "Done",
+                }),
+              },
+              meta: {
+                requestId: "req-sg-ok",
+                provider: "mock",
+                model: "marvedge-mock-v1",
+                operation: "vision",
+                isMock: true,
+                usage: { usageSource: "mock" },
+                cost: { estimatedCostMicrousd: 0, costStatus: "zero_mock", reservationMicrousd: 0 },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      vi.spyOn(globalThis, "createImageBitmap").mockResolvedValue({
+        width: 640,
+        height: 480,
+        close: vi.fn(),
+      } as unknown as ImageBitmap);
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage: vi.fn(),
+      } as unknown as CanvasRenderingContext2D);
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb, type) => {
+        cb(new Blob([makeWebpBytes().buffer as ArrayBuffer], { type: type || "image/webp" }));
+      });
+
+      try {
+        await act(async () => {
+          root.render(React.createElement(ScreenshotGuide));
+          for (let tick = 0; tick < 10; tick++) {
+            await new Promise((r) => setTimeout(r, 10));
+          }
+        });
+
+        const generateBtn = Array.from(container.querySelectorAll("button")).find(
+          (b) => b.textContent?.trim() === "Generate Guide",
+        );
+
+        await act(async () => {
+          generateBtn?.click();
+          for (let tick = 0; tick < 30 && resetSpy.mock.calls.length === 0; tick++) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        });
+        expect(sentTokens[0]).toBe("ts-vision-stale-token");
+        expect(resetSpy).toHaveBeenCalledWith("widget-sg-retry");
+
+        // Ensure missing window.turnstile on subsequent failure does not throw when resetting
+        await act(async () => {
+          generateBtn?.click();
+          for (let tick = 0; tick < 30 && sentTokens.length < 2; tick++) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        });
+        expect(sentTokens[1]).toBe("ts-vision-fresh-token");
+        expect(container.textContent).toContain("Recovered step");
+      } finally {
+        delete window.turnstile;
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    });
+
+    it("surfaces Turnstile site-key mismatch visibly and resets consumed token after success for consecutive runs", async () => {
+      process.env["AI_MOCK_MODE"] = "true";
+      process.env["TURNSTILE_SECRET_KEY"] = "secret-sg-mismatch";
+      delete process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"];
+      delete process.env["TURNSTILE_SITE_KEY"];
+
+      const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const mismatchContainer = document.createElement("div");
+      document.body.appendChild(mismatchContainer);
+      const mismatchRoot = createRoot(mismatchContainer);
+      try {
+        await act(async () => {
+          mismatchRoot.render(React.createElement(ScreenshotGuide));
+          for (let tick = 0; tick < 10; tick++) {
+            await new Promise((r) => setTimeout(r, 10));
+          }
+        });
+        expect(mismatchContainer.textContent).toContain("Human Verification Unavailable");
+        expect(mismatchContainer.textContent).toContain("Human Verification Misconfigured");
+      } finally {
+        await act(async () => {
+          mismatchRoot.unmount();
+        });
+        mismatchContainer.remove();
+      }
+
+      process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-sg-seq";
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      let renderOpts: { callback: (tok: string) => void } | null = null;
+      const resetSpy = vi.fn(() => {
+        renderOpts?.callback("ts-vision-token-2");
+      });
+      window.turnstile = {
+        render: (_el, opts) => {
+          renderOpts = opts;
+          opts.callback("ts-vision-token-1");
+          return "widget-sg-seq";
+        },
+        reset: resetSpy,
+        remove: vi.fn(),
+      };
+
+      const sentTokens: string[] = [];
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("/samples/screen-")) {
+          return new Response(new Uint8Array(makePngBytes(640, 480)), {
+            status: 200,
+            headers: { "Content-Type": "image/png" },
+          });
+        }
+        if (url === "/api/ai") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { botToken?: string };
+          sentTokens.push(body.botToken ?? "");
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                text: JSON.stringify({
+                  title: "Sequential Turnstile Guide",
+                  summary: "Verified",
+                  prerequisites: [],
+                  steps: [{ heading: "Step 1", instruction: "Clicked", screenshotIndex: 1 }],
+                  verification: "Done",
+                }),
+              },
+              meta: {
+                requestId: "req-sg-seq",
+                provider: "mock",
+                model: "marvedge-mock-v1",
+                operation: "vision",
+                isMock: true,
+                usage: { usageSource: "mock" },
+                cost: { estimatedCostMicrousd: 0, costStatus: "zero_mock", reservationMicrousd: 0 },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      vi.spyOn(globalThis, "createImageBitmap").mockResolvedValue({
+        width: 640,
+        height: 480,
+        close: vi.fn(),
+      } as unknown as ImageBitmap);
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage: vi.fn(),
+      } as unknown as CanvasRenderingContext2D);
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb, type) => {
+        cb(new Blob([makeWebpBytes().buffer as ArrayBuffer], { type: type || "image/webp" }));
+      });
+
+      try {
+        await act(async () => {
+          root.render(React.createElement(ScreenshotGuide));
+          for (let tick = 0; tick < 10; tick++) {
+            await new Promise((r) => setTimeout(r, 10));
+          }
+        });
+
+        const generateBtn = Array.from(container.querySelectorAll("button")).find(
+          (b) => b.textContent?.trim() === "Generate Guide",
+        );
+
+        await act(async () => {
+          generateBtn?.click();
+          for (let tick = 0; tick < 30 && resetSpy.mock.calls.length === 0; tick++) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        });
+        expect(sentTokens[0]).toBe("ts-vision-token-1");
+        expect(resetSpy).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+          generateBtn?.click();
+          for (let tick = 0; tick < 30 && sentTokens.length < 2; tick++) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        });
+        expect(sentTokens[1]).toBe("ts-vision-token-2");
+      } finally {
+        delete window.turnstile;
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    });
+
+    it("decodes cross-realm Node Blob sample responses safely without corrupting File bytes or burning Turnstile tokens on pre-submit failure", async () => {
+      process.env["AI_MOCK_MODE"] = "true";
+      process.env["TURNSTILE_SECRET_KEY"] = "secret-sg-blob";
+      process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-sg-blob";
+
+      const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      let renderOpts: { callback: (tok: string) => void } | null = null;
+      const resetSpy = vi.fn(() => {
+        renderOpts?.callback("ts-vision-blob-reset");
+      });
+      window.turnstile = {
+        render: (_el, opts) => {
+          renderOpts = opts;
+          opts.callback("ts-vision-blob-initial");
+          return "widget-sg-blob";
+        },
+        reset: resetSpy,
+        remove: vi.fn(),
+      };
+
+      const pngBytes = makePngBytes(1600, 900);
+      let failFirstSample = true;
+      const sentTokens: string[] = [];
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("/samples/screen-")) {
+          if (failFirstSample) {
+            failFirstSample = false;
+            return new Response("not found", { status: 404 });
+          }
+          // Return a node:buffer Blob explicitly (reproducing Node 22 undici Response.blob() in jsdom)
+          return {
+            ok: true,
+            status: 200,
+            blob: async () => new NodeBufferBlob([pngBytes], { type: "image/png" }),
+          } as unknown as Response;
+        }
+        if (url === "/api/ai") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { botToken?: string };
+          sentTokens.push(body.botToken ?? "");
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                text: JSON.stringify({
+                  title: "Cross-Realm Blob Guide",
+                  summary: "OK",
+                  prerequisites: [],
+                  steps: [{ heading: "Step 1", instruction: "Verified bytes", screenshotIndex: 1 }],
+                  verification: "Done",
+                }),
+              },
+              meta: {
+                requestId: "req-sg-blob",
+                provider: "mock",
+                model: "marvedge-mock-v1",
+                operation: "vision",
+                isMock: true,
+                usage: { usageSource: "mock" },
+                cost: { estimatedCostMicrousd: 0, costStatus: "zero_mock", reservationMicrousd: 0 },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      vi.spyOn(globalThis, "createImageBitmap").mockResolvedValue({
+        width: 1600,
+        height: 900,
+        close: vi.fn(),
+      } as unknown as ImageBitmap);
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage: vi.fn(),
+      } as unknown as CanvasRenderingContext2D);
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb, type) => {
+        cb(new Blob([makeWebpBytes().buffer as ArrayBuffer], { type: type || "image/webp" }));
+      });
+
+      try {
+        await act(async () => {
+          root.render(React.createElement(ScreenshotGuide));
+          for (let tick = 0; tick < 10; tick++) {
+            await new Promise((r) => setTimeout(r, 10));
+          }
+        });
+
+        const generateBtn = Array.from(container.querySelectorAll("button")).find(
+          (b) => b.textContent?.trim() === "Generate Guide",
+        );
+
+        // 1. Pre-submit sample fetch failure must not call /api/ai or reset unused Turnstile token
+        await act(async () => {
+          generateBtn?.click();
+          for (let tick = 0; tick < 20; tick++) {
+            await new Promise((r) => setTimeout(r, 15));
+          }
+        });
+        expect(sentTokens).toHaveLength(0);
+        expect(resetSpy).not.toHaveBeenCalled();
+
+        // 2. Retry succeeds with all 3 cross-realm NodeBufferBlob samples + initial Turnstile token
+        await act(async () => {
+          generateBtn?.click();
+          for (let tick = 0; tick < 30 && resetSpy.mock.calls.length === 0; tick++) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(5); // 1 failed sample + 3 sample retries + 1 /api/ai
+        expect(sentTokens).toEqual(["ts-vision-blob-initial"]);
+        expect(resetSpy).toHaveBeenCalledTimes(1);
+        expect(container.textContent).toContain("Verified bytes");
+      } finally {
+        delete window.turnstile;
         globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
         await act(async () => {
           root.unmount();

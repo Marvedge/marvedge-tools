@@ -5,12 +5,12 @@ import { createGeminiAdapter } from "./adapters/gemini";
 import { createMockAiAdapter, MOCK_MODEL_ID } from "./adapters/mock";
 import { createOpenAiCompatibleAdapter } from "./adapters/openai-compatible";
 import {
-  checkAndEmitSpendAlerts,
+  checkAndEmitSpendAlertsPersistent,
   type SpendAlertDeduper,
   type SpendAlertEvent,
 } from "./alerts.server";
 import { getBotProtectionConfig, verifyBotProtection } from "./bot-protection.server";
-import { AiGatewayError, toAiErrorPayload } from "./errors";
+import { AiGatewayError, sanitizeErrorMessage, toAiErrorPayload } from "./errors";
 import {
   isProductionStrictSecurity,
   resolveAiRequestIdentity,
@@ -27,6 +27,7 @@ import {
   resolveAccountingStore,
   type AiAccountingStore,
 } from "./store.server";
+import { isPublicVoiceoverEnabled } from "../voiceover/config";
 import type {
   AiCostAssessment,
   AiGatewayResult,
@@ -134,7 +135,7 @@ export function getOperationTimeoutMs(operation: AiOperation): number {
           : "AI_TIMEOUT_SPEECH_MS";
 
   const fallback =
-    operation === "transcription" || operation === "vision" ? 60_000 : 30_000;
+    operation === "transcription" || operation === "vision" ? 50_000 : 30_000;
   const raw = process.env[envName];
   if (!raw) return fallback;
   const parsed = parseInt(raw, 10);
@@ -151,6 +152,8 @@ export interface GatewayDeps {
   now?: () => Date;
   identity?: AiRequestIdentity;
   bypassBotCheckForInternalCaller?: boolean;
+  /** Server-only opt-in for trusted helpers (`service.server.ts`); never sourced from request input. */
+  allowSystemPromptOverride?: boolean;
   alertDeduper?: SpendAlertDeduper;
   onSpendAlert?: (event: SpendAlertEvent) => void;
 }
@@ -162,6 +165,7 @@ export interface GatewayStatus {
   previewMode: boolean;
   botProtectionRequired: boolean;
   turnstileSiteKey?: string;
+  botProtectionMisconfigured?: boolean;
   limits: {
     maxTextChars: number;
     maxAudioBytes: number;
@@ -200,6 +204,7 @@ export async function getAiGatewayStatus(deps?: {
         previewMode,
         botProtectionRequired: botCfg.required,
         turnstileSiteKey: botCfg.turnstileSiteKey,
+        botProtectionMisconfigured: botCfg.misconfigured,
         limits: {
           maxTextChars: 40_000,
           maxAudioBytes: 24 * 1024 * 1024,
@@ -220,6 +225,7 @@ export async function getAiGatewayStatus(deps?: {
       previewMode,
       botProtectionRequired: botCfg.required,
       turnstileSiteKey: botCfg.turnstileSiteKey,
+      botProtectionMisconfigured: botCfg.misconfigured,
       limits: {
         maxTextChars: 40_000,
         maxAudioBytes: 24 * 1024 * 1024,
@@ -396,7 +402,7 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
       const snapshot = store?.getBudgetSnapshot ? await store.getBudgetSnapshot(day) : null;
       const spentMicrousd = snapshot ? snapshot.spentMicrousd : opts.fallbackSpentMicrousd;
       const reservedMicrousdVal = snapshot ? snapshot.reservedMicrousd : opts.fallbackReservedMicrousd;
-      checkAndEmitSpendAlerts({
+      await checkAndEmitSpendAlertsPersistent({
         day,
         spentMicrousd,
         reservedMicrousd: reservedMicrousdVal,
@@ -404,7 +410,19 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
         budgetExceeded: opts.budgetExceeded,
         now,
         deduper: params.deps?.alertDeduper,
+        claimOnce: store?.claimSpendAlertOnce
+          ? (key) => store!.claimSpendAlertOnce!(key)
+          : undefined,
+        acquireWebhookDelivery: store?.acquireAlertWebhookDelivery
+          ? (key, maxAttempts) => store!.acquireAlertWebhookDelivery!(key, maxAttempts)
+          : undefined,
+        markWebhookDelivered: store?.markAlertWebhookDelivered
+          ? (key) => store!.markAlertWebhookDelivered!(key)
+          : undefined,
+        webhookTimeoutMs: 1_500,
+        webhookMaxAttemptsPerCall: 1,
         onAlert: params.deps?.onSpendAlert,
+        fetchFn: params.deps?.fetchFn,
       });
     } catch {
       // Spend alert emission must never break primary AI execution or error handling
@@ -498,6 +516,7 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
         botToken: botFields.botToken,
         honeypot: botFields.honeypot,
         fetchFn: params.deps?.fetchFn,
+        isMockMode: isMock,
       });
     }
 
@@ -510,75 +529,97 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
 
     // 6. Enforce per-visitor and per-IP rate limits
     const limits = getAiRateLimits();
-    if (identity.visitorHash) {
-      const vMin = await store.checkRateLimit(
-        `ai_vis_min:${identity.visitorHash}`,
-        limits.visitorMinute.windowSeconds,
-        limits.visitorMinute.limit,
-      );
-      if (!vMin.allowed) {
+    const enforceStoreRateLimit = async (
+      bucketPrefix: string,
+      key: string,
+      windowSeconds: number,
+      limit: number,
+      deniedMessage: (retryAfter: number) => string,
+    ) => {
+      let rl;
+      try {
+        rl = await store!.checkRateLimit(key, windowSeconds, limit);
+      } catch (err) {
+        if (err instanceof AiGatewayError) throw err;
+
+        const diagnostic = err as { name?: string; code?: string; message?: string };
+        console.error(
+          JSON.stringify({
+            event: "ai_rate_limit_storage_error",
+            operation: params.operation,
+            tool: params.tool,
+            bucket_prefix: bucketPrefix,
+            error_name: diagnostic?.name ?? "UnknownError",
+            error_code: diagnostic?.code ?? null,
+            error_message: sanitizeErrorMessage(
+              diagnostic?.message ?? "No error message",
+            ),
+          }),
+        );
+
         throw new AiGatewayError(
-          "rate_limited",
-          `Too many AI requests from your session. Try again in ${vMin.retryAfter}s.`,
-          { retryAfter: vMin.retryAfter },
+          "misconfigured",
+          "Rate-limit service temporarily unavailable. Please try again.",
+          { status: 503, cause: err },
         );
       }
 
-      const vHour = await store.checkRateLimit(
+      if (!rl.allowed) {
+        throw new AiGatewayError("rate_limited", deniedMessage(rl.retryAfter), {
+          retryAfter: rl.retryAfter,
+        });
+      }
+    };
+
+    if (identity.visitorHash) {
+      await enforceStoreRateLimit(
+        "ai_vis_min",
+        `ai_vis_min:${identity.visitorHash}`,
+        limits.visitorMinute.windowSeconds,
+        limits.visitorMinute.limit,
+        (retryAfter) =>
+          `Too many AI requests from your session. Try again in ${retryAfter}s.`,
+      );
+
+      await enforceStoreRateLimit(
+        "ai_vis_hr",
         `ai_vis_hr:${identity.visitorHash}`,
         limits.visitorHour.windowSeconds,
         limits.visitorHour.limit,
+        (retryAfter) =>
+          `Hourly visitor AI limit reached. Try again in ${retryAfter}s.`,
       );
-      if (!vHour.allowed) {
-        throw new AiGatewayError(
-          "rate_limited",
-          `Hourly visitor AI limit reached. Try again in ${vHour.retryAfter}s.`,
-          { retryAfter: vHour.retryAfter },
-        );
-      }
     }
 
     if (identity.ipHash) {
       if (!identity.hadValidVisitorCookie) {
-        const cMin = await store.checkRateLimit(
+        await enforceStoreRateLimit(
+          "ai_cookieless_ip",
           `ai_cookieless_ip:${identity.ipHash}`,
           limits.cookielessIpMinute.windowSeconds,
           limits.cookielessIpMinute.limit,
+          (retryAfter) =>
+            `Too many unverified requests from this network. Try again in ${retryAfter}s.`,
         );
-        if (!cMin.allowed) {
-          throw new AiGatewayError(
-            "rate_limited",
-            `Too many unverified requests from this network. Try again in ${cMin.retryAfter}s.`,
-            { retryAfter: cMin.retryAfter },
-          );
-        }
       }
 
-      const ipMin = await store.checkRateLimit(
+      await enforceStoreRateLimit(
+        "ai_ip_min",
         `ai_ip_min:${identity.ipHash}`,
         limits.ipMinute.windowSeconds,
         limits.ipMinute.limit,
+        (retryAfter) =>
+          `Network rate limit exceeded. Try again in ${retryAfter}s.`,
       );
-      if (!ipMin.allowed) {
-        throw new AiGatewayError(
-          "rate_limited",
-          `Network rate limit exceeded. Try again in ${ipMin.retryAfter}s.`,
-          { retryAfter: ipMin.retryAfter },
-        );
-      }
 
-      const ipHour = await store.checkRateLimit(
+      await enforceStoreRateLimit(
+        "ai_ip_hr",
         `ai_ip_hr:${identity.ipHash}`,
         limits.ipHour.windowSeconds,
         limits.ipHour.limit,
+        (retryAfter) =>
+          `Hourly network AI limit reached. Try again in ${retryAfter}s.`,
       );
-      if (!ipHour.allowed) {
-        throw new AiGatewayError(
-          "rate_limited",
-          `Hourly network AI limit reached. Try again in ${ipHour.retryAfter}s.`,
-          { retryAfter: ipHour.retryAfter },
-        );
-      }
     } else if (!identity.hadValidVisitorCookie) {
       if (isProductionStrictSecurity()) {
         throw new AiGatewayError(
@@ -587,18 +628,14 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
           { status: 403, retryAfter: 60 },
         );
       }
-      const fallbackAnon = await store.checkRateLimit(
+      await enforceStoreRateLimit(
+        "ai_unidentified_fallback",
         "ai_unidentified_fallback",
         limits.cookielessIpMinute.windowSeconds,
         limits.cookielessIpMinute.limit,
+        (retryAfter) =>
+          `Too many unverified requests. Try again in ${retryAfter}s.`,
       );
-      if (!fallbackAnon.allowed) {
-        throw new AiGatewayError(
-          "rate_limited",
-          `Too many unverified requests. Try again in ${fallbackAnon.retryAfter}s.`,
-          { retryAfter: fallbackAnon.retryAfter },
-        );
-      }
     }
 
     // 7. Atomic daily spend cap pre-call reservation
@@ -792,6 +829,9 @@ export async function executeAiText(
       ? String((rawInput as { tool?: unknown }).tool ?? "unknown")
       : "unknown";
 
+  const resolveSystemPrompt = (tool: string, candidate?: string): string | undefined =>
+    deps?.allowSystemPromptOverride && candidate ? candidate : AI_PROMPTS[tool];
+
   return runWithGatewayPipeline({
     operation: "text",
     tool: toolHint,
@@ -804,11 +844,11 @@ export async function executeAiText(
         operation: "text",
         provider,
         model,
-        inputChars: v.input.length + ((v.systemPrompt || AI_PROMPTS[v.tool])?.length ?? 800),
+        inputChars: v.input.length + (resolveSystemPrompt(v.tool, v.systemPrompt)?.length ?? 800),
         maxOutputTokens: v.maxTokens ?? 2000,
       }),
     invokeAdapter: async (adapter, v, signal) => {
-      const systemPrompt = v.systemPrompt || AI_PROMPTS[v.tool];
+      const systemPrompt = resolveSystemPrompt(v.tool, v.systemPrompt);
       if (!systemPrompt) {
         throw new AiGatewayError("unsupported_operation", `Unsupported AI tool: ${v.tool}`);
       }
@@ -909,6 +949,21 @@ export async function executeAiSpeech(
   response: AiGatewayResult<{ audioBase64: string; mimeType: string }>;
   issuedCookieHeader?: string;
 }> {
+  if (!isPublicVoiceoverEnabled()) {
+    return {
+      response: {
+        ok: false,
+        error: toAiErrorPayload(
+          new AiGatewayError(
+            "misconfigured",
+            "AI speech synthesis is currently disabled pending release approval.",
+            { status: 503 },
+          ),
+          randomUUID(),
+        ),
+      },
+    };
+  }
   return runWithGatewayPipeline({
     operation: "speech",
     tool: "voiceover-generator",
@@ -979,20 +1034,21 @@ export async function executeAiVision(
         throw new AiGatewayError("unsupported_operation", `Unsupported vision tool: ${v.tool}`);
       }
 
-      const orderedDescriptions = v.images
-        .map(
-          (img) =>
-            `- Screenshot ${img.index}: ${img.name}${img.note ? ` (User note: ${img.note})` : ""}`,
-        )
-        .join("\n");
-
-      const userPrompt = [
-        `Output Format: ${v.format}`,
-        `Guide Goal: ${v.goal || "Follow the ordered workflow shown in the screenshots"}`,
-        `Total Screenshots: ${v.images.length}`,
-        "Ordered Screenshot Manifest:",
-        orderedDescriptions,
-      ].join("\n");
+      const userPrompt =
+        v.tool === "product-description-generator"
+          ? v.goal
+          : [
+              `Output Format: ${v.format}`,
+              `Guide Goal: ${v.goal || "Follow the ordered workflow shown in the screenshots"}`,
+              `Total Screenshots: ${v.images.length}`,
+              "Ordered Screenshot Manifest:",
+              v.images
+                .map(
+                  (img) =>
+                    `- Screenshot ${img.index}: ${img.name}${img.note ? ` (User note: ${img.note})` : ""}`,
+                )
+                .join("\n"),
+            ].join("\n");
 
       const res = await adapter.analyzeImages(
         {

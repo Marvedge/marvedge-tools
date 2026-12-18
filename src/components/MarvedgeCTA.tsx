@@ -15,7 +15,7 @@ import {
   Sparkle,
   X,
 } from "lucide-react";
-import { MARVEDGE_URL, tools } from "@/lib/tools";
+import { getPublicTools, MARVEDGE_URL } from "@/lib/tools";
 
 export function MarvedgeCTA({ context }: { context?: string }) {
   return (
@@ -113,11 +113,12 @@ export function MarvedgeCTA({ context }: { context?: string }) {
   );
 }
 
-export function SiteFooter() {
+export function SiteFooter({ voiceoverEnabled = false }: { voiceoverEnabled?: boolean }) {
   const [legalModal, setLegalModal] = useState<"privacy" | "terms" | "security" | null>(null);
 
-  const freeUtilities = tools.filter((t) => t.category === "Free utility");
-  const aiTools = tools.filter((t) => t.category === "AI tool");
+  const visibleTools = getPublicTools(voiceoverEnabled);
+  const freeUtilities = visibleTools.filter((t) => t.category === "Free utility");
+  const aiTools = visibleTools.filter((t) => t.category === "AI tool");
 
   const scrollToTop = () => {
     if (typeof window !== "undefined") {
@@ -144,7 +145,7 @@ export function SiteFooter() {
                 </Link>
 
                 <p className="mt-4 max-w-sm text-sm leading-relaxed text-[#000000]/75">
-                  Nineteen focused media utilities running client-side in your browser. Fast,
+                  {visibleTools.length} focused media and AI utilities built for creators and product teams. Fast,
                   private, and free.
                 </p>
 
@@ -320,7 +321,7 @@ export function SiteFooter() {
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
               </span>
-              <span className="font-semibold text-black">19 Tools Operational</span>
+              <span className="font-semibold text-black">{visibleTools.length} Tools Operational</span>
               <span className="text-black/30">·</span>
               <span>Client-Side Wasm Sandbox</span>
             </div>

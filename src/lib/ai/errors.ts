@@ -62,6 +62,7 @@ export function defaultStatusForCode(code: AiGatewayErrorCode): number {
  */
 export function sanitizeErrorMessage(raw: string): string {
   return raw
+    .replace(/(postgres(?:ql)?):\/\/[^:\s]+:[^@\s]+@/gi, "$1://[REDACTED]@")
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
     .replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]")
     .replace(/\b(sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|lovable_[A-Za-z0-9_-]{8,})\b/g, "[REDACTED]")
