@@ -10,12 +10,33 @@ export interface RateLimitResult {
   retryAfter: number;
 }
 
+export class RateLimitStorageError extends Error {
+  public override readonly cause?: unknown;
+
+  constructor(
+    message = "Rate-limit storage operation failed.",
+    options?: { cause?: unknown },
+  ) {
+    super(message);
+    this.name = "RateLimitStorageError";
+    if (options?.cause !== undefined) {
+      this.cause = options.cause;
+    }
+  }
+}
+
 export interface RateLimitOptions {
   /**
    * Whether to reject the request if the database rate limit call fails.
    * Recommended: true for create, password, report, and AI; false for resolve.
    */
   failClosed?: boolean;
+  /**
+   * When true, database/storage failures throw RateLimitStorageError instead of
+   * returning `{ allowed: false }`, allowing callers like AI Gateway to return 503
+   * instead of a misleading 429 rate-limit response.
+   */
+  throwOnStorageError?: boolean;
   /**
    * Optional Prisma-compatible client instance for unit testing and dependency injection.
    */
@@ -50,6 +71,7 @@ export async function rateLimit(
   opts?: RateLimitOptions,
 ): Promise<RateLimitResult> {
   const failClosed = opts?.failClosed ?? false;
+  const throwOnStorageError = opts?.throwOnStorageError ?? false;
   const normalizedKey = typeof key === "string" ? key.trim() : "";
   const windowSec = Math.trunc(windowSeconds);
   const maxLimit = Math.trunc(limit);
@@ -102,6 +124,9 @@ export async function rateLimit(
       `) as RateLimitRow[] | undefined;
 
       if (!rows || rows.length === 0) {
+        if (throwOnStorageError) {
+          throw new RateLimitStorageError("Rate-limit query returned no rows.");
+        }
         if (failClosed) {
           return { allowed: false, remaining: 0, retryAfter: windowSec };
         }
@@ -127,6 +152,9 @@ export async function rateLimit(
       });
 
       if (error || !data || data.length === 0) {
+        if (throwOnStorageError) {
+          throw new RateLimitStorageError("Rate-limit RPC failed.", { cause: error });
+        }
         if (failClosed) {
           return { allowed: false, remaining: 0, retryAfter: windowSec };
         }
@@ -143,11 +171,20 @@ export async function rateLimit(
       };
     }
 
+    if (throwOnStorageError) {
+      throw new RateLimitStorageError("No supported rate-limit database client configured.");
+    }
     if (failClosed) {
       return { allowed: false, remaining: 0, retryAfter: windowSec };
     }
     return { allowed: true, remaining: 1, retryAfter: 0 };
   } catch (err) {
+    if (throwOnStorageError) {
+      if (err instanceof RateLimitStorageError) {
+        throw err;
+      }
+      throw new RateLimitStorageError("Rate-limit storage check failed.", { cause: err });
+    }
     void err;
     if (failClosed) {
       return { allowed: false, remaining: 0, retryAfter: windowSec };

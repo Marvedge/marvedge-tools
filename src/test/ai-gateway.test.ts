@@ -416,8 +416,9 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       }
     });
 
-    it("fails closed when PostgreSQL rate-limit store fails", async () => {
+    it("fails closed with 503 Service Unavailable when PostgreSQL rate-limit store fails", async () => {
       process.env["AI_MOCK_MODE"] = "true";
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
       const brokenDb = {
         $queryRaw: vi.fn().mockRejectedValue(new Error("DB connection refused")),
         aiUsageLog: { create: vi.fn().mockResolvedValue({}) },
@@ -435,8 +436,15 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       );
       expect(res.response.ok).toBe(false);
       if (!res.response.ok) {
-        expect(res.response.error.code).toBe("rate_limited");
+        expect(res.response.error.code).toBe("misconfigured");
+        expect(res.response.error.status).toBe(503);
+        expect(res.response.error.retryAfter).toBeUndefined();
+        expect(res.response.error.message).not.toContain("DB connection refused");
       }
+      expect(errSpy).toHaveBeenCalledWith(
+        expect.stringContaining('"event":"ai_rate_limit_storage_error"'),
+      );
+      errSpy.mockRestore();
     });
   });
 

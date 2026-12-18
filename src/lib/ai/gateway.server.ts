@@ -10,7 +10,7 @@ import {
   type SpendAlertEvent,
 } from "./alerts.server";
 import { getBotProtectionConfig, verifyBotProtection } from "./bot-protection.server";
-import { AiGatewayError, toAiErrorPayload } from "./errors";
+import { AiGatewayError, sanitizeErrorMessage, toAiErrorPayload } from "./errors";
 import {
   isProductionStrictSecurity,
   resolveAiRequestIdentity,
@@ -529,75 +529,97 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
 
     // 6. Enforce per-visitor and per-IP rate limits
     const limits = getAiRateLimits();
-    if (identity.visitorHash) {
-      const vMin = await store.checkRateLimit(
-        `ai_vis_min:${identity.visitorHash}`,
-        limits.visitorMinute.windowSeconds,
-        limits.visitorMinute.limit,
-      );
-      if (!vMin.allowed) {
+    const enforceStoreRateLimit = async (
+      bucketPrefix: string,
+      key: string,
+      windowSeconds: number,
+      limit: number,
+      deniedMessage: (retryAfter: number) => string,
+    ) => {
+      let rl;
+      try {
+        rl = await store!.checkRateLimit(key, windowSeconds, limit);
+      } catch (err) {
+        if (err instanceof AiGatewayError) throw err;
+
+        const diagnostic = err as { name?: string; code?: string; message?: string };
+        console.error(
+          JSON.stringify({
+            event: "ai_rate_limit_storage_error",
+            operation: params.operation,
+            tool: params.tool,
+            bucket_prefix: bucketPrefix,
+            error_name: diagnostic?.name ?? "UnknownError",
+            error_code: diagnostic?.code ?? null,
+            error_message: sanitizeErrorMessage(
+              diagnostic?.message ?? "No error message",
+            ),
+          }),
+        );
+
         throw new AiGatewayError(
-          "rate_limited",
-          `Too many AI requests from your session. Try again in ${vMin.retryAfter}s.`,
-          { retryAfter: vMin.retryAfter },
+          "misconfigured",
+          "Rate-limit service temporarily unavailable. Please try again.",
+          { status: 503, cause: err },
         );
       }
 
-      const vHour = await store.checkRateLimit(
+      if (!rl.allowed) {
+        throw new AiGatewayError("rate_limited", deniedMessage(rl.retryAfter), {
+          retryAfter: rl.retryAfter,
+        });
+      }
+    };
+
+    if (identity.visitorHash) {
+      await enforceStoreRateLimit(
+        "ai_vis_min",
+        `ai_vis_min:${identity.visitorHash}`,
+        limits.visitorMinute.windowSeconds,
+        limits.visitorMinute.limit,
+        (retryAfter) =>
+          `Too many AI requests from your session. Try again in ${retryAfter}s.`,
+      );
+
+      await enforceStoreRateLimit(
+        "ai_vis_hr",
         `ai_vis_hr:${identity.visitorHash}`,
         limits.visitorHour.windowSeconds,
         limits.visitorHour.limit,
+        (retryAfter) =>
+          `Hourly visitor AI limit reached. Try again in ${retryAfter}s.`,
       );
-      if (!vHour.allowed) {
-        throw new AiGatewayError(
-          "rate_limited",
-          `Hourly visitor AI limit reached. Try again in ${vHour.retryAfter}s.`,
-          { retryAfter: vHour.retryAfter },
-        );
-      }
     }
 
     if (identity.ipHash) {
       if (!identity.hadValidVisitorCookie) {
-        const cMin = await store.checkRateLimit(
+        await enforceStoreRateLimit(
+          "ai_cookieless_ip",
           `ai_cookieless_ip:${identity.ipHash}`,
           limits.cookielessIpMinute.windowSeconds,
           limits.cookielessIpMinute.limit,
+          (retryAfter) =>
+            `Too many unverified requests from this network. Try again in ${retryAfter}s.`,
         );
-        if (!cMin.allowed) {
-          throw new AiGatewayError(
-            "rate_limited",
-            `Too many unverified requests from this network. Try again in ${cMin.retryAfter}s.`,
-            { retryAfter: cMin.retryAfter },
-          );
-        }
       }
 
-      const ipMin = await store.checkRateLimit(
+      await enforceStoreRateLimit(
+        "ai_ip_min",
         `ai_ip_min:${identity.ipHash}`,
         limits.ipMinute.windowSeconds,
         limits.ipMinute.limit,
+        (retryAfter) =>
+          `Network rate limit exceeded. Try again in ${retryAfter}s.`,
       );
-      if (!ipMin.allowed) {
-        throw new AiGatewayError(
-          "rate_limited",
-          `Network rate limit exceeded. Try again in ${ipMin.retryAfter}s.`,
-          { retryAfter: ipMin.retryAfter },
-        );
-      }
 
-      const ipHour = await store.checkRateLimit(
+      await enforceStoreRateLimit(
+        "ai_ip_hr",
         `ai_ip_hr:${identity.ipHash}`,
         limits.ipHour.windowSeconds,
         limits.ipHour.limit,
+        (retryAfter) =>
+          `Hourly network AI limit reached. Try again in ${retryAfter}s.`,
       );
-      if (!ipHour.allowed) {
-        throw new AiGatewayError(
-          "rate_limited",
-          `Hourly network AI limit reached. Try again in ${ipHour.retryAfter}s.`,
-          { retryAfter: ipHour.retryAfter },
-        );
-      }
     } else if (!identity.hadValidVisitorCookie) {
       if (isProductionStrictSecurity()) {
         throw new AiGatewayError(
@@ -606,18 +628,14 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
           { status: 403, retryAfter: 60 },
         );
       }
-      const fallbackAnon = await store.checkRateLimit(
+      await enforceStoreRateLimit(
+        "ai_unidentified_fallback",
         "ai_unidentified_fallback",
         limits.cookielessIpMinute.windowSeconds,
         limits.cookielessIpMinute.limit,
+        (retryAfter) =>
+          `Too many unverified requests. Try again in ${retryAfter}s.`,
       );
-      if (!fallbackAnon.allowed) {
-        throw new AiGatewayError(
-          "rate_limited",
-          `Too many unverified requests. Try again in ${fallbackAnon.retryAfter}s.`,
-          { retryAfter: fallbackAnon.retryAfter },
-        );
-      }
     }
 
     // 7. Atomic daily spend cap pre-call reservation
