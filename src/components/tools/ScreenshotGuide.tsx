@@ -575,6 +575,7 @@ export function ScreenshotGuide() {
 
     setBusy(true);
     setErrorMessage(null);
+    let visionAttempted = false;
 
     try {
       // Ensure every submitted screenshot (including sample URLs) is resized/compressed client-side before state storage and upload
@@ -591,7 +592,8 @@ export function ScreenshotGuide() {
           throw new Error(`Unable to read screenshot ${i + 1} (${shot.name}) before resizing.`);
         }
         const blob = await fetched.blob();
-        const file = new File([blob], shot.name, { type: blob.type || shot.mimeType || "image/png" });
+        const fileBytes = new Uint8Array(await blob.arrayBuffer());
+        const file = new File([fileBytes], shot.name, { type: blob.type || shot.mimeType || "image/png" });
         const resizedShot = await prepareScreenshotUpload(file, shot.id);
         preparedShots.push({ ...resizedShot, id: shot.id, name: shot.name, note: shot.note });
         didResizePendingShots = true;
@@ -615,6 +617,7 @@ export function ScreenshotGuide() {
         };
       });
 
+      visionAttempted = true;
       const response = await fetch("/api/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -684,7 +687,7 @@ export function ScreenshotGuide() {
       showToast(message);
     } finally {
       if (mountedRef.current && !controller.signal.aborted) {
-        if (gatewayStatus?.botProtectionRequired) {
+        if (visionAttempted && gatewayStatus?.botProtectionRequired) {
           setBotToken("");
           setTurnstileResetKey((k) => k + 1);
         }

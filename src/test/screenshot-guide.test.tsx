@@ -1,3 +1,4 @@
+import { Blob as NodeBufferBlob } from "node:buffer";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1371,6 +1372,136 @@ describe("T-00056 — AI Screenshot-to-Guide Validation, Resizing, Vision Gatewa
           }
         });
         expect(sentTokens[1]).toBe("ts-vision-token-2");
+      } finally {
+        delete window.turnstile;
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    });
+
+    it("decodes cross-realm Node Blob sample responses safely without corrupting File bytes or burning Turnstile tokens on pre-submit failure", async () => {
+      process.env["AI_MOCK_MODE"] = "true";
+      process.env["TURNSTILE_SECRET_KEY"] = "secret-sg-blob";
+      process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-sg-blob";
+
+      const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      let renderOpts: { callback: (tok: string) => void } | null = null;
+      const resetSpy = vi.fn(() => {
+        renderOpts?.callback("ts-vision-blob-reset");
+      });
+      window.turnstile = {
+        render: (_el, opts) => {
+          renderOpts = opts;
+          opts.callback("ts-vision-blob-initial");
+          return "widget-sg-blob";
+        },
+        reset: resetSpy,
+        remove: vi.fn(),
+      };
+
+      const pngBytes = makePngBytes(1600, 900);
+      let failFirstSample = true;
+      const sentTokens: string[] = [];
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("/samples/screen-")) {
+          if (failFirstSample) {
+            failFirstSample = false;
+            return new Response("not found", { status: 404 });
+          }
+          // Return a node:buffer Blob explicitly (reproducing Node 22 undici Response.blob() in jsdom)
+          return {
+            ok: true,
+            status: 200,
+            blob: async () => new NodeBufferBlob([pngBytes], { type: "image/png" }),
+          } as unknown as Response;
+        }
+        if (url === "/api/ai") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { botToken?: string };
+          sentTokens.push(body.botToken ?? "");
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                text: JSON.stringify({
+                  title: "Cross-Realm Blob Guide",
+                  summary: "OK",
+                  prerequisites: [],
+                  steps: [{ heading: "Step 1", instruction: "Verified bytes", screenshotIndex: 1 }],
+                  verification: "Done",
+                }),
+              },
+              meta: {
+                requestId: "req-sg-blob",
+                provider: "mock",
+                model: "marvedge-mock-v1",
+                operation: "vision",
+                isMock: true,
+                usage: { usageSource: "mock" },
+                cost: { estimatedCostMicrousd: 0, costStatus: "zero_mock", reservationMicrousd: 0 },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      vi.spyOn(globalThis, "createImageBitmap").mockResolvedValue({
+        width: 1600,
+        height: 900,
+        close: vi.fn(),
+      } as unknown as ImageBitmap);
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage: vi.fn(),
+      } as unknown as CanvasRenderingContext2D);
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb, type) => {
+        cb(new Blob([makeWebpBytes().buffer as ArrayBuffer], { type: type || "image/webp" }));
+      });
+
+      try {
+        await act(async () => {
+          root.render(React.createElement(ScreenshotGuide));
+          for (let tick = 0; tick < 10; tick++) {
+            await new Promise((r) => setTimeout(r, 10));
+          }
+        });
+
+        const generateBtn = Array.from(container.querySelectorAll("button")).find(
+          (b) => b.textContent?.trim() === "Generate Guide",
+        );
+
+        // 1. Pre-submit sample fetch failure must not call /api/ai or reset unused Turnstile token
+        await act(async () => {
+          generateBtn?.click();
+          for (let tick = 0; tick < 20; tick++) {
+            await new Promise((r) => setTimeout(r, 15));
+          }
+        });
+        expect(sentTokens).toHaveLength(0);
+        expect(resetSpy).not.toHaveBeenCalled();
+
+        // 2. Retry succeeds with all 3 cross-realm NodeBufferBlob samples + initial Turnstile token
+        await act(async () => {
+          generateBtn?.click();
+          for (let tick = 0; tick < 30 && resetSpy.mock.calls.length === 0; tick++) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(5); // 1 failed sample + 3 sample retries + 1 /api/ai
+        expect(sentTokens).toEqual(["ts-vision-blob-initial"]);
+        expect(resetSpy).toHaveBeenCalledTimes(1);
+        expect(container.textContent).toContain("Verified bytes");
       } finally {
         delete window.turnstile;
         globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
