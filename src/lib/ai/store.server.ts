@@ -1,8 +1,12 @@
 import "server-only";
 
 import { getPrismaClient } from "@/lib/db/prisma.server";
-import { rateLimit, type RateLimitResult } from "@/lib/links/ratelimit.server";
-import { AiGatewayError } from "./errors";
+import {
+  rateLimit,
+  RateLimitStorageError,
+  type RateLimitResult,
+} from "@/lib/links/ratelimit.server";
+import { AiGatewayError, sanitizeErrorMessage } from "./errors";
 import { isProductionStrictSecurity } from "./identity.server";
 import type { AiUsageLogRecord, BudgetReservation } from "./types";
 
@@ -90,8 +94,46 @@ export function createPostgresAccountingStore(dbOverride?: unknown): AiAccountin
     kind: "postgres",
 
     async checkRateLimit(key: string, windowSeconds: number, limit: number) {
-      const db = getDb();
-      return rateLimit(key, windowSeconds, limit, { failClosed: true, db });
+      try {
+        const db = getDb();
+        return await rateLimit(key, windowSeconds, limit, {
+          failClosed: true,
+          throwOnStorageError: true,
+          db,
+        });
+      } catch (err) {
+        if (err instanceof AiGatewayError) throw err;
+
+        const rootErr =
+          err instanceof RateLimitStorageError && err.cause !== undefined
+            ? err.cause
+            : err;
+        const diagnostic = rootErr as {
+          name?: string;
+          code?: string;
+          message?: string;
+          meta?: unknown;
+        };
+
+        console.error(
+          JSON.stringify({
+            event: "ai_rate_limit_storage_error",
+            bucket_prefix: key.split(":")[0] || "unknown",
+            error_name: diagnostic?.name ?? "UnknownError",
+            error_code: diagnostic?.code ?? null,
+            error_message: sanitizeErrorMessage(
+              diagnostic?.message ?? "No error message",
+            ),
+            error_meta: diagnostic?.meta ?? null,
+          }),
+        );
+
+        throw new AiGatewayError(
+          "misconfigured",
+          "Rate-limit service temporarily unavailable. Please try again.",
+          { status: 503, cause: err },
+        );
+      }
     },
 
     async reserveBudget(day: string, reserveMicrousd: number, capMicrousd: number) {
