@@ -21,6 +21,7 @@ import {
   productDescriptionInputSchema,
   type ProductDescriptionVariant,
 } from "@/lib/ai/product-description";
+import { extractDataUriParts } from "@/lib/ai/screenshot-guide";
 import { download } from "./ui";
 
 const LANGUAGES = [
@@ -166,12 +167,13 @@ export function ProductDescriptionGenerator() {
   const showToast = (msg: string) => setToastMessage(msg);
 
   const handleFileUpload = (file: File) => {
-    if (!file.type.startsWith("image/")) {
-      showToast("Please upload a valid image (JPG, PNG, GIF, WebP).");
+    const supportedTypes = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp"]);
+    if (!supportedTypes.has(file.type.toLowerCase())) {
+      showToast("Please upload a valid image (PNG, JPG, or WebP).");
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      showToast("File size must be under 10MB.");
+    if (file.size > 2 * 1024 * 1024) {
+      showToast("Image size must be 2MB or under for AI vision analysis.");
       return;
     }
 
@@ -199,8 +201,9 @@ export function ProductDescriptionGenerator() {
   const loadSamplePhoto = async () => {
     try {
       const res = await fetch(photoUrl);
-      const blob = await res.blob();
-      const file = new File([blob], "artisan-mug-sample.jpg", { type: "image/jpeg" });
+      if (!res.ok) throw new Error("Failed to load sample photo");
+      const buffer = await res.arrayBuffer();
+      const file = new File([buffer], "artisan-mug-sample.jpg", { type: "image/jpeg" });
       handleFileUpload(file);
       setDescriptionInput("Handcrafted ceramic coffee mug with double-walled thermal insulation, matte speckled finish, and ergonomic handle.");
       showToast("Sample product photo & notes loaded!");
@@ -217,17 +220,31 @@ export function ProductDescriptionGenerator() {
       showToast(msg);
       return;
     }
-    const notesForValidation =
-      descriptionInput.trim() || (imageFile ? `Product image uploaded: ${imageFile.name}` : "");
+    const extractedImage = imageFile ? extractDataUriParts(imageFile.dataUrl) : null;
+    if (imageFile && !extractedImage) {
+      const msg = "Uploaded product image must be a valid PNG, JPG, or WebP image.";
+      setErrMsg(msg);
+      showToast(msg);
+      return;
+    }
 
     const parsed = productDescriptionInputSchema.safeParse({
-      productNotes: notesForValidation,
+      productNotes: descriptionInput.trim(),
       tone: selectedTone.label,
       targetAudience: selectedCustomer.label,
       language: selectedLanguage,
       length: writeLength,
       detailLevel: makeStyle,
       variantCount,
+      ...(extractedImage
+        ? {
+            image: {
+              data: extractedImage.base64Data,
+              mime: extractedImage.mimeType,
+              name: imageFile!.name,
+            },
+          }
+        : {}),
     });
 
     if (!parsed.success) {
@@ -291,7 +308,7 @@ export function ProductDescriptionGenerator() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/png,image/jpeg,image/gif,image/webp"
+        accept="image/png,image/jpeg,image/webp"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];

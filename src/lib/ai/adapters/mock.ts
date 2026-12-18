@@ -28,8 +28,43 @@ function extractSnippet(input: string, maxLen = 48): string {
 
 function extractLabeledField(input: string, label: string): string | null {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = input.match(new RegExp(`(?:^|\\n)${escaped}:\\s*\\n?([^\\n]+)`, "i"));
+  const match = input.match(
+    new RegExp(`(?:^|\\n)${escaped}:\\s*\\n?(?:<untrusted_user_input[^>]*>\\s*\\n)?([^\\n]+)`, "i"),
+  );
   return match?.[1]?.trim() || null;
+}
+
+function buildMockProductDescriptionText(userPrompt: string, fallbackTopic: string): string {
+  const notes = extractLabeledField(userPrompt, "Product Details / Notes") ?? fallbackTopic;
+  const tone = extractLabeledField(userPrompt, "Writing Tone") ?? "Professional";
+  const countMatch = userPrompt.match(/Number of Distinct Variants:\s*(\d+)/i);
+  const requestedCount = Math.min(3, Math.max(1, Number(countMatch?.[1] ?? 2)));
+
+  const variants = [
+    `---VARIANT_1---
+Headline: [MOCK] ${notes} — Built for Everyday Reliability
+Description: [Simulated ${tone} Mock Preview] Experience ${notes} with thoughtful craftsmanship designed to simplify your daily routine without unnecessary complexity.
+Bullets:
+- Highlights the core strengths of ${notes}
+- Tailored in a ${tone.toLowerCase()} voice for clear buyer value
+- Focused on practical, everyday benefits`,
+    `---VARIANT_2---
+Headline: [MOCK] Upgrade Your Routine With ${notes}
+Description: [Simulated ${tone} Mock Preview] Crafted for shoppers who value clarity and performance, ${notes} delivers dependable results from day one.
+Bullets:
+- Benefit-led framing centered on ${notes}
+- Easy-to-scan copy ready for storefront listings
+- Simulated mock output with zero live AI charges`,
+    `---VARIANT_3---
+Headline: [MOCK] Smarter Results With ${notes}
+Description: [Simulated ${tone} Mock Preview] Bring home ${notes} and turn complex tasks into effortless wins with clean, buyer-focused copy.
+Bullets:
+- Emphasizes real-world value for ${notes}
+- Distinct angle for A/B testing product pages
+- Deterministic preview output`,
+  ];
+
+  return variants.slice(0, requestedCount).join("\n\n");
 }
 
 /**
@@ -232,36 +267,7 @@ Let's walk through how ${productName} turns those bottlenecks into a single repe
 [Close with clear next step]
 With ${productName}, ${audience} spend less time wrangling setup and more time shipping. ${cta}.`;
       } else if (req.tool === "product-description-generator") {
-        const notes = extractLabeledField(req.userPrompt, "Product Details / Notes") ?? topic;
-        const tone = extractLabeledField(req.userPrompt, "Writing Tone") ?? "Professional";
-        const countMatch = req.userPrompt.match(/Number of Distinct Variants:\s*(\d+)/i);
-        const requestedCount = Math.min(3, Math.max(1, Number(countMatch?.[1] ?? 2)));
-
-        const variants = [
-          `---VARIANT_1---
-Headline: [MOCK] ${notes} — Built for Everyday Reliability
-Description: [Simulated ${tone} Mock Preview] Experience ${notes} with thoughtful craftsmanship designed to simplify your daily routine without unnecessary complexity.
-Bullets:
-- Highlights the core strengths of ${notes}
-- Tailored in a ${tone.toLowerCase()} voice for clear buyer value
-- Focused on practical, everyday benefits`,
-          `---VARIANT_2---
-Headline: [MOCK] Upgrade Your Routine With ${notes}
-Description: [Simulated ${tone} Mock Preview] Crafted for shoppers who value clarity and performance, ${notes} delivers dependable results from day one.
-Bullets:
-- Benefit-led framing centered on ${notes}
-- Easy-to-scan copy ready for storefront listings
-- Simulated mock output with zero live AI charges`,
-          `---VARIANT_3---
-Headline: [MOCK] Smarter Results With ${notes}
-Description: [Simulated ${tone} Mock Preview] Bring home ${notes} and turn complex tasks into effortless wins with clean, buyer-focused copy.
-Bullets:
-- Emphasizes real-world value for ${notes}
-- Distinct angle for A/B testing product pages
-- Deterministic preview output`,
-        ];
-
-        text = variants.slice(0, requestedCount).join("\n\n");
+        text = buildMockProductDescriptionText(req.userPrompt, topic);
       } else if (req.tool === "video-summarizer") {
         text = buildMockVideoSummaryResponse(req.userPrompt);
       } else {
@@ -319,6 +325,25 @@ Bullets:
     async analyzeImages(
       req: AdapterVisionRequest,
     ): Promise<AdapterVisionResponse> {
+      if (req.tool === "product-description-generator") {
+        const imgLabel = req.images[0]?.name || "uploaded product image";
+        const text = buildMockProductDescriptionText(req.userPrompt, imgLabel);
+        return {
+          text,
+          model: "marvedge-mock-v1",
+          usage: {
+            inputTokens: Math.ceil(req.userPrompt.length / 4) + 256 * req.images.length,
+            outputTokens: Math.ceil(text.length / 4),
+            totalTokens:
+              Math.ceil(req.userPrompt.length / 4) +
+              256 * req.images.length +
+              Math.ceil(text.length / 4),
+            usageSource: "mock",
+          },
+          isMock: true,
+        };
+      }
+
       const format = extractLabeledField(req.userPrompt, "Output Format")?.toLowerCase() === "tutorial"
         ? "tutorial"
         : "sop";
