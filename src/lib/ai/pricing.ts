@@ -54,11 +54,43 @@ const MODEL_PRICING: Record<string, ModelPricing> = {
 };
 
 const DEFAULT_FALLBACK_RESERVATION_MICROUSD: Record<AiOperation, number> = {
-  text: 15_000, // $0.015 conservative pre-call reserve
-  transcription: 25_000, // $0.025 conservative pre-call reserve
-  speech: 30_000, // $0.030 conservative pre-call reserve
-  vision: 35_000, // $0.035 conservative pre-call reserve
+  text: 15_000, // $0.015 conservative pre-call floor
+  transcription: 25_000, // $0.025 conservative pre-call floor
+  speech: 30_000, // $0.030 conservative pre-call floor
+  vision: 35_000, // $0.035 conservative pre-call floor
 };
+
+// Conservative budget-protection reserve multipliers when a model has no verified
+// pricing entry. Not a vendor billing rate — prevents undercounting large inputs.
+const CONSERVATIVE_UNKNOWN_SPEECH_PER_1M_CHARS_MICROUSD = 20_000_000;
+const CONSERVATIVE_UNKNOWN_AUDIO_PER_MIN_MICROUSD = 15_000;
+const CONSERVATIVE_UNKNOWN_TEXT_IN_PER_1M_MICROUSD = 500_000;
+const CONSERVATIVE_UNKNOWN_TEXT_OUT_PER_1M_MICROUSD = 2_000_000;
+
+/**
+ * Configured models whose vendor billing rates are not yet verified in repository docs/contracts.
+ * Deliberately kept out of `MODEL_PRICING` so billing falls back conservatively to
+ * `DEFAULT_FALLBACK_RESERVATION_MICROUSD` + `unknown_pricing` rather than inventing rates.
+ */
+export const UNRESOLVED_PRICING_MODELS: Readonly<
+  Record<string, { provider: AiProviderName; operation: AiOperation; note: string }>
+> = {
+  "google/gemini-3.1-flash-tts-preview": {
+    provider: "lovable",
+    operation: "speech",
+    note: "Configured Lovable TTS model rate is not verified in project billing specs; billed conservatively under unknown_pricing.",
+  },
+};
+
+export function getModelPricingStatus(model: string): "known" | "unresolved" | "unknown" {
+  if (Object.prototype.hasOwnProperty.call(MODEL_PRICING, model)) {
+    return "known";
+  }
+  if (Object.prototype.hasOwnProperty.call(UNRESOLVED_PRICING_MODELS, model)) {
+    return "unresolved";
+  }
+  return "unknown";
+}
 
 export function getDailySpendCapMicrousd(): number {
   const rawUsd = process.env["AI_DAILY_SPEND_CAP_USD"];
@@ -87,6 +119,31 @@ export function estimateReservationMicrousd(params: {
 
   const pricing = MODEL_PRICING[params.model];
   if (!pricing) {
+    if (params.operation === "speech") {
+      const chars = Math.max(100, params.inputChars ?? 500);
+      const scaled = Math.ceil((chars * CONSERVATIVE_UNKNOWN_SPEECH_PER_1M_CHARS_MICROUSD) / 1_000_000);
+      return Math.max(DEFAULT_FALLBACK_RESERVATION_MICROUSD.speech, scaled);
+    }
+    if (params.operation === "transcription") {
+      const estMinutes = Math.max(1 / 6, (params.audioBytesLength ?? 100_000) / (500 * 1024));
+      return Math.max(
+        DEFAULT_FALLBACK_RESERVATION_MICROUSD.transcription,
+        Math.ceil(estMinutes * CONSERVATIVE_UNKNOWN_AUDIO_PER_MIN_MICROUSD),
+      );
+    }
+    if (params.operation === "text" || params.operation === "vision") {
+      const estImageTokens =
+        params.operation === "vision" ? Math.max(1, params.imageCount ?? 1) * 1000 : 0;
+      const estInputTokens =
+        Math.max(100, Math.ceil((params.inputChars ?? 500) / 4)) + estImageTokens;
+      const estOutputTokens = params.maxOutputTokens ?? 2000;
+      const scaled = Math.ceil(
+        (estInputTokens * CONSERVATIVE_UNKNOWN_TEXT_IN_PER_1M_MICROUSD +
+          estOutputTokens * CONSERVATIVE_UNKNOWN_TEXT_OUT_PER_1M_MICROUSD) /
+          1_000_000,
+      );
+      return Math.max(DEFAULT_FALLBACK_RESERVATION_MICROUSD[params.operation], scaled);
+    }
     return DEFAULT_FALLBACK_RESERVATION_MICROUSD[params.operation];
   }
 
@@ -186,7 +243,12 @@ export function assessCompletedCost(params: {
       };
     }
     return {
-      estimatedCostMicrousd: Math.min(params.reservationMicrousd, 1_000),
+      estimatedCostMicrousd: Math.max(
+        1,
+        params.reservationMicrousd > 0
+          ? params.reservationMicrousd
+          : DEFAULT_FALLBACK_RESERVATION_MICROUSD[params.operation],
+      ),
       costStatus: "estimated_only",
       reservationMicrousd: params.reservationMicrousd,
     };
@@ -227,7 +289,12 @@ export function assessCompletedCost(params: {
       };
     }
     return {
-      estimatedCostMicrousd: Math.min(params.reservationMicrousd, 3_000),
+      estimatedCostMicrousd: Math.max(
+        1,
+        params.reservationMicrousd > 0
+          ? params.reservationMicrousd
+          : DEFAULT_FALLBACK_RESERVATION_MICROUSD.transcription,
+      ),
       costStatus: "estimated_only",
       reservationMicrousd: params.reservationMicrousd,
     };
@@ -247,7 +314,12 @@ export function assessCompletedCost(params: {
       };
     }
     return {
-      estimatedCostMicrousd: Math.min(params.reservationMicrousd, 5_000),
+      estimatedCostMicrousd: Math.max(
+        1,
+        params.reservationMicrousd > 0
+          ? params.reservationMicrousd
+          : DEFAULT_FALLBACK_RESERVATION_MICROUSD.speech,
+      ),
       costStatus: "estimated_only",
       reservationMicrousd: params.reservationMicrousd,
     };

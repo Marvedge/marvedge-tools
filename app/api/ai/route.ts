@@ -6,7 +6,10 @@ import {
   getAiGatewayStatus,
 } from "@/lib/ai/gateway.server";
 import { toAiErrorPayload, AiGatewayError } from "@/lib/ai/errors";
+import { isPublicVoiceoverEnabled } from "@/lib/voiceover/config";
 import { randomUUID } from "node:crypto";
+
+export const maxDuration = 60;
 
 function jsonHeaders(extra?: Record<string, string>, setCookie?: string): Headers {
   const h = new Headers({
@@ -90,6 +93,16 @@ export async function POST(request: Request): Promise<Response> {
   } else if (operation === "transcription") {
     result = await executeAiTranscription(body, deps);
   } else if (operation === "speech") {
+    if (!isPublicVoiceoverEnabled()) {
+      return jsonErrorResponse(
+        new AiGatewayError(
+          "misconfigured",
+          "AI speech synthesis is currently disabled pending release approval.",
+          { status: 503 },
+        ),
+        requestId,
+      );
+    }
     result = await executeAiSpeech(body, deps);
   } else if (operation === "vision") {
     const disallowedFields = DISALLOWED_PUBLIC_TEXT_FIELDS.filter((field) =>

@@ -3,7 +3,21 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { maxDuration, POST } from "../../app/api/voiceover/generate/route";
 import { VoiceoverGenerator } from "@/components/tools/VoiceoverGenerator";
-import { tools } from "@/lib/tools";
+import { HomeClient } from "@/components/HomeClient";
+import { SiteFooter } from "@/components/MarvedgeCTA";
+import { Navbar } from "@/components/Navbar";
+import { ToolPage } from "@/components/ToolPage";
+import {
+  getPublicTools,
+  getSiteMetadata,
+  isToolPubliclyEnabled,
+  resolvePublicTool,
+  tools,
+} from "@/lib/tools";
+import {
+  generateMetadata as generateToolMetadata,
+  generateStaticParams as generateToolStaticParams,
+} from "../../app/[slug]/page";
 import { toolFaqs } from "@/lib/tool-faqs";
 import { getToolSeo } from "@/lib/tool-seo";
 import {
@@ -14,6 +28,7 @@ import {
   CANONICAL_TONE_IDS,
   CANONICAL_VOICE_IDS,
   DEFAULT_VOICEOVER_PROVIDER,
+  isPublicVoiceoverEnabled,
   MOCK_GATEWAY_VOICE_PROFILES,
   SCRIPT_TAKE_TARGET_CHARACTERS,
   VOICEOVER_FAQ_ITEMS,
@@ -619,6 +634,7 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
     const savedEnv = { ...process.env };
 
     beforeEach(() => {
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
       process.env["VOICEOVER_PROVIDER"] = "mock";
       resetLocalVoiceoverRateLimitsForTests();
     });
@@ -1110,6 +1126,7 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
     const originalEnv = { ...process.env };
 
     beforeEach(() => {
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
       resetLocalVoiceoverRateLimitsForTests();
     });
 
@@ -2010,6 +2027,7 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
     const originalEnv = { ...process.env };
 
     beforeEach(() => {
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
       resetLocalVoiceoverRateLimitsForTests();
     });
 
@@ -2267,6 +2285,117 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       const firstRes = await firstPromise;
       expect(firstRes.status).toBe(200);
       expect(getActiveVoiceoverJobCount()).toBe(0);
+    });
+  });
+
+  describe("10. Public Release Gate (ENABLE_PUBLIC_VOICEOVER)", () => {
+    const originalEnv = { ...process.env };
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+    });
+
+    it("keeps Voiceover disabled by default across helper, API route, static params, and UI listings", async () => {
+      const { renderToStaticMarkup } = await import("react-dom/server");
+      delete process.env["ENABLE_PUBLIC_VOICEOVER"];
+      expect(isPublicVoiceoverEnabled()).toBe(false);
+      expect(isToolPubliclyEnabled("voiceover-generator")).toBe(false);
+      expect(getPublicTools().some((t) => t.slug === "voiceover-generator")).toBe(false);
+
+      const staticSlugs = generateToolStaticParams().map((p) => p.slug);
+      expect(staticSlugs).not.toContain("voiceover-generator");
+
+      const disabledMeta = await generateToolMetadata({
+        params: Promise.resolve({ slug: "voiceover-generator" }),
+      });
+      expect(disabledMeta).toEqual({});
+      expect(resolvePublicTool("voiceover-generator")).toBeNull();
+
+      const res = await POST(
+        new Request("http://localhost:3000/api/voiceover/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: "Should be blocked when feature flag is off.",
+            voiceId: "Clara",
+            tone: "Natural",
+          }),
+        }),
+      );
+      expect(res.status).toBe(503);
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      const json = await res.json();
+      expect(json.ok).toBe(false);
+      expect(json.error.code).toBe("FEATURE_DISABLED");
+
+      const homeDisabledHtml = renderToStaticMarkup(React.createElement(HomeClient, { voiceoverEnabled: false }));
+      expect(homeDisabledHtml).not.toContain("/voiceover-generator");
+
+      const navDisabledHtml = renderToStaticMarkup(React.createElement(Navbar, { voiceoverEnabled: false }));
+      expect(navDisabledHtml).toBeTruthy();
+
+      const subtitleTool = tools.find((t) => t.slug === "subtitle-generator")!;
+      const relatedDisabledHtml = renderToStaticMarkup(
+        React.createElement(ToolPage, { tool: subtitleTool, voiceoverEnabled: false }),
+      );
+      expect(relatedDisabledHtml).not.toContain("/voiceover-generator");
+
+      const footerDisabledHtml = renderToStaticMarkup(
+        React.createElement(SiteFooter, { voiceoverEnabled: false }),
+      );
+      expect(footerDisabledHtml).not.toContain("/voiceover-generator");
+      expect(footerDisabledHtml).toContain("18 Tools Operational");
+      expect(footerDisabledHtml).toContain("18 focused");
+
+      const rootDisabledMeta = getSiteMetadata(false);
+      expect(String(rootDisabledMeta.title)).toContain("18 ");
+    });
+
+    it("exposes Voiceover routes and UI entry points when ENABLE_PUBLIC_VOICEOVER=true", async () => {
+      const { renderToStaticMarkup } = await import("react-dom/server");
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
+      process.env["VOICEOVER_PROVIDER"] = "mock";
+      expect(isPublicVoiceoverEnabled()).toBe(true);
+      expect(isToolPubliclyEnabled("voiceover-generator")).toBe(true);
+      expect(getPublicTools().some((t) => t.slug === "voiceover-generator")).toBe(true);
+      expect(resolvePublicTool("voiceover-generator")?.slug).toBe("voiceover-generator");
+
+      const staticSlugs = generateToolStaticParams().map((p) => p.slug);
+      expect(staticSlugs).toContain("voiceover-generator");
+
+      const enabledMeta = await generateToolMetadata({
+        params: Promise.resolve({ slug: "voiceover-generator" }),
+      });
+      expect(enabledMeta.title).toBeTruthy();
+
+      const homeEnabledHtml = renderToStaticMarkup(React.createElement(HomeClient, { voiceoverEnabled: true }));
+      expect(homeEnabledHtml).toContain("/voiceover-generator");
+
+      const footerEnabledHtml = renderToStaticMarkup(
+        React.createElement(SiteFooter, { voiceoverEnabled: true }),
+      );
+      expect(footerEnabledHtml).toContain("/voiceover-generator");
+      expect(footerEnabledHtml).toContain("19 Tools Operational");
+      expect(footerEnabledHtml).toContain("19 focused");
+
+      const rootEnabledMeta = getSiteMetadata(true);
+      expect(String(rootEnabledMeta.title)).toContain("19 ");
+
+      const res = await POST(
+        new Request("http://localhost:3000/api/voiceover/generate", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-forwarded-for": "198.51.100.250",
+          },
+          body: JSON.stringify({
+            text: "Enabled staging test script.",
+            voiceId: "Clara",
+            tone: "Natural",
+          }),
+        }),
+      );
+      expect(res.status).toBe(200);
     });
   });
 });

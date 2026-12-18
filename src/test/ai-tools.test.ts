@@ -324,6 +324,7 @@ describe("AI Prompts & Service Configuration", () => {
       data: {
         tool: "youtube-title-generator",
         input: "hello",
+        // @ts-expect-error testing runtime tampering of Server Action payload
         maxTokens: 4096,
       },
     });
@@ -332,6 +333,21 @@ describe("AI Prompts & Service Configuration", () => {
       expect(maxTokensOverrideRes.error.status).toBe(400);
       expect(maxTokensOverrideRes.error.code).toBe("validation_error");
       expect(maxTokensOverrideRes.error.message).toContain("maxTokens");
+    }
+
+    const vsTuningOverrideRes = await runAiTool({
+      data: {
+        tool: "video-summarizer",
+        input: "hello",
+        // @ts-expect-error video-summarizer must use server stage presets, not client tuning
+        temperature: 0.9,
+      },
+    });
+    expect(vsTuningOverrideRes.ok).toBe(false);
+    if (!vsTuningOverrideRes.ok) {
+      expect(vsTuningOverrideRes.error.status).toBe(400);
+      expect(vsTuningOverrideRes.error.code).toBe("validation_error");
+      expect(vsTuningOverrideRes.error.message).toContain("temperature");
     }
   });
 });

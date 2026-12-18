@@ -6,6 +6,8 @@ import "./globals.css";
 import { Navbar } from "@/components/Navbar";
 import { SiteFooter } from "@/components/MarvedgeCTA";
 import { AnalyticsConsent } from "@/components/AnalyticsConsent";
+import { getSiteMetadata } from "@/lib/tools";
+import { isPublicVoiceoverEnabled } from "@/lib/voiceover/config";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -20,15 +22,14 @@ const instrumentSerif = Instrument_Serif({
   style: ["normal", "italic"],
 });
 
-export const metadata: Metadata = {
-  title: "Marvedge — 19 Minimalist In-Browser & AI Media Tools",
-  description:
-    "Nineteen lightweight browser utilities and AI media tools for founders, creators, and engineers. Zero server uploads, instant execution.",
-};
+export function generateMetadata(): Metadata {
+  return getSiteMetadata(isPublicVoiceoverEnabled());
+}
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   // Opt into per-request dynamic SSR so Next.js reads x-nonce from proxy.ts and stamps framework scripts
   await headers();
+  const voiceoverEnabled = isPublicVoiceoverEnabled();
   return (
     <html
       lang="en"
@@ -41,11 +42,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         >
           Skip to content
         </a>
-        <Navbar />
+        <Navbar voiceoverEnabled={voiceoverEnabled} />
         <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
           {children}
         </main>
-        <SiteFooter />
+        <SiteFooter voiceoverEnabled={voiceoverEnabled} />
         <AnalyticsConsent />
       </body>
     </html>

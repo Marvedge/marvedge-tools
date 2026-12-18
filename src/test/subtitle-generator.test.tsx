@@ -547,6 +547,106 @@ describe("SubtitleGenerator UI & Integration Flows", () => {
     const cue1After = container.querySelector('input[aria-label="Cue 1 text"]') as HTMLInputElement;
     expect(cue1After.value).toBe("Inspected single file.");
   });
+
+  it("refreshes Turnstile tokens on transcription failure and success, skips reset on invalid files, and surfaces site-key mismatch", async () => {
+    // 1. Site-key mismatch blocks transcription before invoking runTranscribe
+    mockCheckAiStatus.mockResolvedValueOnce({
+      ...DEFAULT_STATUS,
+      botProtectionRequired: true,
+    });
+    await renderComponent();
+    await act(async () => {
+      pickFileOnInput(makeWavFile("mismatch.wav", 64));
+    });
+    await flushUi(20);
+    expect(container.textContent).toContain("Human Verification Misconfigured");
+    expect(container.textContent).toContain("no public Turnstile site key is configured");
+    expect(mockRunTranscribe).not.toHaveBeenCalled();
+
+    // Re-mount cleanly with valid Turnstile site key
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+
+    let renderOpts: { callback: (tok: string) => void } | null = null;
+    let issuedCount = 0;
+    const resetSpy = vi.fn(() => {
+      issuedCount += 1;
+      renderOpts?.callback(`ts-sub-token-${issuedCount}`);
+    });
+    window.turnstile = {
+      render: (_el, opts) => {
+        renderOpts = opts;
+        issuedCount = 1;
+        opts.callback("ts-sub-token-1");
+        return "widget-sub-1";
+      },
+      reset: resetSpy,
+      remove: vi.fn(),
+    };
+    mockCheckAiStatus.mockResolvedValue({
+      ...DEFAULT_STATUS,
+      botProtectionRequired: true,
+      turnstileSiteKey: "site-sub-test",
+    });
+
+    try {
+      await renderComponent();
+
+      // 2. Local validation failure (empty file) must NOT reset Turnstile token
+      const emptyFile = new File([], "empty.wav", { type: "audio/wav" });
+      await act(async () => {
+        pickFileOnInput(emptyFile);
+      });
+      await flushUi(20);
+      expect(resetSpy).not.toHaveBeenCalled();
+      expect(mockRunTranscribe).not.toHaveBeenCalled();
+
+      // 3. Transcription failure resets consumed token to ts-sub-token-2
+      mockRunTranscribe.mockResolvedValueOnce({
+        ok: false,
+        error: {
+          code: "bot_blocked",
+          message: "Turnstile verification failed.",
+          status: 403,
+          requestId: "req-sub-err-1",
+        },
+      });
+      await act(async () => {
+        pickFileOnInput(makeWavFile("attempt1.wav", 64));
+      });
+      await flushUi(30);
+      expect(mockRunTranscribe.mock.calls[0]?.[0]?.data.botToken).toBe("ts-sub-token-1");
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(resetSpy).toHaveBeenCalledWith("widget-sub-1");
+
+      // 4. Retry succeeds with ts-sub-token-2 and rotates to ts-sub-token-3
+      mockRunTranscribe.mockResolvedValueOnce(
+        makeSuccessTranscription({ text: "Fresh token subtitle cue.", timingSource: "estimated" }),
+      );
+      await act(async () => {
+        pickFileOnInput(makeWavFile("attempt2.wav", 64));
+      });
+      await flushUi(30);
+      expect(mockRunTranscribe.mock.calls[1]?.[0]?.data.botToken).toBe("ts-sub-token-2");
+      expect(resetSpy).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toContain("Subtitle Cues (1)");
+
+      // 5. Repeat upload uses ts-sub-token-3 (not stale token)
+      mockRunTranscribe.mockResolvedValueOnce(
+        makeSuccessTranscription({ text: "Third upload cue.", timingSource: "estimated" }),
+      );
+      await act(async () => {
+        pickFileOnInput(makeWavFile("attempt3.wav", 64));
+      });
+      await flushUi(30);
+      expect(mockRunTranscribe.mock.calls[2]?.[0]?.data.botToken).toBe("ts-sub-token-3");
+      expect(resetSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      delete window.turnstile;
+    }
+  });
 });
 
 describe("Subtitle helpers, media sniffing, and WAV encoding", () => {

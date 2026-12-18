@@ -3,14 +3,21 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown, Menu, Sparkles, Wrench, X } from "lucide-react";
-import { MARVEDGE_URL, tools } from "@/lib/tools";
+import { getPublicTools, MARVEDGE_URL } from "@/lib/tools";
 
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] focus-visible:ring-offset-2 focus-visible:ring-offset-[#E8DFCA]";
 
-function NavToolList({ onPick }: { onPick?: () => void }) {
-  const utilities = tools.filter((t) => t.category === "Free utility");
-  const aiTools = tools.filter((t) => t.category === "AI tool");
+function NavToolList({
+  onPick,
+  voiceoverEnabled = false,
+}: {
+  onPick?: () => void;
+  voiceoverEnabled?: boolean;
+}) {
+  const visibleTools = getPublicTools(voiceoverEnabled);
+  const utilities = visibleTools.filter((t) => t.category === "Free utility");
+  const aiTools = visibleTools.filter((t) => t.category === "AI tool");
 
   return (
     <div className="grid gap-6 p-5 md:grid-cols-2">
@@ -55,7 +62,7 @@ function NavToolList({ onPick }: { onPick?: () => void }) {
   );
 }
 
-export function Navbar() {
+export function Navbar({ voiceoverEnabled = false }: { voiceoverEnabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const [mobile, setMobile] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -143,7 +150,7 @@ export function Navbar() {
             {open && (
               <div className="absolute left-1/2 pt-2 -translate-x-1/2">
                 <div className="w-[560px] overflow-hidden rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] shadow-lg transition-all duration-150">
-                  <NavToolList onPick={() => setOpen(false)} />
+                  <NavToolList onPick={() => setOpen(false)} voiceoverEnabled={voiceoverEnabled} />
                   <div className="flex items-center justify-between border-t border-[#D6CCB5] bg-[#FAF7F0] px-5 py-3 text-xs">
                     <span className="text-[#4A4740]">
                       Privacy First: All free tools run directly in your browser.
@@ -196,7 +203,7 @@ export function Navbar() {
 
       {mobile && (
         <div className="max-h-[80vh] overflow-y-auto border-t border-[#D6CCB5] bg-[#FFFFFF] md:hidden">
-          <NavToolList onPick={() => setMobile(false)} />
+          <NavToolList onPick={() => setMobile(false)} voiceoverEnabled={voiceoverEnabled} />
           <div className="border-t border-[#D6CCB5] p-4">
             <a
               href={MARVEDGE_URL}

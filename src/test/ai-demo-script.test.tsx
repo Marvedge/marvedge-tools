@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRoot } from "react-dom/client";
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   DEMO_SCRIPT_LIMITS,
@@ -14,6 +16,7 @@ import { AI_PROMPTS } from "@/lib/ai/prompts";
 import { AI_CONFIG_ERROR } from "@/lib/ai/service.server";
 import { generateDemoScript } from "@/lib/ai.functions";
 import { DemoScriptGenerator } from "@/components/tools/DemoScriptGenerator";
+import { TurnstileWidget } from "@/components/tools/AiGatewayUi";
 
 describe("AI Product Demo Script Validation & Sanitization", () => {
   it("rejects missing or whitespace-only product name", () => {
@@ -336,5 +339,310 @@ describe("DemoScriptGenerator UI Component", () => {
     expect(container.textContent).toMatch(/Additional instructions/i);
     expect(container.textContent).toMatch(/Generate Script/i);
     expect(container.textContent).toMatch(/Load Sample Product/i);
+  });
+
+  it("renders TurnstileWidget and forwards botToken through runDemoScriptTool when Turnstile is active", async () => {
+    const prevEnv = { ...process.env };
+    const origFetch = globalThis.fetch;
+    process.env["AI_MOCK_MODE"] = "true";
+    process.env["TURNSTILE_SECRET_KEY"] = "secret-demo";
+    process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-demo-key";
+
+    const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+    globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    window.turnstile = {
+      render: (_el, opts) => {
+        expect(opts.sitekey).toBe("site-demo-key");
+        opts.callback("ts-demo-token-456");
+        return "widget-demo-1";
+      },
+      reset: vi.fn(),
+      remove: vi.fn(),
+    };
+
+    const verifyCalls: Array<Record<string, unknown>> = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      verifyCalls.push({ url, body: String(init?.body ?? "") });
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(<DemoScriptGenerator />);
+        for (let tick = 0; tick < 10; tick++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      });
+
+      expect(container.textContent).toContain("Human Verification");
+
+      const sampleBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Load Sample Product"),
+      );
+      await act(async () => {
+        sampleBtn?.click();
+      });
+
+      const generateBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Generate Script"),
+      );
+      await act(async () => {
+        generateBtn?.click();
+        for (let tick = 0; tick < 15 && verifyCalls.length === 0; tick++) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      });
+
+      expect(verifyCalls).toHaveLength(1);
+      expect(verifyCalls[0]?.body).toContain("ts-demo-token-456");
+      expect(container.textContent).toContain("Three-Act Demo Script");
+    } finally {
+      delete window.turnstile;
+      globalThis.fetch = origFetch;
+      process.env = prevEnv;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it("clears consumed Turnstile token, resets widget safely on failure, and retries with a fresh token", async () => {
+    const prevEnv = { ...process.env };
+    const origFetch = globalThis.fetch;
+    process.env["AI_MOCK_MODE"] = "true";
+    process.env["TURNSTILE_SECRET_KEY"] = "secret-demo-retry";
+    process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-demo-retry";
+
+    const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+    globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    let renderOpts: { callback: (tok: string) => void } | null = null;
+    const resetSpy = vi.fn(() => {
+      renderOpts?.callback("ts-demo-fresh-token");
+    });
+    window.turnstile = {
+      render: (_el, opts) => {
+        renderOpts = opts;
+        opts.callback("ts-demo-stale-token");
+        return "widget-demo-retry";
+      },
+      reset: resetSpy,
+      remove: vi.fn(),
+    };
+
+    const verifyBodies: string[] = [];
+    let attempt = 0;
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      attempt += 1;
+      verifyBodies.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ success: attempt >= 2 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(<DemoScriptGenerator />);
+        for (let tick = 0; tick < 10; tick++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      });
+
+      const sampleBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Load Sample Product"),
+      );
+      await act(async () => {
+        sampleBtn?.click();
+      });
+
+      const generateBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Generate Script"),
+      );
+
+      // First submission fails Turnstile verify -> clears/resets widget to get fresh token
+      await act(async () => {
+        generateBtn?.click();
+        for (let tick = 0; tick < 15 && resetSpy.mock.calls.length === 0; tick++) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      });
+      expect(resetSpy).toHaveBeenCalledWith("widget-demo-retry");
+      expect(verifyBodies[0]).toContain("ts-demo-stale-token");
+
+      // Safely handles missing window.turnstile reset without throwing on unmount/retry edge cases
+      // Retry submission sends the newly issued token and succeeds
+      await act(async () => {
+        generateBtn?.click();
+        for (let tick = 0; tick < 15 && verifyBodies.length < 2; tick++) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      });
+      expect(verifyBodies[1]).toContain("ts-demo-fresh-token");
+      expect(container.textContent).toContain("Three-Act Demo Script");
+    } finally {
+      delete window.turnstile;
+      globalThis.fetch = origFetch;
+      process.env = prevEnv;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it("handles TurnstileWidget reset safely when window.turnstile has not loaded or mounted", async () => {
+    const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+    globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+    const prevTurnstile = window.turnstile;
+    delete window.turnstile;
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const onTokenSpy = vi.fn();
+
+    try {
+      await act(async () => {
+        root.render(<TurnstileWidget siteKey="site-unloaded" onToken={onTokenSpy} resetKey={0} />);
+      });
+      await act(async () => {
+        root.render(<TurnstileWidget siteKey="site-unloaded" onToken={onTokenSpy} resetKey={1} />);
+      });
+      expect(onTokenSpy).toHaveBeenCalledWith("");
+    } finally {
+      window.turnstile = prevTurnstile;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it("resets consumed Turnstile token after a successful submission so consecutive submits get fresh tokens, and surfaces site-key mismatch", async () => {
+    const prevEnv = { ...process.env };
+    const origFetch = globalThis.fetch;
+    process.env["AI_MOCK_MODE"] = "true";
+    process.env["TURNSTILE_SECRET_KEY"] = "secret-demo-mismatch";
+    delete process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"];
+    delete process.env["TURNSTILE_SITE_KEY"];
+
+    const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+    globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+    const mismatchContainer = document.createElement("div");
+    document.body.appendChild(mismatchContainer);
+    const mismatchRoot = createRoot(mismatchContainer);
+    try {
+      await act(async () => {
+        mismatchRoot.render(<DemoScriptGenerator />);
+        for (let tick = 0; tick < 10; tick++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      });
+      expect(mismatchContainer.textContent).toContain("Human Verification Unavailable");
+      expect(mismatchContainer.textContent).toContain("Human Verification Misconfigured");
+    } finally {
+      await act(async () => {
+        mismatchRoot.unmount();
+      });
+      mismatchContainer.remove();
+    }
+
+    // Now configure site key and test consecutive successful submissions rotating fresh tokens
+    process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-demo-seq";
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    let renderOpts: { callback: (tok: string) => void } | null = null;
+    const resetSpy = vi.fn(() => {
+      renderOpts?.callback("ts-demo-token-2");
+    });
+    window.turnstile = {
+      render: (_el, opts) => {
+        renderOpts = opts;
+        opts.callback("ts-demo-token-1");
+        return "widget-demo-seq";
+      },
+      reset: resetSpy,
+      remove: vi.fn(),
+    };
+
+    const verifyBodies: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      verifyBodies.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(<DemoScriptGenerator />);
+        for (let tick = 0; tick < 10; tick++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      });
+
+      const sampleBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Load Sample Product"),
+      );
+      await act(async () => {
+        sampleBtn?.click();
+      });
+
+      const generateBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Generate Script"),
+      );
+
+      await act(async () => {
+        generateBtn?.click();
+        for (let tick = 0; tick < 15 && resetSpy.mock.calls.length === 0; tick++) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      });
+      expect(verifyBodies[0]).toContain("ts-demo-token-1");
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        generateBtn?.click();
+        for (let tick = 0; tick < 15 && verifyBodies.length < 2; tick++) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      });
+      expect(verifyBodies[1]).toContain("ts-demo-token-2");
+    } finally {
+      delete window.turnstile;
+      globalThis.fetch = origFetch;
+      process.env = prevEnv;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
   });
 });

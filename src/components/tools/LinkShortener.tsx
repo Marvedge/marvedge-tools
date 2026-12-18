@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 
 import {
   CalendarClock,
@@ -164,13 +165,13 @@ export function LinkShortener() {
 
       <p className="text-xs text-[#4A4740]">
         By shortening a link, you agree to our{" "}
-        <a href="/terms" className="underline hover:text-[#000000]">
+        <Link href="/terms" className="underline hover:text-[#000000]">
           Terms of Service
-        </a>{" "}
+        </Link>{" "}
         and{" "}
-        <a href="/abuse-policy" className="underline hover:text-[#000000]">
+        <Link href="/abuse-policy" className="underline hover:text-[#000000]">
           Abuse Policy
-        </a>
+        </Link>
         .
       </p>
 
@@ -312,15 +313,15 @@ export function LinkShortener() {
       <footer className="mt-6 flex flex-col gap-2 border-t border-[#D6CCB5]/70 pt-4 text-xs text-[#4A4740] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <span>Short links are subject to automated safety and abuse checks.</span>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <a href="/report" className="underline hover:text-[#000000]">
+          <Link href="/report" className="underline hover:text-[#000000]">
             Report Abuse
-          </a>
-          <a href="/abuse-policy" className="underline hover:text-[#000000]">
+          </Link>
+          <Link href="/abuse-policy" className="underline hover:text-[#000000]">
             Abuse Policy
-          </a>
-          <a href="/terms" className="underline hover:text-[#000000]">
+          </Link>
+          <Link href="/terms" className="underline hover:text-[#000000]">
             Terms
-          </a>
+          </Link>
         </div>
       </footer>
     </Panel>
