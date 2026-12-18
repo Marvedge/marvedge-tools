@@ -1034,20 +1034,21 @@ export async function executeAiVision(
         throw new AiGatewayError("unsupported_operation", `Unsupported vision tool: ${v.tool}`);
       }
 
-      const orderedDescriptions = v.images
-        .map(
-          (img) =>
-            `- Screenshot ${img.index}: ${img.name}${img.note ? ` (User note: ${img.note})` : ""}`,
-        )
-        .join("\n");
-
-      const userPrompt = [
-        `Output Format: ${v.format}`,
-        `Guide Goal: ${v.goal || "Follow the ordered workflow shown in the screenshots"}`,
-        `Total Screenshots: ${v.images.length}`,
-        "Ordered Screenshot Manifest:",
-        orderedDescriptions,
-      ].join("\n");
+      const userPrompt =
+        v.tool === "product-description-generator"
+          ? v.goal
+          : [
+              `Output Format: ${v.format}`,
+              `Guide Goal: ${v.goal || "Follow the ordered workflow shown in the screenshots"}`,
+              `Total Screenshots: ${v.images.length}`,
+              "Ordered Screenshot Manifest:",
+              v.images
+                .map(
+                  (img) =>
+                    `- Screenshot ${img.index}: ${img.name}${img.note ? ` (User note: ${img.note})` : ""}`,
+                )
+                .join("\n"),
+            ].join("\n");
 
       const res = await adapter.analyzeImages(
         {

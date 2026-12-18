@@ -27,6 +27,7 @@ import {
   executeAiSpeech,
   executeAiText,
   executeAiTranscription,
+  executeAiVision,
   getAiGatewayStatus,
   type GatewayStatus,
 } from "./ai/gateway.server";
@@ -283,14 +284,30 @@ export async function runProductDescriptionTool({
   }
 
   const userPrompt = buildProductDescriptionUserPrompt(parsed.data);
-  const { response } = await executeAiText({
-    tool: "product-description-generator",
-    input: userPrompt,
-    temperature: 0.7,
-    maxTokens: 2500,
-    ...(typeof data?.botToken === "string" && data.botToken ? { botToken: data.botToken } : {}),
-    ...(typeof data?.honeypot === "string" && data.honeypot ? { honeypot: data.honeypot } : {}),
-  });
+  const { response } = parsed.data.image
+    ? await executeAiVision({
+        tool: "product-description-generator",
+        goal: userPrompt,
+        images: [
+          {
+            data: parsed.data.image.data,
+            mime: parsed.data.image.mime,
+            name: parsed.data.image.name || "product-image.png",
+          },
+        ],
+        temperature: 0.7,
+        maxTokens: 2500,
+        ...(typeof data?.botToken === "string" && data.botToken ? { botToken: data.botToken } : {}),
+        ...(typeof data?.honeypot === "string" && data.honeypot ? { honeypot: data.honeypot } : {}),
+      })
+    : await executeAiText({
+        tool: "product-description-generator",
+        input: userPrompt,
+        temperature: 0.7,
+        maxTokens: 2500,
+        ...(typeof data?.botToken === "string" && data.botToken ? { botToken: data.botToken } : {}),
+        ...(typeof data?.honeypot === "string" && data.honeypot ? { honeypot: data.honeypot } : {}),
+      });
 
   if (!response.ok) {
     return response;
