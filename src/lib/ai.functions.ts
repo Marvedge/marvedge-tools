@@ -149,11 +149,11 @@ export async function runAiTool(payload: {
     ...(stagePreset ?? {}),
   };
 
-  const { response, issuedCookieHeader } = await executeAiText(sanitizedData);
-  await persistIssuedVisitorCookie(issuedCookieHeader);
+  
+const { response, issuedCookieHeader } = await executeAiText(sanitizedInput);
+await persistIssuedVisitorCookie(issuedCookieHeader);
+return response;
 
-  const { response } = await executeAiText(sanitizedInput);
-  return response;
 }
 
 export async function runTranscribe({
