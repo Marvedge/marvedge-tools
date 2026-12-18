@@ -3,6 +3,7 @@ import {
   processVoiceoverGenerateRequest,
   resolveConfiguredVoiceoverProviderId,
 } from "@/lib/voiceover/gateway";
+import { isPublicVoiceoverEnabled } from "@/lib/voiceover/config";
 import {
   acquireVoiceoverConcurrencySlot,
   checkVoiceoverRateLimit,
@@ -44,6 +45,27 @@ function buildResponseHeaders(params: {
 export async function POST(request: Request): Promise<Response> {
   const activeProvider = resolveConfiguredVoiceoverProviderId();
   const isMockProvider = activeProvider === "mock";
+
+  if (!isPublicVoiceoverEnabled()) {
+    return Response.json(
+      {
+        ok: false,
+        error: {
+          code: "FEATURE_DISABLED",
+          message:
+            "AI Voiceover Generator is currently disabled pending release approval.",
+          retryable: false,
+        },
+      },
+      {
+        status: 503,
+        headers: buildResponseHeaders({
+          providerId: activeProvider,
+          isMock: isMockProvider,
+        }),
+      }
+    );
+  }
 
   // 1. Enforce raw HTTP request body size limit before reading full body
   const contentLengthHeader = request.headers.get("content-length");

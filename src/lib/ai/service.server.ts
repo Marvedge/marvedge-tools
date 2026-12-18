@@ -39,7 +39,11 @@ export async function generateText(
       temperature: options.temperature,
       maxTokens: options.maxTokens,
     },
-    deps,
+    {
+      ...deps,
+      allowSystemPromptOverride:
+        deps?.allowSystemPromptOverride ?? options.systemPrompt !== undefined,
+    },
   );
   if (!response.ok) {
     throw new Error(response.error.message);

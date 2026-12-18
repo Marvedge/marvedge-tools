@@ -17,11 +17,12 @@ import {
   Package,
   Layers,
   ArrowRight,
-  AlertCircle,
   Download,
 } from "lucide-react";
 const photoUrl = "/samples/photo.jpg";
-import { checkAiStatus, generateProductDescription } from "@/lib/ai.functions";
+import { checkAiStatus, runProductDescriptionTool } from "@/lib/ai.functions";
+import type { GatewayStatus } from "@/lib/ai/gateway.server";
+import { AiStatusBanner, TurnstileWidget, formatGatewayError, isTurnstileMisconfigured } from "./AiGatewayUi";
 import {
   formatAllVariantsAsMarkdown,
   formatVariantAsText,
@@ -133,7 +134,9 @@ export function ProductDescriptionGenerator() {
   const [variants, setVariants] = useState<ProductDescriptionVariant[]>([DEFAULT_SAMPLE_RESULT]);
   const [activeVariantIdx, setActiveVariantIdx] = useState(0);
   const [errMsg, setErrMsg] = useState<string | null>(null);
-  const [aiStatus, setAiStatus] = useState<{ configured: boolean; provider?: string | null } | null>(null);
+  const [aiStatus, setAiStatus] = useState<GatewayStatus | null>(null);
+  const [botToken, setBotToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -146,7 +149,7 @@ export function ProductDescriptionGenerator() {
   useEffect(() => {
     checkAiStatus()
       .then(setAiStatus)
-      .catch(() => setAiStatus({ configured: false }));
+      .catch(() => setAiStatus(null));
   }, []);
 
   // Close dropdowns when clicking outside
@@ -216,6 +219,12 @@ export function ProductDescriptionGenerator() {
 
   const handleGenerate = async () => {
     setErrMsg(null);
+    if (isTurnstileMisconfigured(aiStatus)) {
+      const msg = "Bot verification is required by the server, but no public Turnstile site key is configured.";
+      setErrMsg(msg);
+      showToast(msg);
+      return;
+    }
     const notesForValidation =
       descriptionInput.trim() || (imageFile ? `Product image uploaded: ${imageFile.name}` : "");
 
@@ -238,10 +247,19 @@ export function ProductDescriptionGenerator() {
 
     setBusy(true);
     try {
-      const res = await generateProductDescription({ data: parsed.data });
-      setVariants(res.variants);
+      const res = await runProductDescriptionTool({
+        data: {
+          ...parsed.data,
+          ...(botToken ? { botToken } : {}),
+        },
+      });
+      if (!res.ok) {
+        setErrMsg(formatGatewayError(res.error));
+        return;
+      }
+      setVariants(res.data.variants);
       setActiveVariantIdx(0);
-      showToast(`Generated ${res.variants.length} benefit-led variant${res.variants.length > 1 ? "s" : ""}!`);
+      showToast(`Generated ${res.data.variants.length} benefit-led variant${res.data.variants.length > 1 ? "s" : ""}!`);
     } catch (err) {
       const msg =
         err instanceof Error
@@ -249,6 +267,10 @@ export function ProductDescriptionGenerator() {
           : "Failed to generate product description. Please check your AI configuration.";
       setErrMsg(msg);
     } finally {
+      if (aiStatus?.botProtectionRequired) {
+        setBotToken("");
+        setTurnstileResetKey((k) => k + 1);
+      }
       setBusy(false);
     }
   };
@@ -663,6 +685,17 @@ export function ProductDescriptionGenerator() {
               </div>
 
               {/* Generate Description CTA Button */}
+              {aiStatus?.botProtectionRequired && (
+                <div className="mb-4">
+                  <TurnstileWidget
+                    required={aiStatus.botProtectionRequired}
+                    siteKey={aiStatus.turnstileSiteKey}
+                    onToken={setBotToken}
+                    resetKey={turnstileResetKey}
+                  />
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={busy}
@@ -800,19 +833,9 @@ export function ProductDescriptionGenerator() {
       </div>
 
       {/* AI Config Notice & Validation/API Errors */}
-      {aiStatus && !aiStatus.configured && (
-        <div className="mt-6 flex items-start gap-3 rounded-2xl border border-amber-300/70 bg-amber-50/80 p-4 text-sm text-amber-950">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-          <div>
-            <p className="font-semibold">AI provider not configured</p>
-            <p className="mt-0.5 text-xs text-amber-900">
-              Set <code className="rounded bg-amber-100 px-1">OPENAI_API_KEY</code> (from OpenRouter) or{" "}
-              <code className="rounded bg-amber-100 px-1">LOVABLE_API_KEY</code> in{" "}
-              <code className="rounded bg-amber-100 px-1">.env.local</code> to enable live generation.
-            </p>
-          </div>
-        </div>
-      )}
+      <div className="mt-6">
+        <AiStatusBanner status={aiStatus} />
+      </div>
 
       {errMsg && (
         <p

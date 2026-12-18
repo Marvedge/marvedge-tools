@@ -1,3 +1,5 @@
+import { isPublicVoiceoverEnabled } from "./voiceover/config";
+
 export const MARVEDGE_URL = "https://marvedge.com/";
 
 export type Tool = {
@@ -100,3 +102,36 @@ export const getTool = (slug: string): Tool => {
   if (!tool) throw new Error(`Unknown tool ${slug}`);
   return tool;
 };
+
+export function isToolPubliclyEnabled(
+  slug: string,
+  voiceoverEnabled = isPublicVoiceoverEnabled(),
+): boolean {
+  if (slug === "voiceover-generator" && !voiceoverEnabled) {
+    return false;
+  }
+  return true;
+}
+
+export function getPublicTools(voiceoverEnabled = isPublicVoiceoverEnabled()): Tool[] {
+  return tools.filter((tool) => isToolPubliclyEnabled(tool.slug, voiceoverEnabled));
+}
+
+export function resolvePublicTool(
+  slug: string,
+  voiceoverEnabled = isPublicVoiceoverEnabled(),
+): Tool | null {
+  const tool = tools.find((x) => x.slug === slug);
+  if (!tool || !isToolPubliclyEnabled(slug, voiceoverEnabled)) {
+    return null;
+  }
+  return tool;
+}
+
+export function getSiteMetadata(voiceoverEnabled = isPublicVoiceoverEnabled()) {
+  const count = getPublicTools(voiceoverEnabled).length;
+  return {
+    title: `Marvedge — ${count} Minimalist In-Browser & AI Media Tools`,
+    description: `${count} lightweight browser utilities and AI media tools for founders, creators, and engineers.`,
+  };
+}

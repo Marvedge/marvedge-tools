@@ -2,15 +2,25 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GET as aiGetRoute, POST as aiPostRoute } from "../../app/api/ai/route";
+import { GET as aiGetRoute, POST as aiPostRoute, maxDuration as aiRouteMaxDuration } from "../../app/api/ai/route";
+import { maxDuration as toolPageMaxDuration } from "../../app/[slug]/page";
+import {
+  runAiTool,
+  runDemoScriptTool,
+  runProductDescriptionTool,
+  runSpeech,
+} from "@/lib/ai.functions";
 import { createGeminiAdapter } from "@/lib/ai/adapters/gemini";
 import { createMockAiAdapter } from "@/lib/ai/adapters/mock";
 import { createOpenAiCompatibleAdapter } from "@/lib/ai/adapters/openai-compatible";
 import {
   checkAndEmitSpendAlerts,
+  checkAndEmitSpendAlertsPersistent,
   createSpendAlertDeduper,
+  dispatchSpendAlertWebhook,
   evaluateSpendAlertStatus,
   resetSpendAlertDedupeForTests,
+  resolveSpendAlertWebhookUrl,
   type SpendAlertEvent,
 } from "@/lib/ai/alerts.server";
 import { sanitizeErrorMessage } from "@/lib/ai/errors";
@@ -19,18 +29,27 @@ import {
   executeAiText,
   executeAiTranscription,
   getAiGatewayStatus,
+  getOperationTimeoutMs,
 } from "@/lib/ai/gateway.server";
 import {
   issueVisitorCookie,
   parseVisitorCookieFromHeader,
   verifyVisitorCookieValue,
 } from "@/lib/ai/identity.server";
-import { assessCompletedCost, estimateReservationMicrousd } from "@/lib/ai/pricing";
+import {
+  assessCompletedCost,
+  estimateReservationMicrousd,
+  getModelPricingStatus,
+  UNRESOLVED_PRICING_MODELS,
+} from "@/lib/ai/pricing";
 import { AI_PROMPTS } from "@/lib/ai/prompts";
+import { runAiRetentionCleanupService } from "@/lib/ai/retention.server";
 import { generateSpeech, generateText, transcribeAudio } from "@/lib/ai/service.server";
 import {
   createInMemoryAccountingStore,
   createPostgresAccountingStore,
+  resetDefaultDevMemoryStoreForTests,
+  resolveAlertWindowStartIso,
 } from "@/lib/ai/store.server";
 import {
   detectMediaMimeType,
@@ -79,8 +98,12 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
     delete process.env["AI_GATEWAY_MODE"];
     delete process.env["AI_PROVIDER"];
     delete process.env["AI_SPEND_ALERT_WARNING_PCT"];
+    delete process.env["AI_SPEND_ALERT_WEBHOOK_URL"];
+    delete process.env["ENABLE_PUBLIC_VOICEOVER"];
+    delete process.env["AI_USAGE_RETENTION_DAYS"];
     process.env["IP_HASH_SALT"] = "test_salt_32_characters_minimum_length_ok";
     resetSpendAlertDedupeForTests();
+    resetDefaultDevMemoryStoreForTests();
   });
 
   afterEach(() => {
@@ -765,6 +788,7 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       expect(textJson.meta.isMock).toBe(true);
       expect(textJson.data.text).toContain("### LinkedIn Post");
 
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
       const postSpeech = await aiPostRoute(
         makeReq(
           { "x-nf-client-connection-ip": "203.0.113.71" },
@@ -934,6 +958,7 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       );
       expect(transcriptionRes.status).toBe(200);
 
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
       const speechRes = await aiPostRoute(
         makeReq(
           { "x-nf-client-connection-ip": "203.0.113.107" },
@@ -1013,6 +1038,21 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       expect(capturedBodies[1]?.max_tokens).toBe(512);
       const execMsgs = capturedBodies[1]?.messages as Array<{ role: string; content: string }>;
       expect(execMsgs[0]?.content).toBe(AI_PROMPTS["content-repurposer"]);
+
+      // Untrusted rawInput cannot enable systemPrompt override via a payload property
+      const attemptWithPayloadFlag = await executeAiText(
+        {
+          tool: "content-repurposer",
+          input: "Untrusted payload flag attempt",
+          systemPrompt: "attacker override prompt",
+          allowSystemPromptOverride: true,
+        },
+        { req, store, adapter },
+      );
+      expect(attemptWithPayloadFlag.response.ok).toBe(true);
+      expect(capturedBodies).toHaveLength(3);
+      const flaggedMsgs = capturedBodies[2]?.messages as Array<{ role: string; content: string }>;
+      expect(flaggedMsgs[0]?.content).toBe(AI_PROMPTS["content-repurposer"]);
     });
 
     it("routes legacy service.server helpers and status through shared gateway", async () => {
@@ -1039,6 +1079,7 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       );
       expect(transcript).toContain("Simulated Mock Transcript");
 
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
       const speech = await generateSpeech("Test speech", "Kore", "wav", {
         req,
         store,
@@ -2378,6 +2419,734 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       expect(emitted).toHaveLength(2);
       expect(emitted[1]?.severity).toBe("warning");
       expect(emitted[1]?.reservedMicrousd).toBe(1254);
+    });
+  });
+
+  describe("Batch 2: Server Action security, stage presets, and timeout alignment", () => {
+    it("rejects client-supplied systemPrompt, temperature, and maxTokens in runAiTool (including falsy/null)", async () => {
+      delete process.env["AI_MOCK_MODE"];
+      delete process.env["AI_GATEWAY_MODE"];
+      delete process.env["OPENAI_API_KEY"];
+      delete process.env["LOVABLE_API_KEY"];
+      delete process.env["GEMINI_API_KEY"];
+
+      const rejectedPayloads = [
+        { tool: "youtube-title-generator", input: "Valid topic", systemPrompt: "override" },
+        { tool: "youtube-title-generator", input: "Valid topic", systemPrompt: "" },
+        { tool: "youtube-title-generator", input: "Valid topic", systemPrompt: null },
+        { tool: "youtube-title-generator", input: "Valid topic", temperature: 0 },
+        { tool: "youtube-title-generator", input: "Valid topic", temperature: false },
+        { tool: "youtube-title-generator", input: "Valid topic", maxTokens: 0 },
+        { tool: "youtube-title-generator", input: "Valid topic", maxTokens: null },
+        {
+          tool: "youtube-title-generator",
+          input: "Valid topic",
+          systemPrompt: "sys",
+          temperature: 0.9,
+          maxTokens: 4000,
+        },
+      ];
+
+      for (const payload of rejectedPayloads) {
+        const res = await runAiTool({
+          data: payload as unknown as Parameters<typeof runAiTool>[0]["data"],
+        });
+        expect(res.ok).toBe(false);
+        if (!res.ok) {
+          expect(res.error.code).toBe("validation_error");
+          expect(res.error.status).toBe(400);
+        }
+      }
+    });
+
+    it("enforces server-owned VideoSummarizer stage presets and rejects invalid stages in runAiTool", async () => {
+      process.env["OPENAI_API_KEY"] = "sk-live-test";
+      const capturedBodies: Array<Record<string, unknown>> = [];
+      globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        capturedBodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response(
+          JSON.stringify({
+            model: "gpt-4o-mini",
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    tldr: ["Summary bullet"],
+                    chapters: [],
+                    takeaways: ["Key takeaway"],
+                    highlights: [],
+                    qa: [],
+                  }),
+                },
+              },
+            ],
+            usage: { prompt_tokens: 50, completion_tokens: 30, total_tokens: 80 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      const badToolStage = await runAiTool({
+        data: {
+          tool: "youtube-title-generator",
+          input: "Valid topic",
+          stage: "single",
+        },
+      });
+      expect(badToolStage.ok).toBe(false);
+      if (!badToolStage.ok) {
+        expect(badToolStage.error.code).toBe("validation_error");
+      }
+
+      const badStageName = await runAiTool({
+        data: {
+          tool: "video-summarizer",
+          input: "Valid video transcript for summarization.",
+          stage: "unlimited" as unknown as "single",
+        },
+      });
+      expect(badStageName.ok).toBe(false);
+      expect(capturedBodies).toHaveLength(0);
+
+      for (const [stage, expectedMax] of [
+        ["single", 2500],
+        ["chunk", 1600],
+        ["reduce", 2800],
+      ] as const) {
+        const okRes = await runAiTool({
+          data: {
+            tool: "video-summarizer",
+            input: "Transcript content detailing product onboarding and pricing workflows.",
+            stage,
+          },
+        });
+        expect(okRes.ok).toBe(true);
+        const body = capturedBodies.at(-1);
+        expect(body?.temperature).toBe(0.2);
+        expect(body?.max_tokens).toBe(expectedMax);
+        const msgs = body?.messages as Array<{ role: string; content: string }>;
+        expect(msgs[0]?.content).toBe(AI_PROMPTS["video-summarizer"]);
+      }
+    });
+
+    it("preserves structured gateway errors and Turnstile botToken forwarding for Demo Script and Product Description actions", async () => {
+      process.env["AI_MOCK_MODE"] = "true";
+      process.env["TURNSTILE_SECRET_KEY"] = "ts-secret-test";
+
+      const blockedDemo = await runDemoScriptTool({
+        data: {
+          productName: "PulseDesk",
+          productDescription: "Unified inbox for small SaaS support teams.",
+        },
+      });
+      expect(blockedDemo.ok).toBe(false);
+      if (!blockedDemo.ok) {
+        expect(blockedDemo.error.code).toBe("bot_blocked");
+        expect(blockedDemo.error.status).toBe(403);
+      }
+
+      const blockedDesc = await runProductDescriptionTool({
+        data: {
+          productNotes: "Ceramic pour-over coffee dripper with ribbed interior.",
+          tone: "Friendly",
+          length: "1 paragraph",
+          detailLevel: "concise",
+          variantCount: 2,
+        },
+      });
+      expect(blockedDesc.ok).toBe(false);
+      if (!blockedDesc.ok) {
+        expect(blockedDesc.error.code).toBe("bot_blocked");
+        expect(blockedDesc.error.status).toBe(403);
+      }
+
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ success: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ) as typeof fetch;
+
+      const okDemo = await runDemoScriptTool({
+        data: {
+          productName: "PulseDesk",
+          productDescription: "Unified inbox for small SaaS support teams.",
+          botToken: "valid-turnstile-tok",
+        },
+      });
+      expect(okDemo.ok).toBe(true);
+
+      delete process.env["TURNSTILE_SECRET_KEY"];
+      delete process.env["AI_MOCK_MODE"];
+      process.env["OPENAI_API_KEY"] = "sk-live-test";
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: { message: "Upstream throttled" } }), {
+          status: 429,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ) as typeof fetch;
+
+      const rateLimitedDesc = await runProductDescriptionTool({
+        data: {
+          productNotes: "Ceramic pour-over coffee dripper with ribbed interior.",
+          tone: "Friendly",
+          length: "1 paragraph",
+          detailLevel: "concise",
+          variantCount: 2,
+        },
+      });
+      expect(rateLimitedDesc.ok).toBe(false);
+      if (!rateLimitedDesc.ok) {
+        expect(rateLimitedDesc.error.code).toBe("rate_limited");
+        expect(rateLimitedDesc.error.status).toBe(429);
+        expect(rateLimitedDesc.error.message).toMatch(/rate limit/i);
+      }
+    });
+
+    it("aligns route maxDuration=60 and gateway timeout defaults with settlement headroom", () => {
+      expect(aiRouteMaxDuration).toBe(60);
+      expect(toolPageMaxDuration).toBe(60);
+
+      delete process.env["AI_TIMEOUT_TEXT_MS"];
+      delete process.env["AI_TIMEOUT_TRANSCRIPTION_MS"];
+      delete process.env["AI_TIMEOUT_VISION_MS"];
+      delete process.env["AI_TIMEOUT_SPEECH_MS"];
+
+      expect(getOperationTimeoutMs("text")).toBe(30_000);
+      expect(getOperationTimeoutMs("speech")).toBe(30_000);
+      expect(getOperationTimeoutMs("transcription")).toBe(50_000);
+      expect(getOperationTimeoutMs("vision")).toBe(50_000);
+      expect(getOperationTimeoutMs("transcription")).toBeLessThanOrEqual(
+        aiRouteMaxDuration * 1000 - 10_000,
+      );
+      expect(getOperationTimeoutMs("vision")).toBeLessThanOrEqual(
+        aiRouteMaxDuration * 1000 - 10_000,
+      );
+    });
+  });
+
+  describe("Batch 3: Unresolved TTS Pricing, Persistent Spend Alerts, Retention & Env Checks", () => {
+    it("flags Lovable google/gemini-3.1-flash-tts-preview as unresolved pricing and bills conservatively without inventing rates", () => {
+      expect(getModelPricingStatus("gpt-4o-mini")).toBe("known");
+      expect(getModelPricingStatus("google/gemini-3.1-flash-tts-preview")).toBe("unresolved");
+      expect(getModelPricingStatus("some-other-unlisted-model")).toBe("unknown");
+      expect(UNRESOLVED_PRICING_MODELS["google/gemini-3.1-flash-tts-preview"]?.provider).toBe("lovable");
+
+      const reserved = estimateReservationMicrousd({
+        operation: "speech",
+        provider: "lovable",
+        model: "google/gemini-3.1-flash-tts-preview",
+        inputChars: 200,
+      });
+      expect(reserved).toBe(30_000);
+
+      const assessed = assessCompletedCost({
+        operation: "speech",
+        provider: "lovable",
+        model: "google/gemini-3.1-flash-tts-preview",
+        usage: { characterCount: 200, usageSource: "estimated" },
+        reservationMicrousd: reserved,
+      });
+      expect(assessed.costStatus).toBe("unknown_pricing");
+      expect(assessed.estimatedCostMicrousd).toBe(30_000);
+    });
+
+    it("validates AI_SPEND_ALERT_WEBHOOK_URL schemes safely without leaking webhook URLs on failure", async () => {
+      expect(resolveSpendAlertWebhookUrl("https://hooks.slack.com/services/T/B/secret-token")).toBe(
+        "https://hooks.slack.com/services/T/B/secret-token",
+      );
+      expect(resolveSpendAlertWebhookUrl("http://127.0.0.1:4000/alert")).toBe(
+        "http://127.0.0.1:4000/alert",
+      );
+      expect(resolveSpendAlertWebhookUrl("http://external.example.com/hook")).toBeNull();
+      expect(resolveSpendAlertWebhookUrl("javascript:alert(1)")).toBeNull();
+      expect(resolveSpendAlertWebhookUrl("not a url")).toBeNull();
+
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const mockFetch = vi.fn().mockResolvedValue(new Response("bad gateway", { status: 502 }));
+      const sampleEvent: SpendAlertEvent = {
+        event: "ai_spend_alert",
+        severity: "warning",
+        day: "2026-12-16",
+        thresholdPct: 80,
+        utilizationPct: 85,
+        spentMicrousd: 4_250_000,
+        reservedMicrousd: 0,
+        committedMicrousd: 4_250_000,
+        capMicrousd: 5_000_000,
+        spentUsd: "$4.25",
+        capUsd: "$5.00",
+        reason: "threshold_approaching",
+        timestamp: "2026-12-16T00:00:00.000Z",
+      };
+
+      const res = await dispatchSpendAlertWebhook(sampleEvent, {
+        webhookUrl: "https://hooks.slack.com/services/T000/B000/TOPSECRETWEBHOOK",
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
+      expect(res.sent).toBe(false);
+      // 1 initial attempt + 1 bounded retry for 5xx
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      const loggedErrors = errSpy.mock.calls.map((c) => String(c[0])).join("\n");
+      expect(loggedErrors).not.toContain("TOPSECRETWEBHOOK");
+    });
+
+    it("deduplicates spend alerts across isolates via persistent store claimOnce and dispatches sanitized webhook JSON", async () => {
+      const store = createInMemoryAccountingStore();
+      const deduperWorkerA = createSpendAlertDeduper();
+      const deduperWorkerB = createSpendAlertDeduper();
+      const capturedBodies: string[] = [];
+
+      const mockFetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        capturedBodies.push(String(init?.body ?? ""));
+        return new Response("ok", { status: 200 });
+      });
+
+      const outA = await checkAndEmitSpendAlertsPersistent({
+        day: "2026-12-16",
+        spentMicrousd: 4_100_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+        warningThresholdsPct: [80],
+        deduper: deduperWorkerA,
+        claimOnce: (k) => store.claimSpendAlertOnce!(k),
+        webhookUrl: "https://alerts.marvedge.example/webhook/secret",
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
+      expect(outA.emitted).toHaveLength(1);
+      expect(outA.webhookDispatched).toBe(1);
+
+      // Worker B has an empty process-local deduper, yet shared DB claimOnce prevents duplicate dispatch
+      const outB = await checkAndEmitSpendAlertsPersistent({
+        day: "2026-12-16",
+        spentMicrousd: 4_200_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+        warningThresholdsPct: [80],
+        deduper: deduperWorkerB,
+        claimOnce: (k) => store.claimSpendAlertOnce!(k),
+        webhookUrl: "https://alerts.marvedge.example/webhook/secret",
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
+      expect(outB.emitted).toHaveLength(0);
+      expect(outB.webhookDispatched).toBe(0);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+
+      const sent = JSON.parse(capturedBodies[0]!) as Record<string, unknown>;
+      expect(sent.severity).toBe("warning");
+      expect(sent.text).toContain("82.0%");
+      expect(capturedBodies[0]).not.toContain("secret");
+      expect(capturedBodies[0]).not.toContain("prompt");
+    });
+
+    it("enforces bounded retention on aged usage/settlements and releases only closed-day stale reservations", async () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const now = new Date("2026-12-16T12:00:00.000Z");
+      const todayDate = new Date("2026-12-16T00:00:00.000Z");
+      const yesterdayDate = new Date("2026-12-15T00:00:00.000Z");
+
+      const updatedDays: string[] = [];
+      const mockDb = {
+        aiUsageLog: {
+          findMany: vi.fn().mockResolvedValue([{ id: "log-old-1" }, { id: "log-old-2" }]),
+          deleteMany: vi.fn().mockResolvedValue({ count: 2 }),
+        },
+        aiBudgetSettlement: {
+          findMany: vi.fn().mockResolvedValue([{ requestId: "settle-old-1" }]),
+          deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
+        aiDailyBudget: {
+          findMany: vi.fn().mockResolvedValue([
+            // Yesterday closed day stale > 15m -> must be released safely
+            {
+              day: yesterdayDate,
+              reservedMicrousd: BigInt(15_000),
+              updatedAt: new Date("2026-12-15T23:30:00.000Z"),
+            },
+            // Active today stale > 1h -> must ONLY warn, never automatically clear
+            {
+              day: todayDate,
+              reservedMicrousd: BigInt(25_000),
+              updatedAt: new Date("2026-12-16T09:00:00.000Z"),
+            },
+          ]),
+          updateMany: vi.fn().mockImplementation(async (args: { where: { day: Date } }) => {
+            updatedDays.push(args.where.day.toISOString().slice(0, 10));
+            return { count: 1 };
+          }),
+        },
+        auditLog: {
+          create: vi.fn().mockResolvedValue({}),
+        },
+      };
+
+      const res = await runAiRetentionCleanupService({ db: mockDb, retentionDays: 90, now });
+      expect(res.ok).toBe(true);
+      expect(res.retentionDays).toBe(90);
+      expect(res.usageLogsDeleted).toBe(2);
+      expect(res.settlementsDeleted).toBe(1);
+      expect(res.stalePastDayBudgetsReleased).toBe(1);
+      expect(res.stalePastDayMicrousdReleased).toBe(15_000);
+      expect(res.activeDayPotentialStaleCount).toBe(1);
+      expect(updatedDays).toEqual(["2026-12-15"]);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("ai_active_day_reservation_warning"));
+    });
+
+    it("detects Turnstile key mismatches and operational recommendations in check-ai-env without leaking values", async () => {
+      const { evaluateEnvKeys } = await import("../../scripts/check-ai-env.mjs");
+      const base = new Set(["OPENAI_API_KEY", "DATABASE_URL", "IP_HASH_SALT", "PUBLIC_SITE_URL"]);
+
+      const minimal = evaluateEnvKeys(base, "production");
+      expect(minimal.ok).toBe(true);
+      expect(minimal.recommendedProductionVariables).toContain("ADMIN_API_KEY");
+      expect(minimal.recommendedProductionVariables).toContain("AI_SPEND_ALERT_WEBHOOK_URL");
+
+      const mismatched = new Set([...base, "TURNSTILE_SECRET_KEY"]);
+      const mismatchedRes = evaluateEnvKeys(mismatched, "production");
+      expect(mismatchedRes.ok).toBe(false);
+      expect(
+        mismatchedRes.missingProductionRequirements.some((msg: string) =>
+          msg.includes("NEXT_PUBLIC_TURNSTILE_SITE_KEY"),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  describe("Remediation: Gating, Alert Delivery, Pricing Safety, Retention Errors & Prototype Check", () => {
+    it("fails closed on /api/ai speech, runSpeech, and executeAiSpeech without calling provider when Voiceover is disabled", async () => {
+      delete process.env["ENABLE_PUBLIC_VOICEOVER"];
+      process.env["OPENAI_API_KEY"] = "sk-live-disabled-test";
+      const fetchSpy = vi.fn();
+      globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+      const req = new Request("https://marvedge.com/api/ai", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://marvedge.com",
+        },
+        body: JSON.stringify({
+          operation: "speech",
+          text: "Blocked speech test",
+          voice: "Kore",
+          format: "wav",
+        }),
+      });
+      const routeRes = await aiPostRoute(req);
+      expect(routeRes.status).toBe(503);
+      expect(routeRes.headers.get("Cache-Control")).toBe("no-store");
+      const routeJson = (await routeRes.json()) as { ok: boolean; error: { code: string } };
+      expect(routeJson.ok).toBe(false);
+      expect(routeJson.error.code).toBe("misconfigured");
+
+      const actionRes = await runSpeech({ data: { text: "Blocked speech action", voice: "Kore", format: "wav" } });
+      expect(actionRes.ok).toBe(false);
+      if (!actionRes.ok) {
+        expect(actionRes.error.status).toBe(503);
+        expect(actionRes.error.code).toBe("misconfigured");
+      }
+
+      const directAdapter = {
+        provider: "openai" as const,
+        supports: () => true,
+        generateText: vi.fn(),
+        transcribeAudio: vi.fn(),
+        generateSpeech: vi.fn(),
+      };
+      const directRes = await executeAiSpeech(
+        { text: "Blocked direct speech", voice: "Kore", format: "wav" },
+        { adapter: directAdapter },
+      );
+      expect(directRes.response.ok).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(directAdapter.generateSpeech).not.toHaveBeenCalled();
+
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
+      process.env["AI_MOCK_MODE"] = "true";
+      const enabledRes = await aiPostRoute(
+        new Request("http://localhost:3000/api/ai", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.77" },
+          body: JSON.stringify({
+            operation: "speech",
+            text: "Enabled speech test",
+            voice: "Kore",
+            format: "wav",
+          }),
+        }),
+      );
+      expect(enabledRes.status).toBe(200);
+    });
+
+    it("protects ai_alert keys from 2h rate-limit cleanup and retries failed webhooks without duplicate console logs", async () => {
+      // 1. Alert window_start is placed at UTC day + 2 days so hourly 2h cleanup cannot delete active-day alerts
+      const alertWindow = resolveAlertWindowStartIso("2026-12-16:warning:80");
+      expect(alertWindow).toBe("2026-12-18T00:00:00.000Z");
+      const activeDayCutoff = new Date("2026-12-16T21:59:59.000Z"); // 23:59:59 UTC minus 2h
+      expect(new Date(alertWindow).getTime() < activeDayCutoff.getTime()).toBe(false);
+      const expiredCleanupCutoff = new Date("2026-12-18T01:00:00.000Z"); // 2026-12-18 03:00 UTC minus 2h
+      expect(new Date(alertWindow).getTime() < expiredCleanupCutoff.getTime()).toBe(true);
+
+      // 2. Failed webhook #1 does not permanently suppress retry #2, and success suppresses #3
+      const store = createInMemoryAccountingStore();
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let callIndex = 0;
+      const mockFetch = vi.fn().mockImplementation(async () => {
+        callIndex += 1;
+        if (callIndex === 1) {
+          return new Response("upstream down", { status: 502 });
+        }
+        return new Response("ok", { status: 200 });
+      });
+
+      const deduperA = createSpendAlertDeduper();
+      const firstAttempt = await checkAndEmitSpendAlertsPersistent({
+        day: "2026-12-16",
+        spentMicrousd: 4_100_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+        warningThresholdsPct: [80],
+        deduper: deduperA,
+        claimOnce: (k) => store.claimSpendAlertOnce!(k),
+        acquireWebhookDelivery: (k, max) => store.acquireAlertWebhookDelivery!(k, max),
+        markWebhookDelivered: (k) => store.markAlertWebhookDelivered!(k),
+        webhookMaxAttemptsPerCall: 1,
+        webhookUrl: "https://alerts.marvedge.example/hook/token",
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
+      expect(firstAttempt.emitted).toHaveLength(1);
+      expect(firstAttempt.webhookDispatched).toBe(0);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+
+      // Worker B (next request) does not duplicate log, retries webhook once, succeeds, marks delivered
+      const deduperB = createSpendAlertDeduper();
+      const retryAttempt = await checkAndEmitSpendAlertsPersistent({
+        day: "2026-12-16",
+        spentMicrousd: 4_200_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+        warningThresholdsPct: [80],
+        deduper: deduperB,
+        claimOnce: (k) => store.claimSpendAlertOnce!(k),
+        acquireWebhookDelivery: (k, max) => store.acquireAlertWebhookDelivery!(k, max),
+        markWebhookDelivered: (k) => store.markAlertWebhookDelivered!(k),
+        webhookMaxAttemptsPerCall: 1,
+        webhookUrl: "https://alerts.marvedge.example/hook/token",
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
+      expect(retryAttempt.emitted).toHaveLength(0);
+      expect(retryAttempt.webhookDispatched).toBe(1);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+
+      // Worker C must now suppress duplicate webhook delivery
+      const deduperC = createSpendAlertDeduper();
+      const thirdAttempt = await checkAndEmitSpendAlertsPersistent({
+        day: "2026-12-16",
+        spentMicrousd: 4_300_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+        warningThresholdsPct: [80],
+        deduper: deduperC,
+        claimOnce: (k) => store.claimSpendAlertOnce!(k),
+        acquireWebhookDelivery: (k, max) => store.acquireAlertWebhookDelivery!(k, max),
+        markWebhookDelivered: (k) => store.markAlertWebhookDelivered!(k),
+        webhookMaxAttemptsPerCall: 1,
+        webhookUrl: "https://alerts.marvedge.example/hook/token",
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
+      expect(thirdAttempt.webhookDispatched).toBe(0);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("scales unknown-pricing max-length TTS conservatively and avoids tiny caps when known model usage is missing", () => {
+      const maxCharsReserve = estimateReservationMicrousd({
+        operation: "speech",
+        provider: "lovable",
+        model: "google/gemini-3.1-flash-tts-preview",
+        inputChars: 4_000,
+      });
+      // Conservatively exceeds $0.060 (4,000 chars @ $15/1M tts-1 rate) without inventing a vendor rate
+      expect(maxCharsReserve).toBeGreaterThanOrEqual(80_000);
+
+      const unknownSettled = assessCompletedCost({
+        operation: "speech",
+        provider: "lovable",
+        model: "google/gemini-3.1-flash-tts-preview",
+        usage: { usageSource: "unavailable" },
+        reservationMicrousd: maxCharsReserve,
+      });
+      expect(unknownSettled.costStatus).toBe("unknown_pricing");
+      expect(unknownSettled.estimatedCostMicrousd).toBe(maxCharsReserve);
+
+      // Known models with missing usage metrics must settle at reservationMicrousd rather than dropping to 1k/3k/5k
+      const textMissingUsage = assessCompletedCost({
+        operation: "text",
+        provider: "openai",
+        model: "gpt-4o-mini",
+        usage: { usageSource: "unavailable" },
+        reservationMicrousd: 15_000,
+      });
+      expect(textMissingUsage.costStatus).toBe("estimated_only");
+      expect(textMissingUsage.estimatedCostMicrousd).toBe(15_000);
+
+      const sttMissingUsage = assessCompletedCost({
+        operation: "transcription",
+        provider: "openai",
+        model: "whisper-1",
+        usage: { usageSource: "unavailable" },
+        reservationMicrousd: 25_000,
+      });
+      expect(sttMissingUsage.costStatus).toBe("estimated_only");
+      expect(sttMissingUsage.estimatedCostMicrousd).toBe(25_000);
+
+      const ttsMissingUsage = assessCompletedCost({
+        operation: "speech",
+        provider: "openai",
+        model: "tts-1",
+        usage: { usageSource: "unavailable" },
+        reservationMicrousd: 60_000,
+      });
+      expect(ttsMissingUsage.costStatus).toBe("estimated_only");
+      expect(ttsMissingUsage.estimatedCostMicrousd).toBe(60_000);
+    });
+
+    it("logs sanitized retention DB errors and sets ok=false on partial failures", async () => {
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const partialFailDb = {
+        aiUsageLog: {
+          findMany: vi.fn().mockRejectedValue(new Error("DB failed Bearer sk-secret-token-999999")),
+          deleteMany: vi.fn(),
+        },
+        aiBudgetSettlement: {
+          findMany: vi.fn().mockResolvedValue([{ requestId: "s1" }]),
+          deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
+        aiDailyBudget: {
+          findMany: vi.fn().mockResolvedValue([]),
+          updateMany: vi.fn(),
+        },
+        auditLog: {
+          create: vi.fn().mockResolvedValue({}),
+        },
+      };
+
+      const res = await runAiRetentionCleanupService({ db: partialFailDb, retentionDays: 90 });
+      expect(res.ok).toBe(false);
+      expect(res.errors).toContain("ai_usage_logs_cleanup");
+      expect(res.settlementsDeleted).toBe(1);
+      const errLog = errSpy.mock.calls.map((c) => String(c[0])).join("\n");
+      expect(errLog).toContain("ai_retention_cleanup_error");
+      expect(errLog).not.toContain("sk-secret-token-999999");
+    });
+
+    it("rejects prototype keys like constructor and toString for VideoSummarizer stage in runAiTool", async () => {
+      process.env["OPENAI_API_KEY"] = "sk-live-test";
+      const fetchSpy = vi.fn();
+      globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+      for (const badStage of ["constructor", "toString"]) {
+        const res = await runAiTool({
+          data: {
+            tool: "video-summarizer",
+            input: "Valid video transcript for prototype guard testing.",
+            stage: badStage as unknown as "single",
+          },
+        });
+        expect(res.ok).toBe(false);
+        if (!res.ok) {
+          expect(res.error.code).toBe("validation_error");
+          expect(res.error.status).toBe(400);
+        }
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("detects Turnstile secret-without-site-key mismatch cleanly in live mode while preserving mock status visibility", async () => {
+      // Mock/preview mode preserves configured mock status while flagging botProtectionMisconfigured
+      process.env["AI_MOCK_MODE"] = "true";
+      process.env["TURNSTILE_SECRET_KEY"] = "secret-only-key";
+      delete process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"];
+      delete process.env["TURNSTILE_SITE_KEY"];
+
+      const mockStatus = await getAiGatewayStatus({ issueVisitorCookie: false });
+      expect(mockStatus.status.mode).toBe("mock");
+      expect(mockStatus.status.configured).toBe(true);
+      expect(mockStatus.status.botProtectionRequired).toBe(true);
+      expect(mockStatus.status.botProtectionMisconfigured).toBe(true);
+
+      // Live mode fails closed with explicit 503 misconfigured without calling provider or siteverify
+      delete process.env["AI_MOCK_MODE"];
+      process.env["OPENAI_API_KEY"] = "sk-live-mismatch-test";
+      const fetchSpy = vi.fn();
+      globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+      const store = createInMemoryAccountingStore();
+      const liveRes = await executeAiText(
+        { tool: "youtube-title-generator", input: "Testing Turnstile config mismatch" },
+        {
+          req: makeReq({ "x-nf-client-connection-ip": "203.0.113.88" }),
+          store,
+          fetchFn: fetchSpy as unknown as typeof fetch,
+        },
+      );
+      expect(liveRes.response.ok).toBe(false);
+      if (!liveRes.response.ok) {
+        expect(liveRes.response.error.code).toBe("misconfigured");
+        expect(liveRes.response.error.status).toBe(503);
+        expect(liveRes.response.error.message).toMatch(/site key/i);
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("bounds acquireAlertWebhookDelivery fallback to one attempt per isolate during Postgres DB outages", async () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const brokenDb = {
+        $queryRaw: vi.fn().mockRejectedValue(new Error("Neon connection timeout")),
+        $executeRaw: vi.fn().mockRejectedValue(new Error("Neon connection timeout")),
+      };
+
+      const pgStore = createPostgresAccountingStore(brokenDb);
+      const first = await pgStore.acquireAlertWebhookDelivery!("2026-12-16:warning:80", 3);
+      const second = await pgStore.acquireAlertWebhookDelivery!("2026-12-16:warning:80", 3);
+      const third = await pgStore.acquireAlertWebhookDelivery!("2026-12-16:warning:80", 3);
+
+      expect(first).toBe(true);
+      expect(second).toBe(false);
+      expect(third).toBe(false);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("ai_spend_alert_webhook_db_fallback"));
+
+      // Throwing acquireWebhookDelivery inside checkAndEmitSpendAlertsPersistent also stays bounded per isolate
+      const deduper = createSpendAlertDeduper();
+      const mockFetch = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
+      const throwingAcquire = vi.fn().mockRejectedValue(new Error("DB error"));
+
+      const r1 = await checkAndEmitSpendAlertsPersistent({
+        day: "2026-12-16",
+        spentMicrousd: 4_100_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+        warningThresholdsPct: [80],
+        deduper,
+        acquireWebhookDelivery: throwingAcquire,
+        webhookUrl: "https://alerts.marvedge.example/hook/outage",
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
+      const r2 = await checkAndEmitSpendAlertsPersistent({
+        day: "2026-12-16",
+        spentMicrousd: 4_200_000,
+        reservedMicrousd: 0,
+        capMicrousd: 5_000_000,
+        warningThresholdsPct: [80],
+        deduper,
+        acquireWebhookDelivery: throwingAcquire,
+        webhookUrl: "https://alerts.marvedge.example/hook/outage",
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
+
+      expect(r1.webhookDispatched).toBe(1);
+      expect(r2.webhookDispatched).toBe(0);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
     });
   });
 });

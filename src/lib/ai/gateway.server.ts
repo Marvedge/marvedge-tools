@@ -5,7 +5,7 @@ import { createGeminiAdapter } from "./adapters/gemini";
 import { createMockAiAdapter, MOCK_MODEL_ID } from "./adapters/mock";
 import { createOpenAiCompatibleAdapter } from "./adapters/openai-compatible";
 import {
-  checkAndEmitSpendAlerts,
+  checkAndEmitSpendAlertsPersistent,
   type SpendAlertDeduper,
   type SpendAlertEvent,
 } from "./alerts.server";
@@ -27,6 +27,7 @@ import {
   resolveAccountingStore,
   type AiAccountingStore,
 } from "./store.server";
+import { isPublicVoiceoverEnabled } from "../voiceover/config";
 import type {
   AiCostAssessment,
   AiGatewayResult,
@@ -134,7 +135,7 @@ export function getOperationTimeoutMs(operation: AiOperation): number {
           : "AI_TIMEOUT_SPEECH_MS";
 
   const fallback =
-    operation === "transcription" || operation === "vision" ? 60_000 : 30_000;
+    operation === "transcription" || operation === "vision" ? 50_000 : 30_000;
   const raw = process.env[envName];
   if (!raw) return fallback;
   const parsed = parseInt(raw, 10);
@@ -151,6 +152,8 @@ export interface GatewayDeps {
   now?: () => Date;
   identity?: AiRequestIdentity;
   bypassBotCheckForInternalCaller?: boolean;
+  /** Server-only opt-in for trusted helpers (`service.server.ts`); never sourced from request input. */
+  allowSystemPromptOverride?: boolean;
   alertDeduper?: SpendAlertDeduper;
   onSpendAlert?: (event: SpendAlertEvent) => void;
 }
@@ -162,6 +165,7 @@ export interface GatewayStatus {
   previewMode: boolean;
   botProtectionRequired: boolean;
   turnstileSiteKey?: string;
+  botProtectionMisconfigured?: boolean;
   limits: {
     maxTextChars: number;
     maxAudioBytes: number;
@@ -200,6 +204,7 @@ export async function getAiGatewayStatus(deps?: {
         previewMode,
         botProtectionRequired: botCfg.required,
         turnstileSiteKey: botCfg.turnstileSiteKey,
+        botProtectionMisconfigured: botCfg.misconfigured,
         limits: {
           maxTextChars: 40_000,
           maxAudioBytes: 24 * 1024 * 1024,
@@ -220,6 +225,7 @@ export async function getAiGatewayStatus(deps?: {
       previewMode,
       botProtectionRequired: botCfg.required,
       turnstileSiteKey: botCfg.turnstileSiteKey,
+      botProtectionMisconfigured: botCfg.misconfigured,
       limits: {
         maxTextChars: 40_000,
         maxAudioBytes: 24 * 1024 * 1024,
@@ -396,7 +402,7 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
       const snapshot = store?.getBudgetSnapshot ? await store.getBudgetSnapshot(day) : null;
       const spentMicrousd = snapshot ? snapshot.spentMicrousd : opts.fallbackSpentMicrousd;
       const reservedMicrousdVal = snapshot ? snapshot.reservedMicrousd : opts.fallbackReservedMicrousd;
-      checkAndEmitSpendAlerts({
+      await checkAndEmitSpendAlertsPersistent({
         day,
         spentMicrousd,
         reservedMicrousd: reservedMicrousdVal,
@@ -404,7 +410,19 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
         budgetExceeded: opts.budgetExceeded,
         now,
         deduper: params.deps?.alertDeduper,
+        claimOnce: store?.claimSpendAlertOnce
+          ? (key) => store!.claimSpendAlertOnce!(key)
+          : undefined,
+        acquireWebhookDelivery: store?.acquireAlertWebhookDelivery
+          ? (key, maxAttempts) => store!.acquireAlertWebhookDelivery!(key, maxAttempts)
+          : undefined,
+        markWebhookDelivered: store?.markAlertWebhookDelivered
+          ? (key) => store!.markAlertWebhookDelivered!(key)
+          : undefined,
+        webhookTimeoutMs: 1_500,
+        webhookMaxAttemptsPerCall: 1,
         onAlert: params.deps?.onSpendAlert,
+        fetchFn: params.deps?.fetchFn,
       });
     } catch {
       // Spend alert emission must never break primary AI execution or error handling
@@ -498,6 +516,7 @@ async function runWithGatewayPipeline<TInput, TResult>(params: {
         botToken: botFields.botToken,
         honeypot: botFields.honeypot,
         fetchFn: params.deps?.fetchFn,
+        isMockMode: isMock,
       });
     }
 
@@ -792,6 +811,9 @@ export async function executeAiText(
       ? String((rawInput as { tool?: unknown }).tool ?? "unknown")
       : "unknown";
 
+  const resolveSystemPrompt = (tool: string, candidate?: string): string | undefined =>
+    deps?.allowSystemPromptOverride && candidate ? candidate : AI_PROMPTS[tool];
+
   return runWithGatewayPipeline({
     operation: "text",
     tool: toolHint,
@@ -804,11 +826,11 @@ export async function executeAiText(
         operation: "text",
         provider,
         model,
-        inputChars: v.input.length + ((v.systemPrompt || AI_PROMPTS[v.tool])?.length ?? 800),
+        inputChars: v.input.length + (resolveSystemPrompt(v.tool, v.systemPrompt)?.length ?? 800),
         maxOutputTokens: v.maxTokens ?? 2000,
       }),
     invokeAdapter: async (adapter, v, signal) => {
-      const systemPrompt = v.systemPrompt || AI_PROMPTS[v.tool];
+      const systemPrompt = resolveSystemPrompt(v.tool, v.systemPrompt);
       if (!systemPrompt) {
         throw new AiGatewayError("unsupported_operation", `Unsupported AI tool: ${v.tool}`);
       }
@@ -909,6 +931,21 @@ export async function executeAiSpeech(
   response: AiGatewayResult<{ audioBase64: string; mimeType: string }>;
   issuedCookieHeader?: string;
 }> {
+  if (!isPublicVoiceoverEnabled()) {
+    return {
+      response: {
+        ok: false,
+        error: toAiErrorPayload(
+          new AiGatewayError(
+            "misconfigured",
+            "AI speech synthesis is currently disabled pending release approval.",
+            { status: 503 },
+          ),
+          randomUUID(),
+        ),
+      },
+    };
+  }
   return runWithGatewayPipeline({
     operation: "speech",
     tool: "voiceover-generator",

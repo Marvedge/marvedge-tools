@@ -700,4 +700,117 @@ Newsletter body copy.`;
       "exceeds the 3,000-character limit by 5 characters",
     );
   });
+
+  it("refreshes Turnstile tokens after failure and success, skips reset on validation failure, and surfaces site-key mismatch", async () => {
+    // 1. Site-key mismatch blocks submission before invoking runAiTool
+    mockCheckAiStatus.mockResolvedValueOnce({
+      ...DEFAULT_STATUS,
+      botProtectionRequired: true,
+    });
+    await renderTool();
+
+    const mismatchInput = container.querySelector(
+      'textarea[aria-label="Paste Article, Transcript, or Draft"]',
+    ) as HTMLTextAreaElement;
+    await act(async () => {
+      setTextareaValue(
+        mismatchInput,
+        "A valid source draft explaining multi-channel repurposing for verification testing.",
+      );
+    });
+    await act(async () => {
+      clickButtonByText("Repurpose Content");
+    });
+    expect(container.textContent).toContain("Human Verification Misconfigured");
+    expect(container.textContent).toContain("no public Turnstile site key is configured");
+    expect(mockRunAiTool).not.toHaveBeenCalled();
+
+    // Re-mount cleanly with valid Turnstile site key
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+
+    let renderOpts: { callback: (tok: string) => void } | null = null;
+    let issuedCount = 0;
+    const resetSpy = vi.fn(() => {
+      issuedCount += 1;
+      renderOpts?.callback(`ts-rep-token-${issuedCount}`);
+    });
+    window.turnstile = {
+      render: (_el, opts) => {
+        renderOpts = opts;
+        issuedCount = 1;
+        opts.callback("ts-rep-token-1");
+        return "widget-rep-1";
+      },
+      reset: resetSpy,
+      remove: vi.fn(),
+    };
+    mockCheckAiStatus.mockResolvedValue({
+      ...DEFAULT_STATUS,
+      botProtectionRequired: true,
+      turnstileSiteKey: "site-rep-test",
+    });
+
+    try {
+      await renderTool();
+
+      // 2. Client validation failure must NOT reset Turnstile token
+      await act(async () => {
+        clickButtonByText("Repurpose Content");
+      });
+      expect(resetSpy).not.toHaveBeenCalled();
+      expect(mockRunAiTool).not.toHaveBeenCalled();
+
+      const sourceInput = container.querySelector(
+        'textarea[aria-label="Paste Article, Transcript, or Draft"]',
+      ) as HTMLTextAreaElement;
+      await act(async () => {
+        setTextareaValue(
+          sourceInput,
+          "A clear software release note explaining how teams repurpose recordings across social channels.",
+        );
+      });
+
+      // 3. Failure resets consumed token ts-rep-token-1 -> ts-rep-token-2
+      mockRunAiTool.mockResolvedValueOnce({
+        ok: false,
+        error: {
+          code: "bot_blocked",
+          message: "Bot verification failed.",
+          status: 403,
+          requestId: "req-rep-err-1",
+        },
+      });
+      await act(async () => {
+        clickButtonByText("Repurpose Content");
+      });
+      await flushUi(20);
+      expect(mockRunAiTool.mock.calls[0]?.[0]?.data.botToken).toBe("ts-rep-token-1");
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(resetSpy).toHaveBeenCalledWith("widget-rep-1");
+
+      // 4. Retry succeeds with ts-rep-token-2 and rotates to ts-rep-token-3
+      mockRunAiTool.mockResolvedValueOnce(makeAiSuccess(VALID_FOUR_CHANNEL_OUTPUT));
+      await act(async () => {
+        clickButtonByText("Repurpose Content");
+      });
+      await flushUi(20);
+      expect(mockRunAiTool.mock.calls[1]?.[0]?.data.botToken).toBe("ts-rep-token-2");
+      expect(resetSpy).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toContain("3-step repurposing loop");
+
+      // 5. Consecutive submit uses ts-rep-token-3 instead of stale ts-rep-token-2
+      mockRunAiTool.mockResolvedValueOnce(makeAiSuccess(VALID_FOUR_CHANNEL_OUTPUT));
+      await act(async () => {
+        clickButtonByText("Repurpose Content");
+      });
+      await flushUi(20);
+      expect(mockRunAiTool.mock.calls[2]?.[0]?.data.botToken).toBe("ts-rep-token-3");
+      expect(resetSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      delete window.turnstile;
+    }
+  });
 });

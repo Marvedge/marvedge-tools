@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   PRODUCT_DESC_LIMITS,
@@ -251,5 +253,282 @@ Bullets:
     expect(container.textContent).toContain("Variants");
     expect(container.textContent).toContain("Export .md");
     expect(container.textContent).toContain("Generate Description");
+  });
+
+  it("renders TurnstileWidget and forwards botToken through runProductDescriptionTool when Turnstile is active", async () => {
+    const prevEnv = { ...process.env };
+    const origFetch = globalThis.fetch;
+    process.env["AI_MOCK_MODE"] = "true";
+    process.env["TURNSTILE_SECRET_KEY"] = "secret-pd";
+    process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-pd-key";
+
+    const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+    globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    window.turnstile = {
+      render: (_el, opts) => {
+        expect(opts.sitekey).toBe("site-pd-key");
+        opts.callback("ts-pd-token-789");
+        return "widget-pd-1";
+      },
+      reset: vi.fn(),
+      remove: vi.fn(),
+    };
+
+    const verifyCalls: Array<Record<string, unknown>> = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      verifyCalls.push({ url, body: String(init?.body ?? "") });
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(<ProductDescriptionGenerator />);
+        for (let tick = 0; tick < 10; tick++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      });
+
+      expect(container.textContent).toContain("Human Verification");
+
+      const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      await act(async () => {
+        setter?.call(textarea, "Thermal insulated ceramic coffee mug with ergonomic handle.");
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+      const generateBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Generate Description"),
+      );
+      await act(async () => {
+        generateBtn?.click();
+        for (let tick = 0; tick < 15 && verifyCalls.length === 0; tick++) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      });
+
+      expect(verifyCalls).toHaveLength(1);
+      expect(verifyCalls[0]?.body).toContain("ts-pd-token-789");
+    } finally {
+      delete window.turnstile;
+      globalThis.fetch = origFetch;
+      process.env = prevEnv;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it("clears consumed Turnstile token, resets widget after failure, and succeeds on retry", async () => {
+    const prevEnv = { ...process.env };
+    const origFetch = globalThis.fetch;
+    process.env["AI_MOCK_MODE"] = "true";
+    process.env["TURNSTILE_SECRET_KEY"] = "secret-pd-retry";
+    process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-pd-retry";
+
+    const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+    globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    let renderOpts: { callback: (tok: string) => void } | null = null;
+    const resetSpy = vi.fn(() => {
+      renderOpts?.callback("ts-pd-fresh-token");
+    });
+    window.turnstile = {
+      render: (_el, opts) => {
+        renderOpts = opts;
+        opts.callback("ts-pd-stale-token");
+        return "widget-pd-retry";
+      },
+      reset: resetSpy,
+      remove: vi.fn(),
+    };
+
+    const verifyBodies: string[] = [];
+    let attempt = 0;
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      attempt += 1;
+      verifyBodies.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ success: attempt >= 2 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(<ProductDescriptionGenerator />);
+        for (let tick = 0; tick < 10; tick++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      });
+
+      const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      await act(async () => {
+        setter?.call(textarea, "Thermal insulated ceramic coffee mug with ergonomic handle.");
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+      const generateBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Generate Description"),
+      );
+
+      await act(async () => {
+        generateBtn?.click();
+        for (let tick = 0; tick < 15 && resetSpy.mock.calls.length === 0; tick++) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      });
+      expect(resetSpy).toHaveBeenCalledWith("widget-pd-retry");
+      expect(verifyBodies[0]).toContain("ts-pd-stale-token");
+
+      await act(async () => {
+        generateBtn?.click();
+        for (let tick = 0; tick < 15 && verifyBodies.length < 2; tick++) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      });
+      expect(verifyBodies[1]).toContain("ts-pd-fresh-token");
+    } finally {
+      delete window.turnstile;
+      globalThis.fetch = origFetch;
+      process.env = prevEnv;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it("resets consumed Turnstile token after success for consecutive submissions and surfaces site-key mismatch", async () => {
+    const prevEnv = { ...process.env };
+    const origFetch = globalThis.fetch;
+    process.env["AI_MOCK_MODE"] = "true";
+    process.env["TURNSTILE_SECRET_KEY"] = "secret-pd-mismatch";
+    delete process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"];
+    delete process.env["TURNSTILE_SITE_KEY"];
+
+    const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+    globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+    const mismatchContainer = document.createElement("div");
+    document.body.appendChild(mismatchContainer);
+    const mismatchRoot = createRoot(mismatchContainer);
+    try {
+      await act(async () => {
+        mismatchRoot.render(<ProductDescriptionGenerator />);
+        for (let tick = 0; tick < 10; tick++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      });
+      expect(mismatchContainer.textContent).toContain("Human Verification Unavailable");
+      expect(mismatchContainer.textContent).toContain("Human Verification Misconfigured");
+    } finally {
+      await act(async () => {
+        mismatchRoot.unmount();
+      });
+      mismatchContainer.remove();
+    }
+
+    process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"] = "site-pd-seq";
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    let renderOpts: { callback: (tok: string) => void } | null = null;
+    const resetSpy = vi.fn(() => {
+      renderOpts?.callback("ts-pd-token-2");
+    });
+    window.turnstile = {
+      render: (_el, opts) => {
+        renderOpts = opts;
+        opts.callback("ts-pd-token-1");
+        return "widget-pd-seq";
+      },
+      reset: resetSpy,
+      remove: vi.fn(),
+    };
+
+    const verifyBodies: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      verifyBodies.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(<ProductDescriptionGenerator />);
+        for (let tick = 0; tick < 10; tick++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      });
+
+      const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      await act(async () => {
+        setter?.call(textarea, "Thermal insulated ceramic coffee mug with ergonomic handle.");
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+      const generateBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Generate Description"),
+      );
+
+      await act(async () => {
+        generateBtn?.click();
+        for (let tick = 0; tick < 15 && resetSpy.mock.calls.length === 0; tick++) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      });
+      expect(verifyBodies[0]).toContain("ts-pd-token-1");
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        generateBtn?.click();
+        for (let tick = 0; tick < 15 && verifyBodies.length < 2; tick++) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      });
+      expect(verifyBodies[1]).toContain("ts-pd-token-2");
+    } finally {
+      delete window.turnstile;
+      globalThis.fetch = origFetch;
+      process.env = prevEnv;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
   });
 });

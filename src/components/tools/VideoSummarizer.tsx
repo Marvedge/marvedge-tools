@@ -56,7 +56,7 @@ import {
   type VideoSummaryResult,
 } from "@/lib/ai/video-summarizer";
 import { loadSample } from "@/lib/samples";
-import { AiStatusBanner, TurnstileWidget, formatGatewayError } from "./AiGatewayUi";
+import { AiStatusBanner, TurnstileWidget, formatGatewayError, isTurnstileMisconfigured } from "./AiGatewayUi";
 import { CopyBtn, DownloadBtn, Dropzone, ErrorNote, Field, Panel, download, inputCls } from "./ui";
 
 type InputTab = "transcript" | "media";
@@ -158,6 +158,7 @@ export function VideoSummarizer() {
   // Gateway & Turnstile status
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
   const [botToken, setBotToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   const reqSeqRef = useRef(0);
   const inFlightRef = useRef(false);
@@ -268,8 +269,16 @@ export function VideoSummarizer() {
     file: File,
     opts?: { skipExtraction?: boolean; seq?: number },
   ): Promise<string | null> => {
+    if (isTurnstileMisconfigured(gatewayStatus)) {
+      setErr(
+        "Bot verification is required by the server, but no public Turnstile site key is configured.",
+      );
+      return null;
+    }
+
     const seq = opts?.seq ?? ++reqSeqRef.current;
     inFlightRef.current = true;
+    let transcribeAttempted = false;
     setErr(null);
     setExtractionStatus(null);
     setTranscriptionNotice(null);
@@ -363,6 +372,7 @@ export function VideoSummarizer() {
       const b64 = await fileToBase64(fileForUpload);
       if (seq !== reqSeqRef.current) return null;
 
+      transcribeAttempted = true;
       const res = await runTranscribe({
         data: {
           audio: b64,
@@ -409,6 +419,10 @@ export function VideoSummarizer() {
       return null;
     } finally {
       if (seq === reqSeqRef.current) {
+        if (transcribeAttempted && gatewayStatus?.botProtectionRequired) {
+          setBotToken("");
+          setTurnstileResetKey((k) => k + 1);
+        }
         inFlightRef.current = false;
         setInspectingMedia(false);
         setExtractingMedia(false);
@@ -447,6 +461,13 @@ export function VideoSummarizer() {
     sourceText: string,
     resumeState?: ChunkExecutionState,
   ) => {
+    if (isTurnstileMisconfigured(gatewayStatus)) {
+      setErr(
+        "Bot verification is required by the server, but no public Turnstile site key is configured.",
+      );
+      return;
+    }
+
     const validated = validateTranscriptInput(sourceText);
     if (!validated.ok) {
       setErr(validated.error);
@@ -477,8 +498,7 @@ export function VideoSummarizer() {
           data: {
             tool: "video-summarizer",
             input: promptInput,
-            temperature: 0.2,
-            maxTokens: 2500,
+            stage: "single",
             ...(botToken ? { botToken } : {}),
           },
         });
@@ -550,8 +570,7 @@ export function VideoSummarizer() {
           data: {
             tool: "video-summarizer",
             input: chunkPrompt,
-            temperature: 0.2,
-            maxTokens: 1600,
+            stage: "chunk",
             ...(botToken ? { botToken } : {}),
           },
         });
@@ -615,8 +634,7 @@ export function VideoSummarizer() {
         data: {
           tool: "video-summarizer",
           input: reducePrompt,
-          temperature: 0.2,
-          maxTokens: 2800,
+          stage: "reduce",
           ...(botToken ? { botToken } : {}),
         },
       });
@@ -666,6 +684,10 @@ export function VideoSummarizer() {
       }
     } finally {
       if (seq === reqSeqRef.current) {
+        if (gatewayStatus?.botProtectionRequired) {
+          setBotToken("");
+          setTurnstileResetKey((k) => k + 1);
+        }
         inFlightRef.current = false;
         setBusy(false);
         setProgressText(null);
@@ -746,8 +768,13 @@ export function VideoSummarizer() {
 
       <AiStatusBanner status={gatewayStatus} />
 
-      {gatewayStatus?.botProtectionRequired && gatewayStatus.turnstileSiteKey && (
-        <TurnstileWidget siteKey={gatewayStatus.turnstileSiteKey} onToken={setBotToken} />
+      {gatewayStatus?.botProtectionRequired && (
+        <TurnstileWidget
+          required={gatewayStatus.botProtectionRequired}
+          siteKey={gatewayStatus.turnstileSiteKey}
+          onToken={setBotToken}
+          resetKey={turnstileResetKey}
+        />
       )}
 
       {/* Primary Workflow Switcher (Transcript first; Media Upload second) */}

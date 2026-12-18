@@ -10,7 +10,24 @@ import {
 import { hashPassword } from "@/lib/links/password";
 import { generateCreatorToken } from "@/lib/links/token";
 
-function toPrismaLinkRow(row: any) {
+type MockLinkRowInput = Record<string, unknown> & {
+  passwordHash?: string | null;
+  password_hash?: string | null;
+  expiresAt?: string | Date | null;
+  expires_at?: string | Date | null;
+  targetHost?: string | null;
+  target_host?: string | null;
+  creatorTokenHash?: string | null;
+  creator_token_hash?: string | null;
+  createdAt?: string | Date;
+  created_at?: string | Date;
+  updatedAt?: string | Date;
+  updated_at?: string | Date;
+  lastClickedAt?: string | Date | null;
+  last_clicked_at?: string | Date | null;
+};
+
+function toPrismaLinkRow(row: MockLinkRowInput | null | undefined) {
   if (!row) return null;
   return {
     ...row,

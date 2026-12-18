@@ -7,7 +7,11 @@ import {
   runRetentionCleanupService,
   sanitizeLogString,
 } from "@/lib/links/audit-log.server";
-import { GET as auditCleanupGet, PUT as auditCleanupPut } from "../../app/api/cron/audit-cleanup/route";
+import {
+  GET as auditCleanupGet,
+  handleAuditCleanup,
+  PUT as auditCleanupPut,
+} from "../../app/api/cron/audit-cleanup/route";
 
 describe("audit-log: redaction, log injection, IP hashing, and retention", () => {
   afterEach(() => {
@@ -141,5 +145,67 @@ describe("audit-log: redaction, log injection, IP hashing, and retention", () =>
     });
     expect(insertedAudit).toHaveLength(1);
     expect(insertedAudit[0].eventType).toBe("retention.cleanup");
+  });
+
+  it("surfaces partial AI retention failures with HTTP 500 without leaking secrets or halting link cleanup", async () => {
+    const req = new Request("https://marvedge.com/api/cron/audit-cleanup", {
+      headers: { Authorization: "Bearer cron-secret-test" },
+    });
+
+    const healthyRes = await handleAuditCleanup(req, {
+      cronSecret: "cron-secret-test",
+      runLinkCleanup: async () => ({
+        ok: true,
+        rateLimitsDeleted: 5,
+        reportsPurged: 1,
+        syncRunsPurged: 0,
+        retentionDays: 90,
+      }),
+      runAiCleanup: async () => ({
+        ok: true,
+        retentionDays: 90,
+        usageLogsDeleted: 3,
+        settlementsDeleted: 2,
+        stalePastDayBudgetsReleased: 0,
+        stalePastDayMicrousdReleased: 0,
+        activeDayPotentialStaleCount: 0,
+        errors: [],
+      }),
+    });
+    expect(healthyRes.status).toBe(200);
+    expect(((await healthyRes.json()) as { ok: boolean }).ok).toBe(true);
+
+    const partialFailRes = await handleAuditCleanup(req, {
+      cronSecret: "cron-secret-test",
+      runLinkCleanup: async () => ({
+        ok: true,
+        rateLimitsDeleted: 12,
+        reportsPurged: 0,
+        syncRunsPurged: 0,
+        retentionDays: 90,
+      }),
+      runAiCleanup: async () => ({
+        ok: false,
+        retentionDays: 90,
+        usageLogsDeleted: 0,
+        settlementsDeleted: 4,
+        stalePastDayBudgetsReleased: 0,
+        stalePastDayMicrousdReleased: 0,
+        activeDayPotentialStaleCount: 0,
+        errors: ["ai_usage_logs_cleanup"],
+      }),
+    });
+    expect(partialFailRes.status).toBe(500);
+    expect(partialFailRes.headers.get("Cache-Control")).toBe("no-store");
+    const body = (await partialFailRes.json()) as {
+      ok: boolean;
+      rateLimitsDeleted: number;
+      aiRetention: { ok: boolean; errors: string[]; settlementsDeleted: number };
+    };
+    expect(body.ok).toBe(false);
+    expect(body.rateLimitsDeleted).toBe(12);
+    expect(body.aiRetention.ok).toBe(false);
+    expect(body.aiRetention.errors).toEqual(["ai_usage_logs_cleanup"]);
+    expect(body.aiRetention.settlementsDeleted).toBe(4);
   });
 });

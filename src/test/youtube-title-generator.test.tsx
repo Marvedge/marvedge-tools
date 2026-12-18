@@ -447,4 +447,112 @@ Stale description that should be ignored safely.`),
       /Could not copy title to clipboard/i,
     );
   });
+
+  it("refreshes Turnstile tokens after failure and success, skips reset on validation failure, and surfaces site-key mismatch", async () => {
+    const validOutput = `---TITLES---
+1. Clean Turnstile Retry Title One
+2. Clean Turnstile Retry Title Two
+3. Clean Turnstile Retry Title Three
+---DESCRIPTION---
+Clean description confirming Turnstile retry and consecutive submission token rotation.`;
+
+    // 1. Site-key mismatch blocks submission before invoking runAiTool
+    mockCheckAiStatus.mockResolvedValueOnce({
+      ...DEFAULT_STATUS,
+      botProtectionRequired: true,
+    });
+    await renderComponent();
+    expect(container.textContent).toContain("Human Verification Unavailable");
+
+    await act(async () => {
+      setNativeValue(getTopicTextarea(), "Testing Turnstile misconfiguration check");
+    });
+    await act(async () => {
+      getGenerateButton().click();
+    });
+    expect(container.textContent).toContain("Human Verification Misconfigured");
+    expect(container.textContent).toContain("no public Turnstile site key is configured");
+    expect(mockRunAiTool).not.toHaveBeenCalled();
+
+    // Re-mount cleanly with valid Turnstile site key
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+
+    let renderOpts: { callback: (tok: string) => void } | null = null;
+    let issuedCount = 0;
+    const resetSpy = vi.fn(() => {
+      issuedCount += 1;
+      renderOpts?.callback(`ts-yt-token-${issuedCount}`);
+    });
+    window.turnstile = {
+      render: (_el, opts) => {
+        renderOpts = opts;
+        issuedCount = 1;
+        opts.callback("ts-yt-token-1");
+        return "widget-yt-1";
+      },
+      reset: resetSpy,
+      remove: vi.fn(),
+    };
+    mockCheckAiStatus.mockResolvedValue({
+      ...DEFAULT_STATUS,
+      botProtectionRequired: true,
+      turnstileSiteKey: "site-yt-test",
+    });
+
+    try {
+      await renderComponent();
+
+      // 2. Client validation failure before request must NOT consume/reset token
+      await act(async () => {
+        setNativeValue(getTopicTextarea(), "");
+      });
+      await act(async () => {
+        getGenerateButton().click();
+      });
+      expect(resetSpy).not.toHaveBeenCalled();
+      expect(mockRunAiTool).not.toHaveBeenCalled();
+
+      // 3. Failed gateway response resets consumed token so retry gets fresh token
+      mockRunAiTool.mockResolvedValueOnce({
+        ok: false,
+        error: {
+          code: "bot_blocked",
+          message: "Bot verification failed. Please retry.",
+          status: 403,
+          requestId: "req-yt-err-1",
+        },
+      });
+      await act(async () => {
+        setNativeValue(getTopicTextarea(), "Building resilient AI forms in Next.js");
+      });
+      await act(async () => {
+        getGenerateButton().click();
+      });
+      expect(mockRunAiTool.mock.calls[0]?.[0]?.data.botToken).toBe("ts-yt-token-1");
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(resetSpy).toHaveBeenCalledWith("widget-yt-1");
+
+      // 4. Retry succeeds with refreshed token ts-yt-token-2 and rotates again afterward
+      mockRunAiTool.mockResolvedValueOnce(makeSuccessResponse(validOutput));
+      await act(async () => {
+        getGenerateButton().click();
+      });
+      expect(mockRunAiTool.mock.calls[1]?.[0]?.data.botToken).toBe("ts-yt-token-2");
+      expect(resetSpy).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toContain("Clean Turnstile Retry Title One");
+
+      // 5. Repeat submit after success sends ts-yt-token-3 instead of stale ts-yt-token-2
+      mockRunAiTool.mockResolvedValueOnce(makeSuccessResponse(validOutput));
+      await act(async () => {
+        getGenerateButton().click();
+      });
+      expect(mockRunAiTool.mock.calls[2]?.[0]?.data.botToken).toBe("ts-yt-token-3");
+      expect(resetSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      delete window.turnstile;
+    }
+  });
 });

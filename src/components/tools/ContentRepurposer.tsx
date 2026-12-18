@@ -37,7 +37,7 @@ import {
   type RepurposedChannels,
   type RepurposerChannel,
 } from "@/lib/ai/repurposer";
-import { AiStatusBanner, TurnstileWidget, formatGatewayError } from "./AiGatewayUi";
+import { AiStatusBanner, TurnstileWidget, formatGatewayError, isTurnstileMisconfigured } from "./AiGatewayUi";
 import {
   Btn,
   CopyBtn,
@@ -210,6 +210,7 @@ export function ContentRepurposer() {
   const [activeTextChannel, setActiveTextChannel] = useState<RepurposerChannel>("linkedin");
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
   const [botToken, setBotToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [isMockResult, setIsMockResult] = useState(false);
 
   // Video repurposer state
@@ -256,6 +257,13 @@ export function ContentRepurposer() {
   };
 
   const handleRepurposeText = async () => {
+    if (isTurnstileMisconfigured(gatewayStatus)) {
+      setErrText(
+        "Bot verification is required by the server, but no public Turnstile site key is configured.",
+      );
+      return;
+    }
+
     const validated = validateRepurposerSource(sourceText);
     if (!validated.ok) {
       setErrText(validated.error);
@@ -266,6 +274,7 @@ export function ContentRepurposer() {
     setBusyText(true);
     setErrText(null);
     setGenerationIssues([]);
+    let requestAttempted = false;
 
     try {
       const input = buildRepurposerPromptInput({
@@ -273,6 +282,7 @@ export function ContentRepurposer() {
         source: validated.source,
       });
 
+      requestAttempted = true;
       const res = await runAiTool({
         data: {
           tool: "content-repurposer",
@@ -340,6 +350,10 @@ export function ContentRepurposer() {
       }
     } finally {
       if (seq === reqSeqRef.current) {
+        if (requestAttempted && gatewayStatus?.botProtectionRequired) {
+          setBotToken("");
+          setTurnstileResetKey((k) => k + 1);
+        }
         setBusyText(false);
       }
     }
@@ -550,10 +564,12 @@ export function ContentRepurposer() {
                 </select>
               </Field>
 
-              {gatewayStatus?.botProtectionRequired && gatewayStatus.turnstileSiteKey && (
+              {gatewayStatus?.botProtectionRequired && (
                 <TurnstileWidget
+                  required={gatewayStatus.botProtectionRequired}
                   siteKey={gatewayStatus.turnstileSiteKey}
                   onToken={setBotToken}
+                  resetKey={turnstileResetKey}
                 />
               )}
 

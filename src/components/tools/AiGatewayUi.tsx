@@ -30,11 +30,18 @@ export function formatGatewayError(error: AiErrorPayload): string {
   return error.message;
 }
 
+export function isTurnstileMisconfigured(status: GatewayStatus | null): boolean {
+  return Boolean(
+    status && (status.botProtectionMisconfigured || (status.botProtectionRequired && !status.turnstileSiteKey)),
+  );
+}
+
 export function AiStatusBanner({ status }: { status: GatewayStatus | null }) {
   if (!status) return null;
 
-  if (status.mode === "mock") {
-    return (
+  const turnstileMisconfigured = isTurnstileMisconfigured(status);
+  const statusBanner =
+    status.mode === "mock" ? (
       <div className="flex items-start gap-3 rounded-2xl border border-[#7895B2]/40 bg-[#FAF7F0] p-4 text-xs text-[#1F2937]">
         <FlaskConical className="h-4 w-4 text-[#537190] shrink-0 mt-0.5" />
         <div>
@@ -42,11 +49,7 @@ export function AiStatusBanner({ status }: { status: GatewayStatus | null }) {
           Running through the server AI Gateway in deterministic mock mode with zero external AI charges. Validation, rate limits, and usage logging remain active.
         </div>
       </div>
-    );
-  }
-
-  if (!status.configured) {
-    return (
+    ) : !status.configured ? (
       <div className="flex items-start gap-3 rounded-2xl border border-[#7895B2]/30 bg-[#7895B2]/10 p-4 text-xs text-[#1F2937]">
         <AlertCircle className="h-4 w-4 text-[#7895B2] shrink-0 mt-0.5" />
         <div>
@@ -58,10 +61,41 @@ export function AiStatusBanner({ status }: { status: GatewayStatus | null }) {
           <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">AI_MOCK_MODE=true</code> for local preview.
         </div>
       </div>
+    ) : null;
+
+  const mismatchBanner = turnstileMisconfigured ? (
+    <div
+      role="alert"
+      className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950"
+    >
+      <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+      <div>
+        <span className="font-bold">Human Verification Misconfigured: </span>
+        Turnstile verification is required by the server, but no public site key (
+        <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY
+        </code>{" "}
+        or{" "}
+        <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">
+          TURNSTILE_SITE_KEY
+        </code>
+        ) is configured.
+      </div>
+    </div>
+  ) : null;
+
+  if (!statusBanner && !mismatchBanner) return null;
+
+  if (statusBanner && mismatchBanner) {
+    return (
+      <div className="space-y-2.5">
+        {statusBanner}
+        {mismatchBanner}
+      </div>
     );
   }
 
-  return null;
+  return statusBanner ?? mismatchBanner;
 }
 
 /**
@@ -70,12 +104,21 @@ export function AiStatusBanner({ status }: { status: GatewayStatus | null }) {
 export function TurnstileWidget({
   siteKey,
   onToken,
+  resetKey = 0,
+  required = false,
 }: {
   siteKey?: string;
   onToken: (token: string) => void;
+  resetKey?: number;
+  required?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const widgetIdRef = useRef<string | null>(null);
+  const onTokenRef = useRef(onToken);
+
+  useEffect(() => {
+    onTokenRef.current = onToken;
+  }, [onToken]);
 
   useEffect(() => {
     if (!siteKey || !containerRef.current) return;
@@ -89,9 +132,9 @@ export function TurnstileWidget({
       }
       widgetIdRef.current = window.turnstile.render(containerRef.current, {
         sitekey: siteKey,
-        callback: (token) => onToken(token),
-        "expired-callback": () => onToken(""),
-        "error-callback": () => onToken(""),
+        callback: (token) => onTokenRef.current(token),
+        "expired-callback": () => onTokenRef.current(""),
+        "error-callback": () => onTokenRef.current(""),
       });
     };
 
@@ -114,6 +157,7 @@ export function TurnstileWidget({
         script?.removeEventListener("load", mountWidget);
         if (widgetIdRef.current && window.turnstile) {
           window.turnstile.remove(widgetIdRef.current);
+          widgetIdRef.current = null;
         }
       };
     }
@@ -122,11 +166,40 @@ export function TurnstileWidget({
       cancelled = true;
       if (widgetIdRef.current && window.turnstile) {
         window.turnstile.remove(widgetIdRef.current);
+        widgetIdRef.current = null;
       }
     };
-  }, [siteKey, onToken]);
+  }, [siteKey]);
 
-  if (!siteKey) return null;
+  useEffect(() => {
+    if (resetKey <= 0) return;
+    onTokenRef.current("");
+    if (widgetIdRef.current && typeof window !== "undefined" && window.turnstile?.reset) {
+      try {
+        window.turnstile.reset(widgetIdRef.current);
+      } catch {
+        // Ignore if Turnstile widget is not yet loaded or mounted
+      }
+    }
+  }, [resetKey]);
+
+  if (!siteKey) {
+    if (!required) return null;
+    return (
+      <div
+        role="alert"
+        className="rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"
+      >
+        <div className="flex items-center gap-1.5 font-semibold">
+          <AlertCircle className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+          <span>Human Verification Unavailable</span>
+        </div>
+        <p className="mt-1 text-[11px] text-amber-900">
+          Turnstile verification is required by the server, but no public site key is configured.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-3">
