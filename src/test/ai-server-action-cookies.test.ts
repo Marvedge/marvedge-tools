@@ -252,6 +252,7 @@ describe("AI Server Actions Visitor Cookie Persistence (Issue #72)", () => {
     });
 
     it("runSpeech() persists _mrv_ai_vis and reuses it on repeated calls", async () => {
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
       const res1 = await runSpeech({
         data: {
           text: "Welcome to Marvedge AI speech tools.",
