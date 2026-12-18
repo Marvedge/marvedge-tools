@@ -19,6 +19,11 @@
 
 import { randomUUID } from "node:crypto";
 import {
+  AI_VISITOR_COOKIE_NAME,
+  parseIssuedVisitorCookieHeader,
+  verifyVisitorCookieValue,
+} from "./ai/identity.server";
+import {
   executeAiSpeech,
   executeAiText,
   executeAiTranscription,
@@ -42,6 +47,27 @@ import {
   type ProductDescriptionVariant,
 } from "./ai/product-description";
 
+async function persistIssuedVisitorCookie(
+  issuedCookieHeader?: string,
+): Promise<void> {
+  const parsed = parseIssuedVisitorCookieHeader(issuedCookieHeader);
+  if (!parsed) return;
+
+  try {
+    const { cookies } = await import("next/headers");
+    const cookieStore = await cookies();
+    const existing = cookieStore.get?.(AI_VISITOR_COOKIE_NAME)?.value;
+    if (
+      existing &&
+      (existing === parsed.value || verifyVisitorCookieValue(existing) !== null)
+    ) {
+      return;
+    }
+    cookieStore.set?.(parsed.name, parsed.value, parsed.options);
+  } catch {
+    // Ignore outside Next.js Server Action / request context (e.g., unit tests)
+  }
+}
 const DISALLOWED_PUBLIC_TEXT_FIELDS = [
   "systemPrompt",
   "temperature",
@@ -57,7 +83,10 @@ const VIDEO_SUMMARIZER_STAGE_PRESETS = {
 export type VideoSummarizerStage = keyof typeof VIDEO_SUMMARIZER_STAGE_PRESETS;
 
 export async function checkAiStatus(): Promise<GatewayStatus> {
-  const { status } = await getAiGatewayStatus({ issueVisitorCookie: true });
+  const { status, issuedCookieHeader } = await getAiGatewayStatus({
+    issueVisitorCookie: true,
+  });
+  await persistIssuedVisitorCookie(issuedCookieHeader);
   return status;
 }
 
@@ -120,8 +149,11 @@ export async function runAiTool(payload: {
     ...(stagePreset ?? {}),
   };
 
-  const { response } = await executeAiText(sanitizedInput);
-  return response;
+  
+const { response, issuedCookieHeader } = await executeAiText(sanitizedInput);
+await persistIssuedVisitorCookie(issuedCookieHeader);
+return response;
+
 }
 
 export async function runTranscribe({
@@ -135,7 +167,8 @@ export async function runTranscribe({
     honeypot?: string;
   };
 }): Promise<AiGatewayResult<AiTranscriptionResult>> {
-  const { response } = await executeAiTranscription(data);
+  const { response, issuedCookieHeader } = await executeAiTranscription(data);
+  await persistIssuedVisitorCookie(issuedCookieHeader);
   return response;
 }
 
@@ -150,7 +183,8 @@ export async function runSpeech({
     honeypot?: string;
   };
 }): Promise<AiGatewayResult<{ audioBase64: string; mimeType: string }>> {
-  const { response } = await executeAiSpeech(data);
+  const { response, issuedCookieHeader } = await executeAiSpeech(data);
+  await persistIssuedVisitorCookie(issuedCookieHeader);
   return response;
 }
 

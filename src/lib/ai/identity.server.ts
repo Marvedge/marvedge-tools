@@ -110,6 +110,83 @@ export function verifyVisitorCookieValue(cookieVal: string | undefined | null): 
   };
 }
 
+export interface ParsedVisitorCookie {
+  name: string;
+  value: string;
+  options: {
+    path: string;
+    maxAge: number;
+    httpOnly: boolean;
+    secure: boolean;
+    sameSite: "lax" | "strict" | "none";
+  };
+}
+
+/**
+ * Parse an RFC 6265 Set-Cookie header produced by issueVisitorCookie() into a
+ * structured name/value/options object for Next.js ResponseCookies.set().
+ */
+export function parseIssuedVisitorCookieHeader(
+  setCookieHeader: string | undefined | null,
+): ParsedVisitorCookie | null {
+  if (!setCookieHeader || typeof setCookieHeader !== "string") return null;
+
+  const parts = setCookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+
+  const firstPart = parts[0]!;
+  const eqIdx = firstPart.indexOf("=");
+  if (eqIdx <= 0) return null;
+
+  const name = firstPart.slice(0, eqIdx).trim();
+  const value = firstPart.slice(eqIdx + 1).trim();
+  if (name !== AI_VISITOR_COOKIE_NAME || !value || /[\s;]/.test(value)) {
+    return null;
+  }
+
+  let path = "/";
+  let maxAge = AI_VISITOR_COOKIE_MAX_AGE_SECONDS;
+  let hasSecureAttr = false;
+  let sameSite: "lax" | "strict" | "none" = "lax";
+
+  for (const attr of parts.slice(1)) {
+    const attrEq = attr.indexOf("=");
+    const rawKey = (attrEq === -1 ? attr : attr.slice(0, attrEq)).trim().toLowerCase();
+    const rawVal = attrEq === -1 ? "" : attr.slice(attrEq + 1).trim();
+
+    if (rawKey === "path" && rawVal.startsWith("/")) {
+      path = rawVal;
+    } else if (rawKey === "max-age" && /^\d+$/.test(rawVal)) {
+      const parsedMaxAge = Number.parseInt(rawVal, 10);
+      if (Number.isSafeInteger(parsedMaxAge) && parsedMaxAge >= 0) {
+        maxAge = parsedMaxAge;
+      }
+    } else if (rawKey === "secure") {
+      hasSecureAttr = true;
+    } else if (rawKey === "samesite") {
+      const normalized = rawVal.toLowerCase();
+      if (normalized === "lax" || normalized === "strict" || normalized === "none") {
+        sameSite = normalized;
+      }
+    }
+  }
+
+  return {
+    name,
+    value,
+    options: {
+      path,
+      maxAge,
+      httpOnly: true,
+      secure: hasSecureAttr || process.env["NODE_ENV"] === "production",
+      sameSite,
+    },
+  };
+}
+
 export function parseVisitorCookieFromHeader(cookieHeader: string | null): {
   visitorId: string;
   visitorHash: string;
@@ -142,12 +219,18 @@ export async function resolveAiRequestIdentity(opts?: {
   if (!req) {
     try {
       const nextHeaders = await import("next/headers");
-      const incoming = await nextHeaders.headers();
-      const protocol = incoming.get("x-forwarded-proto") ?? "https";
-      const host = incoming.get("x-forwarded-host") ?? incoming.get("host") ?? "localhost";
-      req = new Request(`${protocol}://${host}/`, {
-        headers: new Headers(incoming),
-      });
+      try {
+        const incoming = await nextHeaders.headers();
+        const rawProto = incoming.get("x-forwarded-proto") ?? "https";
+        const protocol = rawProto.split(",")[0]?.trim() || "https";
+        const rawHost = incoming.get("x-forwarded-host") ?? incoming.get("host") ?? "localhost";
+        const host = rawHost.split(",")[0]?.trim() || "localhost";
+        req = new Request(`${protocol}://${host}/`, {
+          headers: new Headers(incoming),
+        });
+      } catch {
+        req = undefined;
+      }
 
       const cookieStore = await nextHeaders.cookies();
       cookieVal = cookieStore.get(AI_VISITOR_COOKIE_NAME)?.value;
