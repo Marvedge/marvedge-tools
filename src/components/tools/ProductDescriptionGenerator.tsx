@@ -3,20 +3,12 @@
 import { useState, useRef, useEffect } from "react";
 import {
   Sparkles,
-  Upload,
-  Image as ImageIcon,
   X,
   Copy,
   Check,
   ChevronDown,
-  Globe,
   CheckCircle2,
-  FileText,
   RotateCcw,
-  Sliders,
-  Package,
-  Layers,
-  ArrowRight,
   Download,
 } from "lucide-react";
 const photoUrl = "/samples/photo.jpg";
@@ -383,6 +375,7 @@ export function ProductDescriptionGenerator() {
                 {imageFile ? (
                   <div className="flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3 text-left">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- local FileReader data URL preview */}
                       <img
                         src={imageFile.dataUrl}
                         alt="Product preview"

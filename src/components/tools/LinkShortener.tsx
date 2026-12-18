@@ -57,18 +57,25 @@ export function LinkShortener() {
   const { links, addLink, removeLink, updateStoredLink } = useCreatorLinks();
 
   useEffect(() => {
-    if (!out || !on.qr) {
-      setQr("");
-      return;
-    }
+    if (!out || !on.qr) return;
+    let cancelled = false;
     QRCode.toDataURL(out.link, {
       width: 320,
       margin: 1,
       color: { dark: "#000000", light: "#FFFFFF" },
     })
-      .then(setQr)
-      .catch(() => setQr(""));
+      .then((dataUrl) => {
+        if (!cancelled) setQr(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setQr("");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [out, on.qr]);
+
+  const displayedQr = out && on.qr ? qr : "";
 
   const paste = async () => {
     try {
@@ -278,15 +285,15 @@ export function LinkShortener() {
             </div>
             <p className="mt-1.5 text-sm tabular-nums text-[#4A4740]">{out.note}</p>
           </div>
-          {qr && (
+          {displayedQr && (
             <a
-              href={qr}
+              href={displayedQr}
               download="qr-code.png"
               title="Download QR code"
               className="shrink-0 rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-3 text-center transition-colors hover:border-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={qr} alt={`QR code for ${out.link}`} width={112} height={112} className="h-28 w-28 rounded-lg" />
+              <img src={displayedQr} alt={`QR code for ${out.link}`} width={112} height={112} className="h-28 w-28 rounded-lg" />
               <span className="mt-1.5 block text-[11px] font-semibold text-[#4A4740]">
                 Download PNG
               </span>

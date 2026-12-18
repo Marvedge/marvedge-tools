@@ -282,7 +282,7 @@ export interface UrlReputationProvider {
 }
 
 export const noopReputationProvider: UrlReputationProvider = {
-  async check(_url: string): Promise<{ safe: boolean; reason?: string }> {
+  async check(): Promise<{ safe: boolean; reason?: string }> {
     return { safe: true };
   },
 };

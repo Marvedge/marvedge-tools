@@ -83,7 +83,6 @@ async function trySetResponseHeader(
 
 function isSafeRedirectUrl(url: string): boolean {
   if (typeof url !== "string" || url.length === 0 || url.length > 2048) return false;
-  // eslint-disable-next-line no-control-regex
   if (/[\x00-\x20\x7F]/.test(url)) return false;
   try {
     const parsed = new URL(url);

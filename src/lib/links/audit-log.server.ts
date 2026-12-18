@@ -37,7 +37,6 @@ function isSensitiveKey(key: string): boolean {
  */
 export function sanitizeLogString(input: string): string {
   // 1. Strip CR/LF/control chars
-  // eslint-disable-next-line no-control-regex
   let cleaned = input.replace(/[\x00-\x1F\x7F]+/g, " ").trim();
 
   // 2. Redact Bearer tokens
