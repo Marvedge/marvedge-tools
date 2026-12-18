@@ -61,9 +61,20 @@ export async function checkAiStatus(): Promise<GatewayStatus> {
   return status;
 }
 
-export async function runAiTool({
-  data,
-}: {
+function serverActionValidationError(
+  message: string,
+  requestId = randomUUID(),
+): AiGatewayResult<never> {
+  return {
+    ok: false,
+    error: toAiErrorPayload(
+      new AiGatewayError("validation_error", message),
+      requestId,
+    ),
+  };
+}
+
+export async function runAiTool(payload: {
   data: {
     tool: string;
     input: string;
@@ -73,31 +84,20 @@ export async function runAiTool({
   };
 }): Promise<AiGatewayResult<{ text: string }>> {
   const requestId = randomUUID();
-  if (!data || typeof data !== "object" || Array.isArray(data)) {
-    return {
-      ok: false,
-      error: toAiErrorPayload(
-        new AiGatewayError("validation_error", "AI tool payload must be a JSON object."),
-        requestId,
-      ),
-    };
+  const rawData = payload?.data as unknown;
+  if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) {
+    return serverActionValidationError("AI tool payload must be a JSON object.", requestId);
   }
 
-  const rawRecord = data as Record<string, unknown>;
+  const rawRecord = rawData as Record<string, unknown>;
   const disallowedFields = DISALLOWED_PUBLIC_TEXT_FIELDS.filter((field) =>
     Object.prototype.hasOwnProperty.call(rawRecord, field),
   );
   if (disallowedFields.length > 0) {
-    return {
-      ok: false,
-      error: toAiErrorPayload(
-        new AiGatewayError(
-          "validation_error",
-          `Client-supplied text parameters are not allowed: ${disallowedFields.join(", ")}.`,
-        ),
-        requestId,
-      ),
-    };
+    return serverActionValidationError(
+      `Client-supplied text parameters are not allowed: ${disallowedFields.join(", ")}.`,
+      requestId,
+    );
   }
 
   let stagePreset: { temperature: number; maxTokens: number } | undefined;
@@ -107,13 +107,7 @@ export async function runAiTool({
       typeof rawRecord.stage !== "string" ||
       !Object.prototype.hasOwnProperty.call(VIDEO_SUMMARIZER_STAGE_PRESETS, rawRecord.stage)
     ) {
-      return {
-        ok: false,
-        error: toAiErrorPayload(
-          new AiGatewayError("validation_error", "Invalid AI tool stage preset."),
-          requestId,
-        ),
-      };
+      return serverActionValidationError("Invalid AI tool stage preset.", requestId);
     }
     stagePreset = VIDEO_SUMMARIZER_STAGE_PRESETS[rawRecord.stage as VideoSummarizerStage];
   }
