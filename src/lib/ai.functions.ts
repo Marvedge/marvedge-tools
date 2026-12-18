@@ -295,3 +295,45 @@ export async function generateProductDescription({
   }
   return res.data;
 }
+
+export type SafeAiActionResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string };
+
+export async function generateDemoScriptSafe({
+  data,
+}: {
+  data: DemoScriptInput;
+}): Promise<SafeAiActionResult<ParsedDemoScript & { raw: string }>> {
+  try {
+    const result = await generateDemoScript({ data });
+    return { ok: true, data: result };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to generate demo script. Please try again.",
+    };
+  }
+}
+
+export async function generateProductDescriptionSafe({
+  data,
+}: {
+  data: ProductDescriptionInput;
+}): Promise<SafeAiActionResult<{ variants: ProductDescriptionVariant[]; raw: string }>> {
+  try {
+    const result = await generateProductDescription({ data });
+    return { ok: true, data: result };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to generate product description. Please check your AI configuration.",
+    };
+  }
+}
