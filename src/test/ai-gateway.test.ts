@@ -28,6 +28,7 @@ import {
   executeAiSpeech,
   executeAiText,
   executeAiTranscription,
+  executeAiVision,
   getAiGatewayStatus,
   getOperationTimeoutMs,
 } from "@/lib/ai/gateway.server";
@@ -1719,6 +1720,68 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       expect(sql).toContain("FOR UPDATE");
       expect(sql).toContain("ON CONFLICT (request_id) DO NOTHING");
       expect(sql).toContain("ON CONFLICT (key, window_start)");
+    });
+
+    it("adds non-destructive vision migration updating ai_usage_logs_operation_check while preserving existing operations", async () => {
+      const initialSql = readFileSync(
+        resolve(process.cwd(), "prisma/migrations/202612070001_init_neon_postgres/migration.sql"),
+        "utf8",
+      );
+      // Historical initial migration remains untouched
+      expect(initialSql).toContain("operation text NOT NULL CHECK (operation IN ('text', 'transcription', 'speech'))");
+
+      const visionMigrationPath = resolve(
+        process.cwd(),
+        "prisma/migrations/202612190001_add_ai_usage_logs_vision_operation/migration.sql",
+      );
+      const visionSql = readFileSync(visionMigrationPath, "utf8");
+      expect(visionSql).toContain("public.ai_usage_logs");
+      expect(visionSql).toContain("DROP CONSTRAINT");
+      expect(visionSql).toContain("ai_usage_logs_operation_check");
+      expect(visionSql).toContain("CHECK (operation IN ('text', 'transcription', 'speech', 'vision'))");
+      expect(visionSql).not.toMatch(/DROP TABLE|TRUNCATE|DELETE FROM/i);
+      expect(visionSql).not.toMatch(/TO service_role|FROM anon|FROM authenticated/i);
+
+      // Verify executeAiVision() and existing operations persist expected operation values to Postgres store
+      process.env["AI_MOCK_MODE"] = "true";
+      const createdLogs: Array<Record<string, unknown>> = [];
+      const mockPgDb = {
+        $queryRaw: vi.fn().mockResolvedValue([{ allowed: true, remaining: 10, retry_after: 0 }]),
+        aiUsageLog: {
+          create: vi.fn().mockImplementation(async (args: { data: Record<string, unknown> }) => {
+            createdLogs.push(args.data);
+            return args.data;
+          }),
+        },
+      };
+      const store = createPostgresAccountingStore(mockPgDb);
+      const issued = issueVisitorCookie();
+      const req = makeReq({
+        cookie: issued.setCookieHeader.split(";")[0]!,
+        "x-nf-client-connection-ip": "203.0.113.199",
+      });
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+      const visionRes = await executeAiVision(
+        {
+          tool: "screenshot-to-guide",
+          goal: "Document dashboard workflow",
+          format: "sop",
+          images: [{ data: pngBase64, mime: "image/png", name: "screen-1.png" }],
+        },
+        { req, store },
+      );
+      expect(visionRes.response.ok).toBe(true);
+
+      const textRes = await executeAiText(
+        { tool: "youtube-title-generator", input: "Database migration checks" },
+        { req, store },
+      );
+      expect(textRes.response.ok).toBe(true);
+
+      expect(createdLogs.map((l) => l.operation)).toEqual(["vision", "text"]);
+      expect(createdLogs[0]?.tool).toBe("screenshot-to-guide");
     });
 
     it("documents every AI Gateway process.env variable in .env.example and keeps .env.example trackable", () => {

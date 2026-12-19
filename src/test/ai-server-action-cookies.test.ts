@@ -10,6 +10,8 @@ import {
 import {
   checkAiStatus,
   runAiTool,
+  runDemoScriptTool,
+  runProductDescriptionTool,
   runSpeech,
   runTranscribe,
 } from "@/lib/ai.functions";
@@ -481,6 +483,81 @@ describe("AI Server Actions Visitor Cookie Persistence (Issue #72)", () => {
         expect(mockState.setCalls).toHaveLength(1);
         expect(mockState.jar.get(AI_VISITOR_COOKIE_NAME)?.value).toBe(fresh.cookieValue);
       }
+    });
+
+    it("runDemoScriptTool() and runProductDescriptionTool() (text & vision) persist _mrv_ai_vis without rotating valid cookies", async () => {
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+      // 1. Demo Script tool persists cookie when jar is empty and preserves valid cookie on repeat call
+      const demoRes1 = await runDemoScriptTool({
+        data: {
+          productName: "PulseDesk",
+          productDescription: "Unified triage workspace for product teams.",
+        },
+      });
+      expect(demoRes1.ok).toBe(true);
+      expect(mockState.setCalls).toHaveLength(1);
+      const demoCookie = mockState.jar.get(AI_VISITOR_COOKIE_NAME)?.value;
+      expect(verifyVisitorCookieValue(demoCookie)).not.toBeNull();
+
+      const demoRes2 = await runDemoScriptTool({
+        data: {
+          productName: "PulseDesk",
+          productDescription: "Second run keeping existing visitor cookie.",
+        },
+      });
+      expect(demoRes2.ok).toBe(true);
+      expect(mockState.setCalls).toHaveLength(1);
+      expect(mockState.jar.get(AI_VISITOR_COOKIE_NAME)?.value).toBe(demoCookie);
+
+      // 2. Product Description tool (text mode) persists cookie on fresh session
+      mockState.jar.clear();
+      mockState.setCalls = [];
+      const pdTextRes = await runProductDescriptionTool({
+        data: {
+          productNotes: "Insulated stainless steel travel mug with leakproof lid.",
+          tone: "Friendly",
+          length: "1 paragraph",
+          detailLevel: "concise",
+          variantCount: 2,
+        },
+      });
+      expect(pdTextRes.ok).toBe(true);
+      expect(mockState.setCalls).toHaveLength(1);
+      const pdCookie = mockState.jar.get(AI_VISITOR_COOKIE_NAME)?.value;
+      expect(verifyVisitorCookieValue(pdCookie)).not.toBeNull();
+
+      // 3. Product Description tool (vision mode with image) reuses existing cookie cleanly, and persists when fresh
+      const pdVisionRepeat = await runProductDescriptionTool({
+        data: {
+          productNotes: "Matte black ceramic mug from photo.",
+          tone: "Luxury",
+          length: "1 paragraph",
+          detailLevel: "concise",
+          variantCount: 1,
+          image: { data: pngBase64, mime: "image/png", name: "mug.png" },
+        },
+      });
+      expect(pdVisionRepeat.ok).toBe(true);
+      expect(mockState.setCalls).toHaveLength(1);
+      expect(mockState.jar.get(AI_VISITOR_COOKIE_NAME)?.value).toBe(pdCookie);
+
+      mockState.jar.clear();
+      mockState.setCalls = [];
+      const pdVisionFresh = await runProductDescriptionTool({
+        data: {
+          productNotes: "Ceramic pour-over kettle in product photo.",
+          tone: "Minimal",
+          length: "1 paragraph",
+          detailLevel: "concise",
+          variantCount: 1,
+          image: { data: pngBase64, mime: "image/png", name: "kettle.png" },
+        },
+      });
+      expect(pdVisionFresh.ok).toBe(true);
+      expect(mockState.setCalls).toHaveLength(1);
+      expect(verifyVisitorCookieValue(mockState.jar.get(AI_VISITOR_COOKIE_NAME)?.value)).not.toBeNull();
     });
   });
 });
