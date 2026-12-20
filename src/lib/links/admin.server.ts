@@ -58,31 +58,39 @@ export async function listReportsService(req: Request, deps?: AdminServiceDeps):
   try {
     const where = statusFilter ? { status: statusFilter } : {};
     const [rows, count] = await Promise.all([
-      db.linkReport.findMany({
+      db.abuseReport.findMany({
         where,
         orderBy: { createdAt: "desc" },
         skip: offset,
         take: limit,
       }),
-      db.linkReport.count({ where }),
+      db.abuseReport.count({ where }),
     ]);
 
     const data = (rows ?? []).map((r: {
       id: string;
-      code: string;
+      linkId: string;
       reason: string;
       details: string | null;
-      reporterHash: string;
+      reporterContact?: string | null;
+      reporterIpHash: string;
       status: string;
+      resolutionNote?: string | null;
       createdAt: Date | string;
+      resolvedAt?: Date | string | null;
     }) => ({
       id: r.id,
-      code: r.code,
+      code: r.linkId,
+      link_id: r.linkId,
       reason: r.reason,
       details: r.details,
-      reporter_hash: r.reporterHash,
+      reporter_contact: r.reporterContact ?? null,
+      reporter_hash: r.reporterIpHash,
+      reporter_ip_hash: r.reporterIpHash,
       status: r.status,
+      resolution_note: r.resolutionNote ?? null,
       created_at: toIsoOrNull(r.createdAt),
+      resolved_at: toIsoOrNull(r.resolvedAt),
     }));
 
     return jsonResponse({
@@ -131,11 +139,15 @@ export async function updateReportService(
 
   const { reportId, status } = parsed.data;
   const db = await getAdminDb(deps);
+  const now = deps?.now ? deps.now() : new Date();
 
   try {
-    await db.linkReport.update({
+    await db.abuseReport.update({
       where: { id: reportId },
-      data: { status },
+      data: {
+        status,
+        resolvedAt: now,
+      },
     });
   } catch {
     return jsonResponse(
@@ -220,8 +232,8 @@ export async function updateLinkStatusService(
         where: { code },
         data: { status: "active", updatedAt: now },
       });
-      await db.linkReport.updateMany({
-        where: { code, status: "open" },
+      await db.abuseReport.updateMany({
+        where: { linkId: code, status: "open" },
         data: { status: "reviewed" },
       });
     }
