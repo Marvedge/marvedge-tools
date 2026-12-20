@@ -194,12 +194,13 @@ describe("admin service: reports moderation", () => {
   const createMockDb = (initialReports: any[] = []) => {
     const reports = initialReports.map((r) => ({
       ...r,
-      reporterHash: r.reporterHash ?? r.reporter_hash ?? "hash",
+      linkId: r.linkId ?? r.code,
+      reporterIpHash: r.reporterIpHash ?? r.reporterHash ?? r.reporter_hash ?? "hash",
       createdAt: r.createdAt ?? r.created_at ?? new Date().toISOString(),
     }));
     const db = {
       _reports: reports,
-      linkReport: {
+      abuseReport: {
         findMany: async ({
           where,
           skip = 0,
@@ -378,7 +379,7 @@ describe("admin service: link status moderation & restore", () => {
           return data;
         },
       },
-      linkReport: {
+      abuseReport: {
         updateMany: async () => ({ count: 0 }),
       },
       $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
