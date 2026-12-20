@@ -161,7 +161,12 @@ export async function handlePublicReportPost(
 
   // 5. Reporter identity & rate limits (per-IP / per-session + per-link)
   const getIdentity = deps?.getIdentityFn ?? getReporterIdentity;
-  const identity = getIdentity(req);
+  let identity: ReporterIdentity;
+  try {
+    identity = getIdentity(req);
+  } catch {
+    return reportJson({ ok: false, error: "server_misconfigured" }, 500);
+  }
   if (identity.kind === "none") {
     return reportJson({ ok: false, error: "unverified_client" }, 403);
   }
