@@ -280,6 +280,102 @@ Bullets:
     }
   });
 
+  it("routes product-description-generator (with image) and demo-script-generator to Gemini API when AI_PROVIDER=gemini", async () => {
+    const prevEnv = { ...process.env };
+    const origFetch = globalThis.fetch;
+    delete process.env["AI_MOCK_MODE"];
+    delete process.env["AI_GATEWAY_MODE"];
+    process.env["AI_PROVIDER"] = "gemini";
+    process.env["GEMINI_API_KEY"] = "test-gemini-key";
+    process.env["AI_RATE_LIMIT_VISITOR_PER_MIN"] = "100";
+    delete process.env["TURNSTILE_SECRET_KEY"];
+
+    const calledUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      calledUrls.push(String(url));
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        contents?: Array<{ parts?: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> }>;
+      };
+      const isVision = Boolean(body.contents?.[0]?.parts?.some((p) => "inlineData" in p));
+      const text = isVision
+        ? `---VARIANT_1---\nHeadline: Gemini Vision Mug\nDescription: Handcrafted mug from image.\nBullets:\n- Ceramic build`
+        : `---ACT_1---\nHook\n---ACT_2---\nWalkthrough\n---ACT_3---\nCTA`;
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text }] } }],
+          usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 30, totalTokenCount: 50 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+    try {
+      const { createInMemoryAccountingStore } = await import("@/lib/ai/store.server");
+      const { executeAiText, executeAiVision } = await import("@/lib/ai/gateway.server");
+      const { buildProductDescriptionUserPrompt: buildPdPrompt } = await import(
+        "@/lib/ai/product-description"
+      );
+      const { buildDemoScriptUserPrompt: buildDemoPrompt, demoScriptInputSchema } = await import(
+        "@/lib/ai/demo-script"
+      );
+      const store = createInMemoryAccountingStore();
+
+      const pdPrompt = buildPdPrompt(
+        productDescriptionInputSchema.parse({
+          productNotes: "",
+          tone: "Formal",
+          targetAudience: "General Shoppers",
+          language: "English",
+          length: "1 paragraph",
+          detailLevel: "concise",
+          variantCount: 1,
+          image: { data: pngBase64, mime: "image/png", name: "mug.png" },
+        }),
+      );
+      const { response: descRes } = await executeAiVision(
+        {
+          tool: "product-description-generator",
+          goal: pdPrompt,
+          images: [{ data: pngBase64, mime: "image/png", name: "mug.png" }],
+        },
+        { store },
+      );
+      expect(descRes.ok).toBe(true);
+      if (descRes.ok) {
+        expect(descRes.meta.provider).toBe("gemini");
+        expect(descRes.data.text).toContain("Gemini Vision Mug");
+      }
+
+      const demoPrompt = buildDemoPrompt(
+        demoScriptInputSchema.parse({
+          productName: "PulseDesk",
+          productDescription: "Shared customer inbox for SaaS teams.",
+        }),
+      );
+      const { response: demoRes } = await executeAiText(
+        {
+          tool: "demo-script-generator",
+          input: demoPrompt,
+        },
+        { store },
+      );
+      expect(demoRes.ok).toBe(true);
+      if (demoRes.ok) {
+        expect(demoRes.meta.provider).toBe("gemini");
+        expect(demoRes.data.text).toContain("Hook");
+      }
+
+      expect(calledUrls).toHaveLength(2);
+      expect(calledUrls.every((u) => u.includes("generativelanguage.googleapis.com"))).toBe(true);
+    } finally {
+      globalThis.fetch = origFetch;
+      process.env = prevEnv;
+    }
+  });
+
   it("renders ProductDescriptionGenerator with tone, length, detail, and variants controls", () => {
     const html = renderToStaticMarkup(<ProductDescriptionGenerator />);
     const container = document.createElement("div");
