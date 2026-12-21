@@ -34,6 +34,7 @@ export interface GuideStep {
   id: string;
   stepNumber: number;
   screenshotIndex?: number;
+  screenshotName?: string;
   heading: string;
   instruction: string;
   tip?: string;
@@ -71,6 +72,7 @@ export interface ScreenshotPreparationError {
 }
 
 export const SCREENSHOT_GUIDE_MAX_COUNT = 10;
+export const SCREENSHOT_NOTE_MAX_LENGTH = 200;
 export const SCREENSHOT_GUIDE_MAX_EDGE_PX = 1280;
 export const SCREENSHOT_GUIDE_MAX_RAW_FILE_BYTES = 20 * 1024 * 1024;
 export const SCREENSHOT_GUIDE_MAX_PIXELS = 40_000_000;
@@ -387,6 +389,7 @@ export function parseScreenshotGuideResponse(
           id: `step-${seq}`,
           stepNumber: seq,
           screenshotIndex: seq,
+          screenshotName: shot.name,
           heading,
           instruction,
           ...(tip ? { tip } : {}),
@@ -463,6 +466,7 @@ export function parseScreenshotGuideResponse(
         id: `step-${seq}`,
         stepNumber: seq,
         screenshotIndex: seq,
+        screenshotName: shot.name,
         heading: item?.heading || `Step ${seq}: ${shot.name.replace(/\.[^.]+$/, "")} (verify)`,
         instruction:
           item?.instruction ||
@@ -486,6 +490,55 @@ export function parseScreenshotGuideResponse(
   };
 }
 
+const HOTSPOT_EXPORT_HEX: Record<HotspotPresetColor, string> = {
+  blue: "#2563EB",
+  red: "#EF4444",
+  green: "#10B981",
+  amber: "#F59E0B",
+  purple: "#8B5CF6",
+  black: "#18181B",
+};
+
+function resolveExportHotspotColorHex(color?: string): string {
+  if (color && color in HOTSPOT_EXPORT_HEX) {
+    return HOTSPOT_EXPORT_HEX[color as HotspotPresetColor];
+  }
+  if (color && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color.trim())) {
+    return color.trim();
+  }
+  return HOTSPOT_EXPORT_HEX.blue;
+}
+
+function formatStepScreenshotRef(step: GuideStep): string | null {
+  const hasIndex = typeof step.screenshotIndex === "number" && Number.isFinite(step.screenshotIndex);
+  const cleanName = step.screenshotName?.trim();
+  if (hasIndex && cleanName) {
+    return `Screenshot ${step.screenshotIndex} (${cleanName})`;
+  }
+  if (hasIndex) {
+    return `Screenshot ${step.screenshotIndex}`;
+  }
+  if (cleanName) {
+    return cleanName;
+  }
+  if (step.imageUrl) {
+    return `Screenshot for Step ${step.stepNumber}`;
+  }
+  return null;
+}
+
+function formatAnnotationDetailsText(ann: StepAnnotation, stepNumber: number): string {
+  const label = ann.label?.trim() || `Step ${stepNumber}`;
+  const shape = ann.shape || "circle";
+  const color = ann.color || "blue";
+  const size = ann.size || "md";
+  const labelPosition = ann.labelPosition || "right";
+  const labelTheme = ann.labelTheme || "dark";
+  const pulse = ann.pulse ?? true;
+  const showStepNumber = ann.showStepNumber ?? true;
+  return `${label} (${ann.x}%, ${ann.y}%) · shape: ${shape}, color: ${color}, size: ${size}, label: ${labelPosition}/${labelTheme}, pulse: ${pulse ? "on" : "off"}, badge: ${showStepNumber ? "numbered" : "dot"}`;
+}
+
 /** Formats the generated guide cleanly as SOP Markdown or Tutorial Markdown. */
 export function formatGuideAsMarkdown(
   guide: GeneratedGuide,
@@ -507,7 +560,19 @@ export function formatGuideAsMarkdown(
     for (const s of guide.steps) {
       const target = s.annotation?.label ? ` *(Target: ${s.annotation.label})*` : "";
       lines.push(`### ${s.stepNumber}. ${s.heading}${target}`);
-      lines.push(s.instruction);
+      const screenshotRef = formatStepScreenshotRef(s);
+      if (screenshotRef) {
+        const safeImg = sanitizeExportImageUrl(s.imageUrl);
+        lines.push(
+          safeImg
+            ? `- **Screenshot:** ${screenshotRef}`
+            : `- **Screenshot:** ${screenshotRef} *(image unavailable)*`,
+        );
+      }
+      if (s.annotation) {
+        lines.push(`- **Hotspot:** ${formatAnnotationDetailsText(s.annotation, s.stepNumber)}`);
+      }
+      lines.push("", s.instruction);
       if (s.tip) {
         lines.push(`> **SOP Note:** ${s.tip}`);
       }
@@ -530,7 +595,19 @@ export function formatGuideAsMarkdown(
     for (const s of guide.steps) {
       const target = s.annotation?.label ? ` *(Click/Focus: ${s.annotation.label})*` : "";
       lines.push(`### Step ${s.stepNumber}: ${s.heading}${target}`);
-      lines.push(s.instruction);
+      const screenshotRef = formatStepScreenshotRef(s);
+      if (screenshotRef) {
+        const safeImg = sanitizeExportImageUrl(s.imageUrl);
+        lines.push(
+          safeImg
+            ? `- **Screenshot:** ${screenshotRef}`
+            : `- **Screenshot:** ${screenshotRef} *(image unavailable)*`,
+        );
+      }
+      if (s.annotation) {
+        lines.push(`- **Hotspot:** ${formatAnnotationDetailsText(s.annotation, s.stepNumber)}`);
+      }
+      lines.push("", s.instruction);
       if (s.tip) {
         lines.push(`**Tip:** ${s.tip}`);
       }
@@ -594,16 +671,26 @@ export function formatGuideAsRichTextHtml(
   <p style="font-size: 15px; color: #475569; background: #f8fafc; padding: 10px; border-left: 4px solid ${accentColor};">${escapeHtml(guide.summary)}</p>
   ${prereqHtml}
   ${guide.steps
-    .map(
-      (s) => `
+    .map((s) => {
+      const screenshotRef = formatStepScreenshotRef(s);
+      const safeImg = sanitizeExportImageUrl(s.imageUrl);
+      const hotspotDetail = s.annotation
+        ? formatAnnotationDetailsText(s.annotation, s.stepNumber)
+        : null;
+      return `
     <div style="margin-top: 20px; margin-bottom: 16px;">
       <h2 style="color: ${accentColor}; font-size: 18px;">${
         format === "sop" ? `${s.stepNumber}.` : `Step ${s.stepNumber}:`
       } ${escapeHtml(s.heading)}</h2>
+      ${
+        screenshotRef
+          ? `<p style="font-size: 12px; color: #475569; margin: 4px 0;"><strong>Screenshot:</strong> ${escapeHtml(screenshotRef)}${safeImg ? "" : " (image unavailable)"}</p>`
+          : ""
+      }
       <p style="font-size: 14px; color: #334155;">${escapeHtml(s.instruction)}</p>
       ${
-        s.annotation?.label
-          ? `<div style="margin-top: 6px;"><span style="font-size: 12px; font-weight: bold; color: ${accentColor}; background: #eff6ff; display: inline-block; padding: 3px 8px; border-radius: 4px; border: 1px solid #bfdbfe;">Target: ${escapeHtml(s.annotation.label)}</span></div>`
+        s.annotation
+          ? `<div style="margin-top: 6px;"><span style="font-size: 12px; font-weight: bold; color: ${accentColor}; background: #eff6ff; display: inline-block; padding: 3px 8px; border-radius: 4px; border: 1px solid #bfdbfe;">Target: ${escapeHtml(hotspotDetail ?? "")}</span></div>`
           : ""
       }
       ${
@@ -613,8 +700,8 @@ export function formatGuideAsRichTextHtml(
             } ${escapeHtml(s.tip)}</em></p>`
           : ""
       }
-    </div>`,
-    )
+    </div>`;
+    })
     .join("")}
   ${verificationHtml}
 </div>`;
@@ -647,23 +734,84 @@ export function formatGuideAsHtml(
   const stepsHtml = guide.steps
     .map((s) => {
       const safeImg = sanitizeExportImageUrl(s.imageUrl);
-      const targetBadge = s.annotation?.label
-        ? `<span class="target-badge">Target: ${escapeHtml(s.annotation.label)}</span>`
+      const screenshotRef = formatStepScreenshotRef(s);
+      const ann = s.annotation;
+      const targetBadge = ann?.label
+        ? `<span class="target-badge">Target: ${escapeHtml(ann.label)}</span>`
         : "";
       const tipHtml = s.tip
         ? `<p class="step-tip"><strong>${isSop ? "Note:" : "Tip:"}</strong> ${escapeHtml(s.tip)}</p>`
         : "";
 
+      let hotspotOverlayHtml = "";
+      let hotspotMetaHtml = "";
+      if (ann) {
+        const hex = resolveExportHotspotColorHex(ann.color);
+        const shape = ann.shape || "circle";
+        const size = ann.size || "md";
+        const pos = ann.labelPosition || "right";
+        const theme = ann.labelTheme || "dark";
+        const pulse = ann.pulse ?? true;
+        const showNum = ann.showStepNumber ?? true;
+        const pinLabel = ann.label?.trim() ? escapeHtml(ann.label.trim()) : "";
+
+        const markerContent =
+          shape === "arrow"
+            ? "&#8599;"
+            : showNum
+              ? String(s.stepNumber)
+              : "&bull;";
+
+        const flexDir =
+          pos === "left"
+            ? "row-reverse"
+            : pos === "top"
+              ? "column-reverse"
+              : pos === "bottom"
+                ? "column"
+                : "row";
+
+        const labelStyle =
+          theme === "light"
+            ? "background: rgba(255,255,255,0.96); color: #111827; border: 1px solid #d6ccb5;"
+            : theme === "match"
+              ? `background: ${hex}; color: #ffffff; border: 1px solid rgba(255,255,255,0.35);`
+              : "background: rgba(0,0,0,0.9); color: #ffffff; border: 1px solid rgba(255,255,255,0.2);";
+
+        const markerHtml =
+          shape === "box"
+            ? `<span class="hotspot-box hotspot-size-${size}" style="border-color: ${hex}; background: ${hex}22;"><span class="hotspot-pin hotspot-pin-corner" style="background: ${hex};">${markerContent}</span></span>`
+            : `<span class="hotspot-pin hotspot-size-${size}${pulse ? " hotspot-pulse" : ""}" style="background: ${hex};">${markerContent}</span>`;
+
+        hotspotOverlayHtml = `<div class="hotspot-anchor" data-hotspot-x="${ann.x}" data-hotspot-y="${ann.y}" data-hotspot-shape="${escapeHtml(shape)}" data-hotspot-color="${escapeHtml(hex)}" style="left: ${ann.x}%; top: ${ann.y}%; flex-direction: ${flexDir};">${markerHtml}${
+          pinLabel
+            ? `<span class="hotspot-label" style="${labelStyle}">${pinLabel}</span>`
+            : ""
+        }</div>`;
+
+        hotspotMetaHtml = `<p class="hotspot-meta"><strong>Hotspot:</strong> ${escapeHtml(formatAnnotationDetailsText(ann, s.stepNumber))}</p>`;
+      }
+
+      const screenshotBlock = safeImg
+        ? `<div class="screenshot-frame"><img src="${safeImg}" alt="Step ${s.stepNumber}: ${escapeHtml(s.heading)}">${hotspotOverlayHtml}</div>`
+        : screenshotRef
+          ? `<p class="screenshot-missing">${escapeHtml(screenshotRef)} (image unavailable)</p>`
+          : "";
+
       return `
-  <article class="step" data-step="${s.stepNumber}">
+  <article class="step" data-step="${s.stepNumber}"${
+    typeof s.screenshotIndex === "number" ? ` data-screenshot-index="${s.screenshotIndex}"` : ""
+  }>
     <div class="step-header">
       <div class="step-badge">${s.stepNumber}</div>
       <h2 class="step-title">${escapeHtml(s.heading)}</h2>
       ${targetBadge}
     </div>
+    ${screenshotRef ? `<p class="screenshot-ref">${escapeHtml(screenshotRef)}</p>` : ""}
     <p class="step-instruction">${escapeHtml(s.instruction)}</p>
     ${tipHtml}
-    ${safeImg ? `<img src="${safeImg}" alt="Step ${s.stepNumber}: ${escapeHtml(s.heading)}">` : ""}
+    ${hotspotMetaHtml}
+    ${screenshotBlock}
   </article>`;
     })
     .join("\n");
@@ -686,9 +834,24 @@ export function formatGuideAsHtml(
     .step-badge { background: ${accentColor}; color: #fff; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; flex-shrink: 0; }
     .step-title { font-size: 18px; font-weight: 700; margin: 0; }
     .target-badge { font-size: 12px; font-weight: 600; color: ${accentColor}; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 2px 8px; }
+    .screenshot-ref, .hotspot-meta { font-size: 12px; color: #4b5563; margin: 0 0 8px 0; }
+    .screenshot-missing { font-size: 12px; color: #6b7280; background: #f9fafb; border: 1px dashed #d1d5db; border-radius: 8px; padding: 10px 12px; margin: 8px 0 0 0; }
     .step-instruction { font-size: 15px; color: #374151; margin: 0 0 12px 0; }
     .step-tip { font-size: 13px; color: #4b5563; background: #f9fafb; border-left: 3px solid #d1d5db; padding: 6px 10px; margin: 0 0 14px 0; }
-    img { max-width: 100%; border-radius: 8px; border: 1px solid #d1d5db; display: block; }
+    .screenshot-frame { position: relative; display: inline-block; max-width: 100%; }
+    .screenshot-frame img { max-width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid #d1d5db; }
+    .hotspot-anchor { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 6px; z-index: 2; pointer-events: none; max-width: 90%; }
+    .hotspot-pin { display: inline-flex; align-items: center; justify-content: center; border-radius: 9999px; border: 2px solid #ffffff; color: #ffffff; font-weight: 800; box-shadow: 0 2px 8px rgba(0,0,0,0.35); flex-shrink: 0; }
+    .hotspot-pin.hotspot-size-sm { width: 22px; height: 22px; font-size: 11px; }
+    .hotspot-pin.hotspot-size-md { width: 28px; height: 28px; font-size: 12px; }
+    .hotspot-pin.hotspot-size-lg { width: 34px; height: 34px; font-size: 14px; }
+    .hotspot-box { position: relative; display: inline-flex; align-items: center; justify-content: center; border: 2px dashed; border-radius: 10px; flex-shrink: 0; max-width: 45vw; }
+    .hotspot-box.hotspot-size-sm { width: 96px; height: 40px; }
+    .hotspot-box.hotspot-size-md { width: 128px; height: 48px; }
+    .hotspot-box.hotspot-size-lg { width: 160px; height: 64px; }
+    .hotspot-pin-corner { position: absolute; top: -10px; left: -10px; width: 22px; height: 22px; font-size: 11px; }
+    .hotspot-pulse { box-shadow: 0 0 0 4px rgba(255,255,255,0.45), 0 2px 8px rgba(0,0,0,0.35); }
+    .hotspot-label { border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 700; white-space: nowrap; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 6px rgba(0,0,0,0.25); }
     .verification { margin-top: 24px; padding: 14px 16px; border-radius: 12px; border: 1px solid #cbd5e1; background: #f8fafc; font-size: 14px; }
   </style>
 </head>

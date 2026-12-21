@@ -28,6 +28,7 @@ import {
   executeAiSpeech,
   executeAiText,
   executeAiTranscription,
+  executeAiVision,
   getAiGatewayStatus,
   getOperationTimeoutMs,
 } from "@/lib/ai/gateway.server";
@@ -1721,6 +1722,68 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       expect(sql).toContain("ON CONFLICT (key, window_start)");
     });
 
+    it("adds non-destructive vision migration updating ai_usage_logs_operation_check while preserving existing operations", async () => {
+      const initialSql = readFileSync(
+        resolve(process.cwd(), "prisma/migrations/202612070001_init_neon_postgres/migration.sql"),
+        "utf8",
+      );
+      // Historical initial migration remains untouched
+      expect(initialSql).toContain("operation text NOT NULL CHECK (operation IN ('text', 'transcription', 'speech'))");
+
+      const visionMigrationPath = resolve(
+        process.cwd(),
+        "prisma/migrations/202612190001_add_ai_usage_logs_vision_operation/migration.sql",
+      );
+      const visionSql = readFileSync(visionMigrationPath, "utf8");
+      expect(visionSql).toContain("public.ai_usage_logs");
+      expect(visionSql).toContain("DROP CONSTRAINT");
+      expect(visionSql).toContain("ai_usage_logs_operation_check");
+      expect(visionSql).toContain("CHECK (operation IN ('text', 'transcription', 'speech', 'vision'))");
+      expect(visionSql).not.toMatch(/DROP TABLE|TRUNCATE|DELETE FROM/i);
+      expect(visionSql).not.toMatch(/TO service_role|FROM anon|FROM authenticated/i);
+
+      // Verify executeAiVision() and existing operations persist expected operation values to Postgres store
+      process.env["AI_MOCK_MODE"] = "true";
+      const createdLogs: Array<Record<string, unknown>> = [];
+      const mockPgDb = {
+        $queryRaw: vi.fn().mockResolvedValue([{ allowed: true, remaining: 10, retry_after: 0 }]),
+        aiUsageLog: {
+          create: vi.fn().mockImplementation(async (args: { data: Record<string, unknown> }) => {
+            createdLogs.push(args.data);
+            return args.data;
+          }),
+        },
+      };
+      const store = createPostgresAccountingStore(mockPgDb);
+      const issued = issueVisitorCookie();
+      const req = makeReq({
+        cookie: issued.setCookieHeader.split(";")[0]!,
+        "x-nf-client-connection-ip": "203.0.113.199",
+      });
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+      const visionRes = await executeAiVision(
+        {
+          tool: "screenshot-to-guide",
+          goal: "Document dashboard workflow",
+          format: "sop",
+          images: [{ data: pngBase64, mime: "image/png", name: "screen-1.png" }],
+        },
+        { req, store },
+      );
+      expect(visionRes.response.ok).toBe(true);
+
+      const textRes = await executeAiText(
+        { tool: "youtube-title-generator", input: "Database migration checks" },
+        { req, store },
+      );
+      expect(textRes.response.ok).toBe(true);
+
+      expect(createdLogs.map((l) => l.operation)).toEqual(["vision", "text"]);
+      expect(createdLogs[0]?.tool).toBe("screenshot-to-guide");
+    });
+
     it("documents every AI Gateway process.env variable in .env.example and keeps .env.example trackable", () => {
       const envExample = readFileSync(resolve(process.cwd(), ".env.example"), "utf8");
       const gitignore = readFileSync(resolve(process.cwd(), ".gitignore"), "utf8");
@@ -2657,6 +2720,86 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       });
       expect(assessed.costStatus).toBe("unknown_pricing");
       expect(assessed.estimatedCostMicrousd).toBe(30_000);
+    });
+
+    it("prices gemini-3.5-flash-lite using verified Standard Paid Tier rates and falls back to unknown_pricing for unlisted models", () => {
+      expect(getModelPricingStatus("gemini-3.5-flash-lite")).toBe("known");
+      expect(getModelPricingStatus("gemini-unlisted-future-model")).toBe("unknown");
+
+      const textReserved = estimateReservationMicrousd({
+        operation: "text",
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        inputChars: 4_000,
+        maxOutputTokens: 1_000,
+      });
+      // 1,000 input tokens * $0.30/1M (300) + 1,000 output tokens * $2.50/1M (2,500) = 2,800 microusd
+      expect(textReserved).toBe(2_800);
+
+      const textAssessed = assessCompletedCost({
+        operation: "text",
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        usage: {
+          inputTokens: 1_000,
+          outputTokens: 500,
+          usageSource: "provider_reported",
+        },
+        reservationMicrousd: textReserved,
+      });
+      // (1,000 * 300_000 + 500 * 2_500_000) / 1_000_000 = 300 + 1,250 = 1,550 microusd
+      expect(textAssessed.costStatus).toBe("actual_usage_priced");
+      expect(textAssessed.estimatedCostMicrousd).toBe(1_550);
+
+      const visionReserved = estimateReservationMicrousd({
+        operation: "vision",
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        inputChars: 800,
+        maxOutputTokens: 2_000,
+        imageCount: 2,
+      });
+      // (200 + 2,000) input tokens * 0.3 + 2,000 output tokens * 2.5 = 660 + 5,000 = 5,660 microusd
+      expect(visionReserved).toBe(5_660);
+
+      const visionAssessed = assessCompletedCost({
+        operation: "vision",
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        usage: {
+          inputTokens: 1_563,
+          outputTokens: 173,
+          usageSource: "provider_reported",
+        },
+        reservationMicrousd: visionReserved,
+      });
+      // ceil((1,563 * 300_000 + 173 * 2_500_000) / 1_000_000) = ceil(468.9 + 432.5) = 902 microusd
+      expect(visionAssessed.costStatus).toBe("actual_usage_priced");
+      expect(visionAssessed.estimatedCostMicrousd).toBe(902);
+
+      const unknownReserved = estimateReservationMicrousd({
+        operation: "vision",
+        provider: "gemini",
+        model: "gemini-unlisted-future-model",
+        inputChars: 800,
+        maxOutputTokens: 2_000,
+        imageCount: 1,
+      });
+      expect(unknownReserved).toBe(35_000);
+
+      const unknownAssessed = assessCompletedCost({
+        operation: "vision",
+        provider: "gemini",
+        model: "gemini-unlisted-future-model",
+        usage: {
+          inputTokens: 1_563,
+          outputTokens: 173,
+          usageSource: "provider_reported",
+        },
+        reservationMicrousd: unknownReserved,
+      });
+      expect(unknownAssessed.costStatus).toBe("unknown_pricing");
+      expect(unknownAssessed.estimatedCostMicrousd).toBe(35_000);
     });
 
     it("validates AI_SPEND_ALERT_WEBHOOK_URL schemes safely without leaking webhook URLs on failure", async () => {

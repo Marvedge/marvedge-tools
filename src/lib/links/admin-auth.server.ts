@@ -48,15 +48,10 @@ export async function requireAdminAuth(
   req: Request,
   deps?: AdminAuthDeps,
 ): Promise<AdminAuthResult> {
-  const ip = getClientIp(req);
-  const ipHash = ip ? hashIp(ip) : "anonymous";
-  const rl = deps?.rateLimitFn ?? rateLimit;
-  const db = deps?.db;
-
   const configuredKey =
     deps?.adminApiKey !== undefined ? deps.adminApiKey : process.env["ADMIN_API_KEY"];
 
-  // 1. Unset, undefined, or empty key must fail with 500 (never allow empty to match)
+  // 1. Unset, undefined, or empty key must fail with 500 BEFORE hashing IP or touching DB
   if (!configuredKey || configuredKey.trim().length === 0) {
     return {
       ok: false,
@@ -71,6 +66,29 @@ export async function requireAdminAuth(
       ),
     };
   }
+
+  const ip = getClientIp(req);
+  let ipHash = "anonymous";
+  if (ip) {
+    try {
+      ipHash = hashIp(ip);
+    } catch {
+      return {
+        ok: false,
+        response: jsonResponse(
+          {
+            error: {
+              code: "server_misconfigured",
+              message: "Server IP hashing is not configured.",
+            },
+          },
+          500,
+        ),
+      };
+    }
+  }
+  const rl = deps?.rateLimitFn ?? rateLimit;
+  const db = deps?.db;
 
   const providedKey = req.headers.get("x-admin-api-key");
 

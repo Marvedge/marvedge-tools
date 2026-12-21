@@ -1,3 +1,4 @@
+import { toolFaqs } from "../tool-faqs";
 import type {
   CanonicalToneId,
   CanonicalVoiceId,
@@ -197,68 +198,8 @@ export const VOICEOVER_OUTPUT_FORMATS: OutputFormatOption[] = [
   },
 ];
 
-export const VOICEOVER_FAQ_ITEMS: VoiceoverFaqItem[] = [
-  {
-    id: "faq-character-limit",
-    category: "character_limit",
-    question: "What is the maximum character limit and how do multi-take scripts work?",
-    answer:
-      "You can enter plain-text scripts up to 1,000 characters total. Scripts over 500 characters are automatically split into ~500-character takes along sentence and word boundaries so words are never cut in half, then synthesized in order and stitched into one continuous WAV audio file within the default staging timeout budget (25s per take, 55s total request deadline).",
-    resolutionStatus: "resolved_in_workspace",
-    statusBadgeLabel: "1,000 Chars Max · ~500 Chars / Take",
-    sourceOfTruthKey: "scriptEditor.maxCharacterLimit",
-  },
-  {
-    id: "faq-voices-and-accents",
-    category: "voices_and_accents",
-    question: "Which AI voices are supported, and are accent filters or voice cloning available?",
-    answer:
-      "Six verified English voices are supported: Clara, Mason, Graham, Hannah, Grant, and Natalie. This English-first MVP does not include regional accent filters, SSML markup, or voice cloning.",
-    resolutionStatus: "resolved_in_workspace",
-    statusBadgeLabel: "6 Verified Voices · English-First MVP",
-    sourceOfTruthKey: "voiceCatalogue.voices",
-  },
-  {
-    id: "faq-tone-presets",
-    category: "tone_presets",
-    question: "How do the four tone options guide voiceover delivery?",
-    answer:
-      "Four configuration-driven delivery tones are supported: Natural, Energetic, Calm, and Dramatic. Selecting a tone applies supported prompt and delivery instructions to guide vocal inflection without claiming unsupported provider capabilities.",
-    resolutionStatus: "resolved_in_workspace",
-    statusBadgeLabel: "4 Delivery Tones · Prompt-Guided",
-    sourceOfTruthKey: "tonePresets.presets",
-  },
-  {
-    id: "faq-speed-control",
-    category: "speed_control",
-    question: "Does the playback speed control change the generated voice or synthesis speed?",
-    answer:
-      "Playback speed (0.75x to 1.5x) is a client-side audio player control only. It adjusts how fast the generated WAV audio plays back in your browser preview and is never sent as a synthesis parameter.",
-    resolutionStatus: "resolved_in_workspace",
-    statusBadgeLabel: "Client Playback Control Only",
-    sourceOfTruthKey: "speakingSpeed.playbackSpeed",
-  },
-  {
-    id: "faq-output-formats",
-    category: "output_formats",
-    question: "What audio format is exported, and why is WAV used for the MVP?",
-    answer:
-      "The MVP exports valid uncompressed WAV audio only (24,000 Hz sample rate, 16-bit, mono PCM). When multiple ~500-character takes are generated, their raw PCM audio data is concatenated and wrapped in a single verified WAV container header. MP3 export is not offered, and WAV blobs are never relabeled as MP3.",
-    resolutionStatus: "resolved_in_workspace",
-    statusBadgeLabel: "24 kHz 16-bit Mono WAV Only",
-    sourceOfTruthKey: "outputFormat.formats",
-  },
-  {
-    id: "faq-privacy-processing",
-    category: "privacy_and_processing",
-    question: "How is my script processed, and is the resulting audio AI-generated?",
-    answer:
-      "Your plain-text script is sent to the server-side /api/voiceover/generate gateway endpoint and forwarded to the configured speech synthesis provider for processing (it is not synthesized locally in your browser). Keep provider API keys strictly server-side. All output audio is clearly labeled as AI-generated speech.",
-    resolutionStatus: "resolved_in_workspace",
-    statusBadgeLabel: "Server-Side Gateway · AI-Generated Audio",
-    sourceOfTruthKey: "gateway.processingLocation",
-  },
-];
+export const VOICEOVER_FAQ_ITEMS: readonly VoiceoverFaqItem[] =
+  toolFaqs["voiceover-generator"] ?? [];
 
 export const VOICEOVER_STUDIO_CONFIG: VoiceoverStudioConfig = {
   brandName: "Marvedge",
@@ -437,7 +378,7 @@ export const VOICEOVER_STUDIO_CONFIG: VoiceoverStudioConfig = {
     defaultTimeoutMs: 25000,
     maxGeneratedAudioBytes: MAX_GENERATED_AUDIO_BYTES,
     privacyDisclosure:
-      "Your script text is sent over HTTPS to the server-side /api/voiceover/generate gateway and processed internally on our isolated CPU speech worker. No external third-party audio API calls are made.",
+      "Your script text is transmitted over HTTPS to /api/voiceover/generate for transient synthesis on our isolated Piper CPU speech worker (Cache-Control: no-store). Marvedge does not store script text or WAV audio in application databases (PostgreSQL records only salted IP rate-limit counters).",
     aiGeneratedDisclosure:
       "AI-Generated Audio Disclosure: All voiceover audio produced and downloaded in this studio is synthetically generated by AI (internal/staging use pending legal sign-off).",
     mockContractDisclosure:

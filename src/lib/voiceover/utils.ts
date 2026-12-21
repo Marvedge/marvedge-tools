@@ -87,10 +87,23 @@ export function inspectPlainTextScript(input: string): PlainTextInspectionResult
 }
 
 /**
- * Splits a script into word-boundary-safe takes of approximately `maxTakeLength` characters
- * (default 500 characters). Preserves all words and ordering without dropping or duplicating text.
- * If a single unbroken token has no whitespace and exceeds `maxTakeLength`, throws an error
- * rather than silently corrupting or mid-word splitting without explicit notice.
+ * Counts Unicode code points in `text` without allocating an intermediate array,
+ * ensuring astral-plane characters (surrogate pairs) are counted consistently as single characters.
+ */
+export function countScriptCharacters(text: string): number {
+  let count = 0;
+  for (const _codePoint of text) {
+    void _codePoint;
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * Splits a script into word-boundary-safe takes of at most `maxTakeLength` Unicode code points
+ * (default 500 characters). Prefers paragraph, sentence, clause, and whitespace word boundaries,
+ * and falls back to a Unicode code-point-safe split at `maxTakeLength` when a single unbroken
+ * token exceeds `maxTakeLength` so surrogate pairs are never split in half.
  */
 export function splitScriptIntoTakes(
   scriptText: string,
@@ -105,14 +118,16 @@ export function splitScriptIntoTakes(
     throw new Error(`Invalid maxTakeLength: ${maxTakeLength}`);
   }
 
-  if (normalized.length <= maxTakeLength) {
+  const codePoints = Array.from(normalized);
+
+  if (codePoints.length <= maxTakeLength) {
     const wordCount = normalized.split(/\s+/).filter(Boolean).length;
     return [
       {
         takeIndex: 0,
         totalTakes: 1,
         text: normalized,
-        characterCount: normalized.length,
+        characterCount: codePoints.length,
         wordCount,
       },
     ];
@@ -121,30 +136,30 @@ export function splitScriptIntoTakes(
   const rawChunks: string[] = [];
   let cursor = 0;
 
-  while (cursor < normalized.length) {
+  while (cursor < codePoints.length) {
     // Skip any leading whitespace between takes
-    while (cursor < normalized.length && /\s/.test(normalized[cursor]!)) {
+    while (cursor < codePoints.length && /\s/.test(codePoints[cursor]!)) {
       cursor += 1;
     }
-    if (cursor >= normalized.length) {
+    if (cursor >= codePoints.length) {
       break;
     }
 
-    const remaining = normalized.length - cursor;
+    const remaining = codePoints.length - cursor;
     if (remaining <= maxTakeLength) {
-      const tail = normalized.slice(cursor).trim();
+      const tail = codePoints.slice(cursor).join("").trim();
       if (tail.length > 0) {
         rawChunks.push(tail);
       }
       break;
     }
 
-    const candidateWindow = normalized.slice(cursor, cursor + maxTakeLength);
-    const nextCharAfterWindow = normalized[cursor + maxTakeLength] ?? "";
+    const candidateWindow = codePoints.slice(cursor, cursor + maxTakeLength);
+    const nextCharAfterWindow = codePoints[cursor + maxTakeLength] ?? "";
 
     // If the window naturally ends at a whitespace boundary, take the whole window
     if (/\s/.test(nextCharAfterWindow)) {
-      const exactChunk = candidateWindow.trim();
+      const exactChunk = candidateWindow.join("").trim();
       if (exactChunk.length > 0) {
         rawChunks.push(exactChunk);
       }
@@ -158,9 +173,11 @@ export function splitScriptIntoTakes(
     const minPreferredOffset = Math.floor(maxTakeLength * 0.45);
 
     // 1. Check paragraph newline break
-    const lastNewline = candidateWindow.lastIndexOf("\n");
-    if (lastNewline >= minPreferredOffset) {
-      splitOffset = lastNewline;
+    for (let i = candidateWindow.length - 1; i >= minPreferredOffset; i -= 1) {
+      if (candidateWindow[i] === "\n") {
+        splitOffset = i;
+        break;
+      }
     }
 
     // 2. Check sentence-ending punctuation (. ! ?) followed by whitespace
@@ -197,13 +214,12 @@ export function splitScriptIntoTakes(
       }
     }
 
+    // 5. Unicode code-point-safe fallback split when an unbroken token exceeds maxTakeLength
     if (splitOffset <= 0) {
-      throw new Error(
-        `Unable to split script on a word boundary: encountered an unbroken token longer than ${maxTakeLength} characters.`
-      );
+      splitOffset = maxTakeLength;
     }
 
-    const chunkText = candidateWindow.slice(0, splitOffset).trim();
+    const chunkText = candidateWindow.slice(0, splitOffset).join("").trim();
     if (chunkText.length === 0) {
       throw new Error("Produced an empty script fragment during multi-take chunking.");
     }
@@ -216,7 +232,7 @@ export function splitScriptIntoTakes(
     takeIndex: index,
     totalTakes,
     text,
-    characterCount: text.length,
+    characterCount: countScriptCharacters(text),
     wordCount: text.split(/\s+/).filter(Boolean).length,
   }));
 }
@@ -225,9 +241,9 @@ export function computeScriptMetrics(
   scriptText: string,
   maxTakeLength: number = SCRIPT_TAKE_TARGET_CHARACTERS
 ): ScriptMetrics {
-  const characterCount = scriptText.length;
+  const characterCount = countScriptCharacters(scriptText);
   const trimmed = scriptText.trim();
-  const trimmedCharacterCount = trimmed.length;
+  const trimmedCharacterCount = countScriptCharacters(trimmed);
   const isEmpty = trimmedCharacterCount === 0;
 
   const wordCount = isEmpty ? 0 : trimmed.split(/\s+/).length;

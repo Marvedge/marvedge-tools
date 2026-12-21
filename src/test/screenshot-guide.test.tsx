@@ -1512,4 +1512,523 @@ describe("T-00056 — AI Screenshot-to-Guide Validation, Resizing, Vision Gatewa
       }
     });
   });
+
+  describe("6. B0018 Functional Bug Regression Suite (B0018-1..B0018-4)", () => {
+    it("B0018-1: supports adding, editing, clearing, reordering per-screenshot context notes and submits them in order to /api/ai", async () => {
+      const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      vi.stubGlobal(
+        "createImageBitmap",
+        vi.fn().mockResolvedValue({ width: 1280, height: 720, close: vi.fn() }),
+      );
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage: vi.fn(),
+      } as unknown as CanvasRenderingContext2D);
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb, type) => {
+        cb(new Blob([makeWebpBytes().buffer as ArrayBuffer], { type: type || "image/webp" }));
+      });
+
+      const submittedImages: Array<{ name: string; note?: string }> = [];
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("/samples/screen-")) {
+          return new Response(new Uint8Array(makePngBytes(1280, 720)), {
+            status: 200,
+            headers: { "Content-Type": "image/png" },
+          });
+        }
+        if (url === "/api/ai") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            images: Array<{ name: string; note?: string }>;
+          };
+          submittedImages.push(...body.images);
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                text: JSON.stringify({
+                  title: "Ordered Notes Guide",
+                  summary: "OK",
+                  steps: body.images.map((img, i) => ({
+                    stepNumber: i + 1,
+                    screenshotIndex: i + 1,
+                    heading: `Step ${i + 1}`,
+                    instruction: img.note || `Inspect ${img.name}`,
+                  })),
+                }),
+              },
+              meta: {
+                requestId: "req-notes",
+                provider: "mock",
+                model: "marvedge-mock-v1",
+                operation: "vision",
+                isMock: true,
+                usage: { usageSource: "mock" },
+                cost: { estimatedCostMicrousd: 0, costStatus: "zero_mock", reservationMicrousd: 0 },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      try {
+        await act(async () => {
+          root.render(React.createElement(ScreenshotGuide));
+          await new Promise((r) => setTimeout(r, 20));
+        });
+
+        const nativeInputSetter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set;
+
+        const note1 = container.querySelector(
+          'input[aria-label*="Context note for screenshot 1"]',
+        ) as HTMLInputElement | null;
+        const note2 = container.querySelector(
+          'input[aria-label*="Context note for screenshot 2"]',
+        ) as HTMLInputElement | null;
+        const note3 = container.querySelector(
+          'input[aria-label*="Context note for screenshot 3"]',
+        ) as HTMLInputElement | null;
+        expect(note1).not.toBeNull();
+        expect(note2).not.toBeNull();
+        expect(note3).not.toBeNull();
+
+        // Add & edit notes independently; 200-char limit enforced
+        await act(async () => {
+          nativeInputSetter?.call(note1, "Open settings sidebar");
+          note1?.dispatchEvent(new Event("input", { bubbles: true }));
+          nativeInputSetter?.call(note2, "A".repeat(240));
+          note2?.dispatchEvent(new Event("input", { bubbles: true }));
+          nativeInputSetter?.call(note3, "Temporary note");
+          note3?.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+
+        expect(note1?.value).toBe("Open settings sidebar");
+        expect(note2?.value).toHaveLength(200);
+        expect(note3?.value).toBe("Temporary note");
+
+        // Clear screenshot 3's note
+        const clearNote3 = container.querySelector(
+          'button[aria-label="Clear note for screenshot 3"]',
+        ) as HTMLButtonElement | null;
+        expect(clearNote3).not.toBeNull();
+        await act(async () => {
+          clearNote3?.click();
+        });
+        expect(note3?.value).toBe("");
+
+        // Reorder screenshot 2 earlier (moves dns-records.png + its 200-char note to slot 1)
+        const moveEarlierBtn = container.querySelector(
+          'button[aria-label="Move screenshot 2 earlier"]',
+        ) as HTMLButtonElement | null;
+        await act(async () => {
+          moveEarlierBtn?.click();
+        });
+
+        const reorderedNote1 = container.querySelector(
+          'input[aria-label*="Context note for screenshot 1"]',
+        ) as HTMLInputElement | null;
+        const reorderedNote2 = container.querySelector(
+          'input[aria-label*="Context note for screenshot 2"]',
+        ) as HTMLInputElement | null;
+        expect(reorderedNote1?.getAttribute("aria-label")).toContain("dns-records.png");
+        expect(reorderedNote1?.value).toBe("A".repeat(200));
+        expect(reorderedNote2?.getAttribute("aria-label")).toContain("domain-settings.png");
+        expect(reorderedNote2?.value).toBe("Open settings sidebar");
+
+        const generateBtn = Array.from(container.querySelectorAll("button")).find(
+          (b) => b.textContent?.trim() === "Generate Guide",
+        );
+        await act(async () => {
+          generateBtn?.click();
+          for (let tick = 0; tick < 30 && submittedImages.length === 0; tick++) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        });
+
+        expect(
+          submittedImages.map(({ name, note }) => ({
+            name,
+            ...(note !== undefined ? { note } : {}),
+          })),
+        ).toEqual([
+          { name: "dns-records.png", note: "A".repeat(200) },
+          { name: "domain-settings.png", note: "Open settings sidebar" },
+          { name: "activate-ssl.png" },
+        ]);
+      } finally {
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    });
+
+    it("B0018-2: allows editing prerequisites (add/edit/remove), verification, and step.tip and persists all edits into exports", async () => {
+      const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      const clipboardWriteText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: clipboardWriteText, write: vi.fn().mockResolvedValue(undefined) },
+        configurable: true,
+      });
+
+      const exportedBlobs: string[] = [];
+      const origCreateObj = URL.createObjectURL;
+      const origRevokeObj = URL.revokeObjectURL;
+      URL.createObjectURL = vi.fn((blob: Blob) => {
+        void blob.text().then((t) => exportedBlobs.push(t));
+        return "blob:http://localhost/b0018-edits";
+      });
+      URL.revokeObjectURL = vi.fn();
+      const anchorSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
+
+      try {
+        await act(async () => {
+          root.render(React.createElement(ScreenshotGuide));
+          await new Promise((r) => setTimeout(r, 20));
+        });
+
+        const nativeInputSetter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set;
+        const nativeTextareaSetter = Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        )?.set;
+
+        // Add a second prerequisite, edit it, and remove the first prerequisite
+        const addPrereqBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+          b.textContent?.includes("Add prerequisite"),
+        );
+        await act(async () => {
+          addPrereqBtn?.click();
+        });
+        const prereq2 = container.querySelector(
+          'input[aria-label="Prerequisite 2"]',
+        ) as HTMLInputElement | null;
+        expect(prereq2).not.toBeNull();
+        await act(async () => {
+          nativeInputSetter?.call(prereq2, "Cloudflare DNS access token");
+          prereq2?.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        const removePrereq1 = container.querySelector(
+          'button[aria-label="Remove prerequisite 1"]',
+        ) as HTMLButtonElement | null;
+        await act(async () => {
+          removePrereq1?.click();
+        });
+
+        // Edit Step 1 optional tip
+        const step1Tip = container.querySelector(
+          'input[aria-label="Step 1 optional tip"]',
+        ) as HTMLInputElement | null;
+        expect(step1Tip).not.toBeNull();
+        await act(async () => {
+          nativeInputSetter?.call(step1Tip, "Use apex domain without https:// prefix.");
+          step1Tip?.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+
+        // Edit Verification check
+        const verificationInput = container.querySelector(
+          'textarea[aria-label="Verification check"]',
+        ) as HTMLTextAreaElement | null;
+        expect(verificationInput).not.toBeNull();
+        await act(async () => {
+          nativeTextareaSetter?.call(
+            verificationInput,
+            "TLS certificate shows Active in dashboard.",
+          );
+          verificationInput?.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+
+        // Copy Markdown and Download HTML
+        const copyMdBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+          b.textContent?.includes("Copy Markdown"),
+        );
+        const htmlBtn = Array.from(container.querySelectorAll("button")).find(
+          (b) => b.textContent?.trim() === "HTML",
+        );
+        await act(async () => {
+          copyMdBtn?.click();
+          htmlBtn?.click();
+          await new Promise((r) => setTimeout(r, 30));
+        });
+
+        const copiedMd = String(clipboardWriteText.mock.calls[0]?.[0] ?? "");
+        expect(copiedMd).toContain("- Cloudflare DNS access token");
+        expect(copiedMd).not.toContain("Access to your workspace domain settings");
+        expect(copiedMd).toContain("> **SOP Note:** Use apex domain without https:// prefix.");
+        expect(copiedMd).toContain("- [ ] TLS certificate shows Active in dashboard.");
+
+        const exportedHtml = exportedBlobs[0] ?? "";
+        expect(exportedHtml).toContain("<li>Cloudflare DNS access token</li>");
+        expect(exportedHtml).toContain("Use apex domain without https:// prefix.");
+        expect(exportedHtml).toContain("TLS certificate shows Active in dashboard.");
+      } finally {
+        anchorSpy.mockRestore();
+        URL.createObjectURL = origCreateObj;
+        URL.revokeObjectURL = origRevokeObj;
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    });
+
+    it("B0018-3: preserves screenshot references, hotspot coordinates, styles, and responsive .screenshot-frame positioning across Markdown, Rich Text, and HTML", () => {
+      const richGuide: GeneratedGuide = {
+        format: "sop",
+        title: "Multi-Resolution Export Fidelity",
+        summary: "Tests varied screenshot dimensions, styles, unannotated steps, and missing images.",
+        prerequisites: ["Editor access"],
+        steps: [
+          {
+            id: "s-1",
+            stepNumber: 1,
+            screenshotIndex: 2,
+            screenshotName: "mobile-portrait-400x800.webp",
+            heading: "Tap Export (Reordered Shot 2)",
+            instruction: "Tap the top-right Export action.",
+            tip: "Confirm 2x resolution.",
+            imageUrl: `data:image/webp;base64,${toBase64(makeWebpBytes())}`,
+            annotation: {
+              x: 84,
+              y: 16,
+              label: "Export",
+              color: "#FF00AA",
+              shape: "box",
+              size: "lg",
+              labelPosition: "left",
+              labelTheme: "light",
+              pulse: false,
+              showStepNumber: true,
+            },
+          },
+          {
+            id: "s-2",
+            stepNumber: 2,
+            screenshotIndex: 1,
+            screenshotName: "desktop-wide-1280x720.png",
+            heading: "Review Unannotated Dashboard",
+            instruction: "Inspect the confirmation banner.",
+            imageUrl: `data:image/png;base64,${toBase64(makePngBytes(1280, 720))}`,
+          },
+          {
+            id: "s-3",
+            stepNumber: 3,
+            screenshotIndex: 3,
+            screenshotName: "missing-or-unsafe.png",
+            heading: "Confirm Missing Image Handling",
+            instruction: "Verify status without unsafe image URL.",
+            imageUrl: "javascript:alert(1)",
+            annotation: {
+              x: 25,
+              y: 72,
+              label: "Status Badge",
+              color: "green",
+              shape: "beacon",
+              size: "sm",
+              labelPosition: "bottom",
+              labelTheme: "match",
+              pulse: true,
+              showStepNumber: false,
+            },
+          },
+        ],
+        verification: "All 3 steps exported cleanly.",
+      };
+
+      // Markdown assertions
+      const md = formatGuideAsMarkdown(richGuide, "sop");
+      expect(md).toContain("- **Screenshot:** Screenshot 2 (mobile-portrait-400x800.webp)");
+      expect(md).toContain(
+        "- **Hotspot:** Export (84%, 16%) · shape: box, color: #FF00AA, size: lg, label: left/light, pulse: off, badge: numbered",
+      );
+      expect(md).toContain("- **Screenshot:** Screenshot 1 (desktop-wide-1280x720.png)");
+      expect(md).toContain("- **Screenshot:** Screenshot 3 (missing-or-unsafe.png) *(image unavailable)*");
+      expect(md).toContain(
+        "- **Hotspot:** Status Badge (25%, 72%) · shape: beacon, color: green, size: sm, label: bottom/match, pulse: on, badge: dot",
+      );
+
+      // Rich Text assertions
+      const rich = formatGuideAsRichTextHtml(richGuide, "sop");
+      expect(rich).toContain("Screenshot 2 (mobile-portrait-400x800.webp)");
+      expect(rich).toContain("Target: Export (84%, 16%) · shape: box, color: #FF00AA");
+      expect(rich).toContain("Screenshot 3 (missing-or-unsafe.png) (image unavailable)");
+
+      // Standalone HTML assertions
+      const html = formatGuideAsHtml(richGuide, "sop");
+      expect(html).toContain(".screenshot-frame { position: relative; display: inline-block; max-width: 100%; }");
+      expect(html).toContain(".screenshot-frame img { max-width: 100%; height: auto; display: block;");
+      expect(html).toContain(".hotspot-anchor { position: absolute; transform: translate(-50%, -50%);");
+      expect(html).toContain('data-screenshot-index="2"');
+      expect(html).toContain('data-hotspot-x="84" data-hotspot-y="16" data-hotspot-shape="box" data-hotspot-color="#FF00AA"');
+      expect(html).toContain('style="left: 84%; top: 16%; flex-direction: row-reverse;"');
+      expect(html).toContain("hotspot-box hotspot-size-lg");
+      expect(html).toContain("data:image/webp;base64,");
+      expect(html).toContain("data:image/png;base64,");
+      expect(html).not.toContain("javascript:alert(1)");
+      expect(html).toContain("Screenshot 3 (missing-or-unsafe.png) (image unavailable)");
+      expect(html).toContain("Status Badge (25%, 72%) · shape: beacon, color: green");
+    });
+
+    it("B0018-4: reports clipboard success only when awaited copy succeeds and surfaces clear errors without success toasts on rejection or missing clipboard", async () => {
+      const globalWithAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const prevAct = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      const origClipboardDesc = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+      const origClipboardItem = (globalThis as { ClipboardItem?: unknown }).ClipboardItem;
+
+      try {
+        (globalThis as { ClipboardItem?: unknown }).ClipboardItem = class MockClipboardItem {
+          constructor(public readonly items: Record<string, Blob>) {}
+        };
+        await act(async () => {
+          root.render(React.createElement(ScreenshotGuide));
+          await new Promise((r) => setTimeout(r, 20));
+        });
+
+        const copyMdBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+          b.textContent?.includes("Copy Markdown"),
+        );
+        const copyRichBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+          b.textContent?.includes("Copy Rich Text"),
+        );
+
+        // 1. Clipboard API success (Markdown and Rich Text)
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: vi.fn().mockResolvedValue(undefined),
+            write: vi.fn().mockResolvedValue(undefined),
+          },
+          configurable: true,
+        });
+        await act(async () => {
+          copyMdBtn?.click();
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        expect(container.querySelector('[data-toast-variant="success"]')?.textContent).toContain(
+          "Copied SOP Markdown!",
+        );
+        expect(container.querySelector('[role="alert"]')).toBeNull();
+
+        await act(async () => {
+          copyRichBtn?.click();
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        expect(container.querySelector('[data-toast-variant="success"]')?.textContent).toContain(
+          "Copied Rich Text! Ready to paste into Google Docs or Word.",
+        );
+        expect(container.querySelector('[role="alert"]')).toBeNull();
+
+        // 2. Clipboard API rejection on Copy Markdown -> no success toast, error shown
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: vi.fn().mockRejectedValue(new DOMException("Denied", "NotAllowedError")),
+          },
+          configurable: true,
+        });
+        await act(async () => {
+          copyMdBtn?.click();
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        expect(container.querySelector('[data-toast-variant="success"]')).toBeNull();
+        expect(container.querySelector('[data-toast-variant="error"]')?.textContent).toContain(
+          "Could not copy Markdown",
+        );
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+          "Could not copy Markdown",
+        );
+
+        // 3. Rich Text write rejects, writeText fallback succeeds -> success toast shown
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            write: vi.fn().mockRejectedValue(new Error("ClipboardItem unsupported")),
+            writeText: vi.fn().mockResolvedValue(undefined),
+          },
+          configurable: true,
+        });
+        await act(async () => {
+          copyRichBtn?.click();
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        expect(container.querySelector('[data-toast-variant="success"]')?.textContent).toContain(
+          "Copied plain-text Markdown fallback to clipboard!",
+        );
+
+        // 4. Rich Text write rejects AND writeText fallback rejects -> error shown, no success toast
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            write: vi.fn().mockRejectedValue(new Error("Denied")),
+            writeText: vi.fn().mockRejectedValue(new Error("Denied")),
+          },
+          configurable: true,
+        });
+        await act(async () => {
+          copyRichBtn?.click();
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        expect(container.querySelector('[data-toast-variant="success"]')).toBeNull();
+        expect(container.querySelector('[data-toast-variant="error"]')?.textContent).toContain(
+          "Could not copy Rich Text",
+        );
+
+        // 5. Clipboard API unavailable -> error shown, no success toast
+        Object.defineProperty(navigator, "clipboard", {
+          value: undefined,
+          configurable: true,
+        });
+        await act(async () => {
+          copyMdBtn?.click();
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        expect(container.querySelector('[data-toast-variant="success"]')).toBeNull();
+        expect(container.querySelector('[data-toast-variant="error"]')?.textContent).toContain(
+          "Clipboard access is unavailable",
+        );
+      } finally {
+        if (origClipboardDesc) {
+          Object.defineProperty(navigator, "clipboard", origClipboardDesc);
+        }
+        if (origClipboardItem === undefined) {
+          delete (globalThis as { ClipboardItem?: unknown }).ClipboardItem;
+        } else {
+          (globalThis as { ClipboardItem?: unknown }).ClipboardItem = origClipboardItem;
+        }
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevAct;
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    });
+  });
 });

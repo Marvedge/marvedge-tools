@@ -43,6 +43,10 @@ const MODEL_PRICING: Record<string, ModelPricing> = {
     inputPer1MTokensMicrousd: 150_000,
     outputPer1MTokensMicrousd: 600_000,
   },
+  "gemini-3.5-flash-lite": {
+    inputPer1MTokensMicrousd: 300_000, // $0.30 / 1M input tokens (text/image/video/audio, Standard Paid Tier)
+    outputPer1MTokensMicrousd: 2_500_000, // $2.50 / 1M output tokens (incl. thinking, Standard Paid Tier)
+  },
   "gemini-3.8-flash": {
     inputPer1MTokensMicrousd: 150_000,
     outputPer1MTokensMicrousd: 600_000,

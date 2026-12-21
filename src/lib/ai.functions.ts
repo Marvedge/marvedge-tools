@@ -209,7 +209,7 @@ export async function runDemoScriptTool({
   }
 
   const userPrompt = buildDemoScriptUserPrompt(parsed.data);
-  const { response } = await executeAiText({
+  const { response, issuedCookieHeader } = await executeAiText({
     tool: "demo-script-generator",
     input: userPrompt,
     temperature: 0.6,
@@ -217,6 +217,7 @@ export async function runDemoScriptTool({
     ...(typeof data?.botToken === "string" && data.botToken ? { botToken: data.botToken } : {}),
     ...(typeof data?.honeypot === "string" && data.honeypot ? { honeypot: data.honeypot } : {}),
   });
+  await persistIssuedVisitorCookie(issuedCookieHeader);
 
   if (!response.ok) {
     return response;
@@ -284,7 +285,7 @@ export async function runProductDescriptionTool({
   }
 
   const userPrompt = buildProductDescriptionUserPrompt(parsed.data);
-  const { response } = parsed.data.image
+  const { response, issuedCookieHeader } = parsed.data.image
     ? await executeAiVision({
         tool: "product-description-generator",
         goal: userPrompt,
@@ -308,6 +309,7 @@ export async function runProductDescriptionTool({
         ...(typeof data?.botToken === "string" && data.botToken ? { botToken: data.botToken } : {}),
         ...(typeof data?.honeypot === "string" && data.honeypot ? { honeypot: data.honeypot } : {}),
       });
+  await persistIssuedVisitorCookie(issuedCookieHeader);
 
   if (!response.ok) {
     return response;

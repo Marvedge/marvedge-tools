@@ -358,7 +358,7 @@ function ToolVisualPreview({ slug }: { slug: string }) {
             </div>
           </div>
           <span className="rounded-full bg-white border border-[#D6CCB5] px-2 py-0.5 text-[10px] font-mono text-black">
-            Studio Voice · 48kHz
+            Studio Voice · 24 kHz
           </span>
         </div>
       );

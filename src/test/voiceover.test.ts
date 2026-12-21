@@ -19,7 +19,8 @@ import {
   generateStaticParams as generateToolStaticParams,
 } from "../../app/[slug]/page";
 import { toolFaqs } from "@/lib/tool-faqs";
-import { getToolSeo } from "@/lib/tool-seo";
+import { buildToolJsonLd, getToolSeo } from "@/lib/tool-seo";
+import { ToolFaqSection } from "@/components/ToolFaq";
 import {
   normalizeAudioToCanonicalPcm,
   parseGenericPcmWavBuffer,
@@ -70,6 +71,7 @@ import {
   buildWavHeader,
   computeDeterministicChecksum,
   computeScriptMetrics,
+  countScriptCharacters,
   createObjectUrlTracker,
   encodeBytesToBase64,
   extractValidatedPcmFromChunk,
@@ -467,11 +469,13 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       expect(reassembled).toBe(fullScript);
     });
 
-    it("throws a clear error if an unbroken token without whitespace exceeds the take target length", () => {
+    it("falls back to Unicode code-point-safe 500-character splitting when an unbroken token exceeds the take target length", () => {
       const unbrokenToken = "X".repeat(550);
-      expect(() => splitScriptIntoTakes(unbrokenToken, 500)).toThrow(
-        /Unable to split script on a word boundary/
-      );
+      const takes = splitScriptIntoTakes(unbrokenToken, 500);
+      expect(takes).toHaveLength(2);
+      expect(takes[0]?.characterCount).toBe(500);
+      expect(takes[1]?.characterCount).toBe(50);
+      expect(takes.map((t) => t.text).join("")).toBe(unbrokenToken);
     });
   });
 
@@ -1060,21 +1064,23 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       expect(VOICEOVER_STUDIO_CONFIG.outputFormat.formats[0]?.channels).toBe(1);
     });
 
-    it("keeps FAQ disclosures and server-only credential checks synchronized with the verified Gemini Speech MVP spec", () => {
-      expect(VOICEOVER_FAQ_ITEMS).toHaveLength(6);
-
-      const allAnswers = VOICEOVER_FAQ_ITEMS.map((item) => item.answer).join(
-        "\n"
+    it("derives VOICEOVER_FAQ_ITEMS from the canonical toolFaqs source and enforces server-only credential checks", () => {
+      expect(VOICEOVER_FAQ_ITEMS).toBe(toolFaqs["voiceover-generator"]);
+      expect(VOICEOVER_STUDIO_CONFIG.faqItems).toBe(
+        toolFaqs["voiceover-generator"]
       );
+      expect(VOICEOVER_FAQ_ITEMS).toHaveLength(10);
+
+      const allAnswers = VOICEOVER_FAQ_ITEMS.map((item) => item.a).join("\n");
       expect(allAnswers).toMatch(/1,000 characters/);
-      expect(allAnswers).toMatch(/500-character takes/);
+      expect(allAnswers).toMatch(/500 characters/);
       expect(allAnswers).toMatch(
-        /Clara, Mason, Graham, Hannah, Grant, and Natalie/
+        /Clara[\s\S]*Mason[\s\S]*Graham[\s\S]*Hannah[\s\S]*Grant[\s\S]*Natalie/
       );
       expect(allAnswers).toMatch(/Natural, Energetic, Calm, and Dramatic/);
-      expect(allAnswers).toMatch(/client-side audio player control only/i);
-      expect(allAnswers).toMatch(/24,000 Hz/);
-      expect(allAnswers).toMatch(/AI-generated/i);
+      expect(allAnswers).toMatch(/client-side Playback speed control/i);
+      expect(allAnswers).toMatch(/24 kHz/);
+      expect(allAnswers).toMatch(/Cache-Control: no-store/);
 
       delete process.env["GEMINI_API_KEY"];
       delete process.env["GOOGLE_GENERATIVE_AI_API_KEY"];
@@ -2396,6 +2402,455 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
         }),
       );
       expect(res.status).toBe(200);
+    });
+  });
+
+  describe("10. B0017 MicroSaaS Functional Bug Regression Suite (B0017-1..B0017-5)", () => {
+    const originalEnv = { ...process.env };
+
+    beforeEach(() => {
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
+      process.env["VOICEOVER_PROVIDER"] = "mock";
+      resetLocalVoiceoverRateLimitsForTests();
+    });
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+      resetLocalVoiceoverRateLimitsForTests();
+      vi.restoreAllMocks();
+    });
+
+    it("B0017-1: displays verified 24 kHz WAV specification on the homepage Voiceover card with zero 48 kHz claims", async () => {
+      const { renderToStaticMarkup } = await import("react-dom/server");
+      const homeHtml = renderToStaticMarkup(
+        React.createElement(HomeClient, { voiceoverEnabled: true })
+      );
+
+      expect(WAV_SAMPLE_RATE_HZ).toBe(24000);
+      expect(homeHtml).toContain("Studio Voice · 24 kHz");
+      expect(homeHtml).not.toMatch(/48\s*kHz/i);
+    });
+
+    it("B0017-2: presents evidence-based privacy FAQ disclosures distinguishing DB storage, rate-limit counters, transient worker synthesis, and external policies", () => {
+      const faqs = toolFaqs["voiceover-generator"] ?? [];
+      const privacyFaq = faqs.find((item) =>
+        /script text stored or shared/i.test(item.q)
+      );
+      expect(privacyFaq).toBeDefined();
+
+      const answer = privacyFaq?.a ?? "";
+      // 1. Application database persistence
+      expect(answer).toContain(
+        "does not store your script text or generated WAV audio in its application databases"
+      );
+      // 2. Rate-limit metadata
+      expect(answer).toContain("salted IP hash rate-limit counters");
+      // 3. Transient processing & Cache-Control
+      expect(answer).toContain("Cache-Control: no-store");
+      expect(answer).toContain("/api/voiceover/generate");
+      expect(answer).toContain("Piper CPU worker");
+      expect(answer).toContain(
+        "Marvedge does not use submitted scripts to train models"
+      );
+      // 4. Hosting platform & optional external provider policies
+      expect(answer).toContain(
+        "infrastructure and API retention policies"
+      );
+      // Must not repeat the unsupported blanket claim
+      expect(answer).not.toMatch(/never stored or used to train models/i);
+    });
+
+    it("B0017-3: handles 500, 501, 750, 1,000 (prose, unbroken ASCII, BMP Unicode, and astral Unicode), and 1,001 characters consistently across UI and API", async () => {
+      const loneSurrogatePattern =
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+      const buildProseOfLength = (len: number): string => {
+        const seed =
+          "Marvedge synthesizes clean studio narration across short paragraphs. ";
+        let out = "";
+        while (out.length + seed.length <= len) {
+          out += seed;
+        }
+        if (out.length < len) {
+          const rem = len - out.length;
+          out += rem === 1 ? "x" : ` ${"w".repeat(rem - 1)}`;
+        }
+        return out;
+      };
+
+      const prose500 = buildProseOfLength(500);
+      const prose501 = buildProseOfLength(501);
+      const prose750 = buildProseOfLength(750);
+      const prose1000 = buildProseOfLength(1000);
+      const prose1001 = buildProseOfLength(1001);
+
+      const unbroken501 = "A".repeat(501);
+      const unbroken750 = "B".repeat(750);
+      const unbrokenAscii1000 = "C".repeat(1000);
+      const unbrokenBmpUnicode1000 = "語".repeat(500) + "अ".repeat(500);
+      const unbrokenAstralUnicode1000 = "🎙".repeat(1000); // 1,000 code points (2,000 UTF-16 code units)
+      const boundaryAstral1000 = `${"a".repeat(499)}🎙${"b".repeat(500)}`; // surrogate pair sits directly on the 500th code point
+      const unbrokenAscii1001 = "D".repeat(1001);
+      const unbrokenAstral1001 = "🎙".repeat(1001);
+
+      // Verify exact code-point counts
+      expect(countScriptCharacters(prose500)).toBe(500);
+      expect(countScriptCharacters(prose501)).toBe(501);
+      expect(countScriptCharacters(prose750)).toBe(750);
+      expect(countScriptCharacters(prose1000)).toBe(1000);
+      expect(countScriptCharacters(unbrokenAscii1000)).toBe(1000);
+      expect(countScriptCharacters(unbrokenBmpUnicode1000)).toBe(1000);
+      expect(countScriptCharacters(unbrokenAstralUnicode1000)).toBe(1000);
+      expect(countScriptCharacters(boundaryAstral1000)).toBe(1000);
+      expect(countScriptCharacters(prose1001)).toBe(1001);
+      expect(countScriptCharacters(unbrokenAscii1001)).toBe(1001);
+      expect(countScriptCharacters(unbrokenAstral1001)).toBe(1001);
+
+      const validCases = [
+        { label: "500 prose", text: prose500, expectedMinTakes: 1, unbroken: false },
+        { label: "501 prose", text: prose501, expectedMinTakes: 2, unbroken: false },
+        { label: "501 unbroken", text: unbroken501, expectedMinTakes: 2, unbroken: true },
+        { label: "750 prose", text: prose750, expectedMinTakes: 2, unbroken: false },
+        { label: "750 unbroken", text: unbroken750, expectedMinTakes: 2, unbroken: true },
+        { label: "1000 prose", text: prose1000, expectedMinTakes: 2, unbroken: false },
+        { label: "1000 unbroken ASCII", text: unbrokenAscii1000, expectedMinTakes: 2, unbroken: true },
+        { label: "1000 unbroken BMP Unicode", text: unbrokenBmpUnicode1000, expectedMinTakes: 2, unbroken: true },
+        { label: "1000 unbroken astral Unicode", text: unbrokenAstralUnicode1000, expectedMinTakes: 2, unbroken: true },
+        { label: "1000 surrogate-boundary token", text: boundaryAstral1000, expectedMinTakes: 2, unbroken: true },
+      ];
+
+      const invalidCases = [
+        { label: "1001 prose", text: prose1001 },
+        { label: "1001 unbroken ASCII", text: unbrokenAscii1001 },
+        { label: "1001 unbroken astral Unicode", text: unbrokenAstral1001 },
+      ];
+
+      // Check UI + API consistency in a real mounted VoiceoverGenerator component wired to POST /api/voiceover/generate
+      const globalWithAct = globalThis as typeof globalThis & {
+        IS_REACT_ACT_ENVIRONMENT?: boolean;
+      };
+      const prevActEnv = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const originalCreateObjectUrl = URL.createObjectURL;
+      const originalRevokeObjectUrl = URL.revokeObjectURL;
+      URL.createObjectURL = vi.fn(() => "blob:http://localhost/b0017-test");
+      URL.revokeObjectURL = vi.fn();
+
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (_input, init) => {
+          resetLocalVoiceoverRateLimitsForTests();
+          return POST(
+            new Request("http://localhost:3000/api/voiceover/generate", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-forwarded-for": "198.51.100.77",
+              },
+              body: typeof init?.body === "string" ? init.body : "",
+            })
+          );
+        });
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      try {
+        await act(async () => {
+          root.render(React.createElement(VoiceoverGenerator));
+        });
+
+        const textarea = container.querySelector(
+          "textarea"
+        ) as HTMLTextAreaElement | null;
+        const generateBtn = Array.from(
+          container.querySelectorAll("button")
+        ).find((b) =>
+          b.textContent?.includes("Generate voiceover")
+        ) as HTMLButtonElement | undefined;
+        expect(textarea).not.toBeNull();
+        expect(generateBtn).toBeDefined();
+
+        const nativeSetter = Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value"
+        )?.set;
+
+        for (const tc of validCases) {
+          const apiValidation = validateVoiceoverGeneratePayload({
+            text: tc.text,
+            voiceId: "Clara",
+            tone: "Natural",
+          });
+          expect(apiValidation.ok, tc.label).toBe(true);
+          if (apiValidation.ok) {
+            expect(apiValidation.data.takes.length).toBeGreaterThanOrEqual(
+              tc.expectedMinTakes
+            );
+            for (const take of apiValidation.data.takes) {
+              expect(take.characterCount).toBeLessThanOrEqual(500);
+              expect(loneSurrogatePattern.test(take.text)).toBe(false);
+            }
+            if (tc.unbroken) {
+              expect(
+                apiValidation.data.takes.map((t) => t.text).join("")
+              ).toBe(tc.text);
+            }
+          }
+
+          await act(async () => {
+            nativeSetter?.call(textarea, tc.text);
+            textarea?.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+
+          // UI enables Generate with no validation error
+          expect(generateBtn?.disabled, `${tc.label} UI enabled`).toBe(false);
+          expect(container.querySelector('[role="alert"]')).toBeNull();
+
+          // End-to-end UI -> API roundtrip succeeds without 400 rejection
+          await act(async () => {
+            generateBtn?.click();
+          });
+          expect(
+            container.querySelector('[role="alert"]'),
+            `${tc.label} API roundtrip`
+          ).toBeNull();
+        }
+
+        for (const bad of invalidCases) {
+          const apiValidation = validateVoiceoverGeneratePayload({
+            text: bad.text,
+            voiceId: "Clara",
+            tone: "Natural",
+          });
+          expect(apiValidation.ok, bad.label).toBe(false);
+          if (apiValidation.ok === false) {
+            expect(apiValidation.httpStatus).toBe(400);
+            expect(apiValidation.error.code).toBe("SCRIPT_TOO_LONG");
+          }
+
+          await act(async () => {
+            nativeSetter?.call(textarea, bad.text);
+            textarea?.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+
+          // UI disables Generate and shows 1,000-character limit error consistently
+          expect(generateBtn?.disabled, `${bad.label} UI disabled`).toBe(true);
+          expect(
+            container.querySelector('[role="alert"]')?.textContent
+          ).toContain("Script exceeds the 1,000-character limit.");
+        }
+
+        expect(fetchSpy).toHaveBeenCalledTimes(validCases.length);
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+        URL.createObjectURL = originalCreateObjectUrl;
+        URL.revokeObjectURL = originalRevokeObjectUrl;
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      }
+    });
+
+    it("B0017-4: retains the 4 discrete client-side playback presets (0.75x, 1.0x/1x, 1.25x, 1.5x) without a range slider and enforces server synthesisSpeed rejection", async () => {
+      const globalWithAct = globalThis as typeof globalThis & {
+        IS_REACT_ACT_ENVIRONMENT?: boolean;
+      };
+      const prevActEnv = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const originalCreateObjectUrl = URL.createObjectURL;
+      const originalRevokeObjectUrl = URL.revokeObjectURL;
+      URL.createObjectURL = vi.fn(() => "blob:http://localhost/b0017-speed");
+      URL.revokeObjectURL = vi.fn();
+
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (_input, init) =>
+          POST(
+            new Request("http://localhost:3000/api/voiceover/generate", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-forwarded-for": "198.51.100.88",
+              },
+              body: typeof init?.body === "string" ? init.body : "",
+            })
+          )
+        );
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      try {
+        expect(
+          VOICEOVER_STUDIO_CONFIG.speakingSpeed.playbackSpeed.options
+        ).toEqual([0.75, 1, 1.25, 1.5]);
+
+        await act(async () => {
+          root.render(React.createElement(VoiceoverGenerator));
+        });
+
+        const generateBtn = Array.from(
+          container.querySelectorAll("button")
+        ).find((b) => b.textContent?.includes("Generate voiceover"));
+        await act(async () => {
+          generateBtn?.click();
+        });
+
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(container.querySelector('input[type="range"]')).toBeNull();
+
+        const audioEl = container.querySelector(
+          "audio"
+        ) as HTMLAudioElement | null;
+        expect(audioEl).not.toBeNull();
+
+        const expectedPresets = [
+          { label: "0.75x", rate: 0.75 },
+          { label: "1x", rate: 1 },
+          { label: "1.25x", rate: 1.25 },
+          { label: "1.5x", rate: 1.5 },
+        ];
+
+        for (const preset of expectedPresets) {
+          const btn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === preset.label
+          );
+          expect(btn, `Preset button ${preset.label}`).toBeDefined();
+          await act(async () => {
+            btn?.click();
+          });
+          expect(btn?.getAttribute("aria-pressed")).toBe("true");
+          expect(audioEl?.playbackRate).toBe(preset.rate);
+        }
+
+        // Switching across all 4 playback presets triggers zero synthesis requests
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+        // Backend continues rejecting synthesisSpeed with HTTP 422
+        const speedRejected = validateVoiceoverGeneratePayload({
+          text: "Playback speed contract check.",
+          voiceId: "Clara",
+          tone: "Natural",
+          synthesisSpeed: 1.25,
+        });
+        expect(speedRejected.ok).toBe(false);
+        if (speedRejected.ok === false) {
+          expect(speedRejected.httpStatus).toBe(422);
+          expect(speedRejected.error.code).toBe("UNSUPPORTED_SYNTHESIS_SPEED");
+        }
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+        URL.createObjectURL = originalCreateObjectUrl;
+        URL.revokeObjectURL = originalRevokeObjectUrl;
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      }
+    });
+
+    it("B0017-5: enforces toolFaqs['voiceover-generator'] as the single authoritative FAQ source across ToolFaqSection, VOICEOVER_STUDIO_CONFIG, and FAQPage JSON-LD", async () => {
+      const canonicalFaqs = toolFaqs["voiceover-generator"];
+      expect(canonicalFaqs).toBeDefined();
+      expect(VOICEOVER_FAQ_ITEMS).toBe(canonicalFaqs);
+      expect(VOICEOVER_STUDIO_CONFIG.faqItems).toBe(canonicalFaqs);
+
+      const voiceoverTool = tools.find((t) => t.slug === "voiceover-generator")!;
+      const seo = getToolSeo("voiceover-generator");
+
+      const globalWithAct = globalThis as typeof globalThis & {
+        IS_REACT_ACT_ENVIRONMENT?: boolean;
+      };
+      const prevActEnv = globalWithAct.IS_REACT_ACT_ENVIRONMENT;
+      globalWithAct.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      const originalFirstAnswer = canonicalFaqs![0]!.a;
+      try {
+        const sentinelAnswer = `${originalFirstAnswer} [B0017-5 single-source propagation check]`;
+        canonicalFaqs![0]!.a = sentinelAnswer;
+
+        expect(VOICEOVER_STUDIO_CONFIG.faqItems[0]?.a).toBe(sentinelAnswer);
+
+        await act(async () => {
+          root.render(
+            React.createElement(ToolFaqSection, {
+              slug: "voiceover-generator",
+              toolName: voiceoverTool.name,
+            })
+          );
+        });
+
+        // Expand the first accordion item and verify live propagation to rendered UI
+        const firstQuestionBtn = Array.from(
+          container.querySelectorAll("button")
+        ).find((b) => b.textContent?.includes(canonicalFaqs![0]!.q));
+        expect(firstQuestionBtn).toBeDefined();
+        await act(async () => {
+          firstQuestionBtn?.click();
+        });
+        expect(container.textContent).toContain(
+          "[B0017-5 single-source propagation check]"
+        );
+
+        // Expand all 10 questions and confirm the privacy FAQ renders from the same source
+        const showAllBtn = Array.from(
+          container.querySelectorAll("button")
+        ).find((b) =>
+          b.textContent?.includes(`Show all ${canonicalFaqs!.length} questions`)
+        );
+        expect(showAllBtn).toBeDefined();
+        await act(async () => {
+          showAllBtn?.click();
+        });
+        const privacyBtn = Array.from(
+          container.querySelectorAll("button")
+        ).find((b) => /script text stored or shared/i.test(b.textContent ?? ""));
+        expect(privacyBtn).toBeDefined();
+        await act(async () => {
+          privacyBtn?.click();
+        });
+        expect(container.textContent).toContain(
+          "salted IP hash rate-limit counters"
+        );
+
+        const jsonLd = buildToolJsonLd(
+          voiceoverTool,
+          seo,
+          toolFaqs["voiceover-generator"] ?? []
+        ) as {
+          "@graph": Array<{
+            "@type": string;
+            mainEntity?: Array<{
+              name: string;
+              acceptedAnswer: { text: string };
+            }>;
+          }>;
+        };
+        const faqNode = jsonLd["@graph"].find(
+          (node) => node["@type"] === "FAQPage"
+        );
+        expect(faqNode?.mainEntity).toHaveLength(canonicalFaqs!.length);
+        expect(faqNode?.mainEntity?.[0]?.acceptedAnswer.text).toBe(
+          sentinelAnswer
+        );
+      } finally {
+        canonicalFaqs![0]!.a = originalFirstAnswer;
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+        globalWithAct.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      }
     });
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   decideRedirect,
   validatePostOrigin,
@@ -458,5 +458,33 @@ describe("handleGoPostService (Native POST handler on /go/:code)", () => {
     const res = await resolveShortLinkService({ code: "ok-link" }, { db: failingDb });
     expect(res.status).toBe("blocked");
     expect(db.clicks).toHaveLength(0);
+  });
+
+  it("returns branded 503 HTML page on GET /go/[code] when DB/salt throws (B0027)", async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSalt = process.env.IP_HASH_SALT;
+    const envMut = process.env as Record<string, string | undefined>;
+    envMut.NODE_ENV = "production";
+    delete envMut.IP_HASH_SALT;
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const { GET } = await import("../../app/go/[code]/route");
+      const req = new Request("https://marvedge.com/go/abc123zz", {
+        headers: { "x-vercel-forwarded-for": "203.0.113.55" },
+      });
+      const res = await GET(req, { params: Promise.resolve({ code: "abc123zz" }) });
+      expect(res.status).toBe(503);
+      expect(res.headers.get("content-type")).toContain("text/html");
+      expect(res.headers.get("Retry-After")).toBe("60");
+      const html = await res.text();
+      expect(html).toContain("Service Temporarily Unavailable");
+      expect(html).toContain("Marvedge");
+    } finally {
+      errSpy.mockRestore();
+      envMut.NODE_ENV = prevNodeEnv;
+      if (prevSalt !== undefined) envMut.IP_HASH_SALT = prevSalt;
+      else delete envMut.IP_HASH_SALT;
+    }
   });
 });
