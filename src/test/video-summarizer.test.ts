@@ -11,6 +11,7 @@ import {
   formatTranscriptionToTranscript,
   formatVideoSummaryAsMarkdown,
   normalizeImportedTextContent,
+  normalizeTwoSentenceTldr,
   parseChunkSummaryOutput,
   parseTimestampSeconds,
   parseVideoSummaryOutput,
@@ -353,6 +354,214 @@ Here is how routing works.
       ok: false,
       code: "too_long",
     });
+  });
+
+  it("BUG 1: preserves decimals, percentages, and version identifiers in normalizeTwoSentenceTldr while enforcing 2-sentence limit", () => {
+    expect(
+      normalizeTwoSentenceTldr(
+        "The model achieved 98.5% accuracy. Performance improved significantly.",
+      ),
+    ).toBe("The model achieved 98.5% accuracy. Performance improved significantly.");
+
+    expect(
+      normalizeTwoSentenceTldr(
+        "We upgraded from version 1.2.3. The system is now stable.",
+      ),
+    ).toBe("We upgraded from version 1.2.3. The system is now stable.");
+
+    expect(
+      normalizeTwoSentenceTldr(
+        "We upgraded from v1.2.3 to 2.0.14. Latency dropped by 42.75% across regions! Extra third sentence is trimmed.",
+      ),
+    ).toBe("We upgraded from v1.2.3 to 2.0.14. Latency dropped by 42.75% across regions!");
+
+    expect(normalizeTwoSentenceTldr("First question? Second exclamation! Third sentence.")).toBe(
+      "First question? Second exclamation!",
+    );
+    expect(normalizeTwoSentenceTldr("Single concise sentence without trailing period")).toBe(
+      "Single concise sentence without trailing period",
+    );
+    expect(normalizeTwoSentenceTldr("")).toBe("");
+    expect(normalizeTwoSentenceTldr("   \n\t  ")).toBe("");
+    expect(normalizeTwoSentenceTldr("... !!! ???")).toBe("");
+    expect(
+      normalizeTwoSentenceTldr(
+        "Dr. Patel upgraded the runtime (e.g. Python 3.12) across clusters. Error rate fell to 0.02%. Extra sentence dropped.",
+      ),
+    ).toBe(
+      "Dr. Patel upgraded the runtime (e.g. Python 3.12) across clusters. Error rate fell to 0.02%.",
+    );
+    expect(
+      normalizeTwoSentenceTldr(
+        "We monitor logs, metrics, etc. across all regions. Alerts fire automatically. Third sentence trimmed.",
+      ),
+    ).toBe("We monitor logs, metrics, etc. across all regions. Alerts fire automatically.");
+    expect(
+      normalizeTwoSentenceTldr(
+        "We monitor logs, metrics, etc. Alerts fire automatically. Third sentence trimmed.",
+      ),
+    ).toBe("We monitor logs, metrics, etc. Alerts fire automatically.");
+    expect(normalizeTwoSentenceTldr("First valid sentence. ... Second valid sentence. Third.")).toBe(
+      "First valid sentence. Second valid sentence.",
+    );
+
+    const parsedDecimalSummary = parseVideoSummaryOutput(
+      JSON.stringify({
+        tldr: "The model achieved 98.5% accuracy on v1.2.3. Performance improved significantly. Third sentence removed.",
+        keyPoints: ["98.5% accuracy on v1.2.3"],
+        chapters: [],
+        actionItems: [],
+      }),
+      { sourceTimestamps: [] },
+    );
+    expect(parsedDecimalSummary.ok).toBe(true);
+    if (parsedDecimalSummary.ok) {
+      expect(parsedDecimalSummary.data.tldr).toBe(
+        "The model achieved 98.5% accuracy on v1.2.3. Performance improved significantly.",
+      );
+    }
+  });
+
+  it("BUG 2: ignores spoken clock references in untimed transcripts while preserving genuine timecode anchors and timingSource rules", () => {
+    // 1. Untimed transcript with natural-language clock references -> zero source timestamps & zero chapters
+    const spokenClockTranscript =
+      "We will meet at 09:30. The presentation starts at 10:00 and Q&A wraps up by 11:15!";
+    expect(extractSourceTimestamps(spokenClockTranscript)).toEqual([]);
+
+    const validatedSpoken = validateTranscriptInput(spokenClockTranscript);
+    expect(validatedSpoken.ok).toBe(true);
+    if (validatedSpoken.ok) {
+      expect(validatedSpoken.hasTimestamps).toBe(false);
+      expect(validatedSpoken.timestamps).toEqual([]);
+    }
+
+    // Wrapped multi-line prose clock prepositions & AM/PM/timezone lines must also remain untimed
+    const wrappedAndMeridiemProse = [
+      "Everyone please join the call because we will meet at",
+      "09:30. The keynote presentation starts at",
+      "10:00 and concludes before lunch.",
+      "09:30 AM Doors open for attendees.",
+      "14:00 UTC Global broadcast begins.",
+    ].join("\n");
+    expect(extractSourceTimestamps(wrappedAndMeridiemProse)).toEqual([]);
+
+    const hallucinatedClockChapters = parseVideoSummaryOutput(
+      JSON.stringify({
+        tldr: "Team meets in the morning. Presentation follows.",
+        keyPoints: ["Standup at 09:30", "Presentation at 10:00"],
+        chapters: [
+          { timestamp: "09:30", title: "Morning Meeting", summary: "Spoken clock time" },
+          { timestamp: "10:00", title: "Presentation", summary: "Spoken clock time" },
+        ],
+        actionItems: [],
+      }),
+      { sourceTimestamps: extractSourceTimestamps(spokenClockTranscript) },
+    );
+    expect(hallucinatedClockChapters.ok).toBe(true);
+    if (hallucinatedClockChapters.ok) {
+      expect(hallucinatedClockChapters.data.chapters).toEqual([]);
+      expect(hallucinatedClockChapters.data.hasGroundedChapters).toBe(false);
+      expect(hallucinatedClockChapters.data.droppedHallucinatedChapters).toBe(2);
+    }
+
+    // 2. Valid timestamped formats: bare line-start, bracketed, HH:MM:SS, and multiple chapters
+    const validTimedTranscript = [
+      "00:30 Intro ending with a preposition to",
+      "00:45 Bare cue right after a caption line ending with to",
+      "[01:15] Architecture overview (note: daily sync is at 09:30)",
+      "01:02:15 Important discussion",
+      "Inline cues [01:05:00] and [01:10:30] also remain grounded.",
+    ].join("\n");
+    const extractedValid = extractSourceTimestamps(validTimedTranscript);
+    expect(extractedValid.map((t) => t.normalized)).toEqual([
+      "00:30",
+      "00:45",
+      "01:15",
+      "01:02:15",
+      "01:05:00",
+      "01:10:30",
+    ]);
+
+    const multiChapterParsed = parseVideoSummaryOutput(
+      JSON.stringify({
+        tldr: "Covered intro, architecture, and deep-dive discussion. Action items recorded.",
+        keyPoints: ["Intro", "Architecture", "Deep dive"],
+        chapters: [
+          { timestamp: "00:30", title: "Intro", summary: "Opening context" },
+          { timestamp: "01:15", title: "Architecture", summary: "System layout" },
+          { timestamp: "09:30", title: "Spoken Standup Time", summary: "Must be dropped" },
+          { timestamp: "01:02:15", title: "Important Discussion", summary: "Core trade-offs" },
+        ],
+        actionItems: [],
+      }),
+      { sourceTimestamps: extractedValid },
+    );
+    expect(multiChapterParsed.ok).toBe(true);
+    if (multiChapterParsed.ok) {
+      expect(multiChapterParsed.data.chapters.map((c) => c.timestamp)).toEqual([
+        "00:30",
+        "01:15",
+        "01:02:15",
+      ]);
+      expect(multiChapterParsed.data.droppedHallucinatedChapters).toBe(1);
+    }
+
+    // 3. Estimated transcription timing must NEVER report verified source timestamps
+    const estimatedWithTimeStrings = formatTranscriptionToTranscript({
+      text: "00:30 Spoken line without provider segments. We will meet at 09:30.",
+      timingSource: "estimated",
+      segments: [{ start: 0, end: 10, text: "Ignored because timingSource is estimated" }],
+    });
+    expect(estimatedWithTimeStrings.timingSource).toBe("estimated");
+    expect(estimatedWithTimeStrings.hasVerifiedTimestamps).toBe(false);
+    expect(estimatedWithTimeStrings.segmentCount).toBe(0);
+
+    const providerWithoutSegments = formatTranscriptionToTranscript({
+      text: " We will meet at 09:30 and 10:00. ",
+      timingSource: "provider",
+      segments: [],
+    });
+    expect(providerWithoutSegments.timingSource).toBe("estimated");
+    expect(providerWithoutSegments.hasVerifiedTimestamps).toBe(false);
+  });
+
+  it("BUG 3: parses timestamps followed by trailing punctuation while excluding punctuation from tokens and rejecting prose clocks", () => {
+    expect(parseTimestampSeconds("00:30.")).toBe(30);
+    expect(parseTimestampSeconds("01:20,")).toBe(80);
+    expect(parseTimestampSeconds("02:15!")).toBe(135);
+    expect(parseTimestampSeconds("03:40?")).toBe(220);
+    expect(parseTimestampSeconds("[00:30].")).toBe(30);
+    expect(parseTimestampSeconds("(01:02:15),")).toBe(3735);
+    expect(parseTimestampSeconds("00:05:10,450.")).toBe(310);
+    expect(parseTimestampSeconds("00:05:10.250!")).toBe(310);
+
+    const punctuatedTranscript = [
+      "00:30. Introduction",
+      "01:20, Main discussion",
+      "02:15! Important moment",
+      "03:40? Audience question",
+      "[04:50]. Bracketed period cue",
+      "(05:10), Parenthesized comma cue",
+      "00:06:15.500! Millisecond exclamation cue",
+      "07:00 - Dash separator cue",
+      "08:00: Colon separator cue",
+      "09:00; Semicolon separator cue",
+      "Spoken prose with punctuation: meet at 09:30. Start at 10:00, cheer at 10:15! Done by 10:45?",
+    ].join("\n");
+
+    const extracted = extractSourceTimestamps(punctuatedTranscript);
+    expect(extracted.map((t) => ({ raw: t.raw, normalized: t.normalized, seconds: t.seconds }))).toEqual([
+      { raw: "00:30", normalized: "00:30", seconds: 30 },
+      { raw: "01:20", normalized: "01:20", seconds: 80 },
+      { raw: "02:15", normalized: "02:15", seconds: 135 },
+      { raw: "03:40", normalized: "03:40", seconds: 220 },
+      { raw: "04:50", normalized: "04:50", seconds: 290 },
+      { raw: "05:10", normalized: "05:10", seconds: 310 },
+      { raw: "00:06:15", normalized: "06:15", seconds: 375 },
+      { raw: "07:00", normalized: "07:00", seconds: 420 },
+      { raw: "08:00", normalized: "08:00", seconds: 480 },
+      { raw: "09:00", normalized: "09:00", seconds: 540 },
+    ]);
   });
 });
 

@@ -194,12 +194,13 @@ describe("admin service: reports moderation", () => {
   const createMockDb = (initialReports: any[] = []) => {
     const reports = initialReports.map((r) => ({
       ...r,
-      reporterHash: r.reporterHash ?? r.reporter_hash ?? "hash",
+      linkId: r.linkId ?? r.code,
+      reporterIpHash: r.reporterIpHash ?? r.reporterHash ?? r.reporter_hash ?? "hash",
       createdAt: r.createdAt ?? r.created_at ?? new Date().toISOString(),
     }));
     const db = {
       _reports: reports,
-      linkReport: {
+      abuseReport: {
         findMany: async ({
           where,
           skip = 0,
@@ -378,7 +379,7 @@ describe("admin service: link status moderation & restore", () => {
           return data;
         },
       },
-      linkReport: {
+      abuseReport: {
         updateMany: async () => ({ count: 0 }),
       },
       $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -625,5 +626,43 @@ describe("admin routes: server handlers wiring", () => {
     expect(getRes.status).toBe(500); // Unset env key
     expect(postRes.status).toBe(500); // Unset env key
     expect(deleteRes.status).toBe(500); // Unset env key
+  });
+
+  it("returns JSON 500 server_misconfigured when IP_HASH_SALT is missing in production (B0028)", async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSalt = process.env.IP_HASH_SALT;
+    const prevKey = process.env.ADMIN_API_KEY;
+    const prevVercel = process.env.VERCEL;
+    const envMut = process.env as Record<string, string | undefined>;
+    envMut.NODE_ENV = "production";
+    envMut.VERCEL = "1";
+    delete envMut.IP_HASH_SALT;
+    delete envMut.ADMIN_API_KEY;
+
+    try {
+      const reqNoKey = new Request("http://localhost/api/admin/links/reports", {
+        headers: { "x-vercel-forwarded-for": "203.0.113.42" },
+      });
+      const resNoKey = await getReports(reqNoKey);
+      expect(resNoKey.status).toBe(500);
+      expect(resNoKey.headers.get("content-type")).toContain("application/json");
+      const bodyNoKey = (await resNoKey.json()) as { error?: { code?: string } };
+      expect(bodyNoKey.error?.code).toBe("server_misconfigured");
+
+      envMut.ADMIN_API_KEY = "some-configured-key";
+      const resMissingSalt = await getReports(reqNoKey);
+      expect(resMissingSalt.status).toBe(500);
+      expect(resMissingSalt.headers.get("content-type")).toContain("application/json");
+      const bodyMissingSalt = (await resMissingSalt.json()) as { error?: { code?: string } };
+      expect(bodyMissingSalt.error?.code).toBe("server_misconfigured");
+    } finally {
+      envMut.NODE_ENV = prevNodeEnv;
+      if (prevSalt !== undefined) envMut.IP_HASH_SALT = prevSalt;
+      else delete envMut.IP_HASH_SALT;
+      if (prevKey !== undefined) envMut.ADMIN_API_KEY = prevKey;
+      else delete envMut.ADMIN_API_KEY;
+      if (prevVercel !== undefined) envMut.VERCEL = prevVercel;
+      else delete envMut.VERCEL;
+    }
   });
 });

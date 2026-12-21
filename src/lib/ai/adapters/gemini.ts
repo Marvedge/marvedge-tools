@@ -373,9 +373,10 @@ export function createGeminiAdapter(cfg: GeminiConfig): AiProviderAdapter {
         { text: string } | { inlineData: { mimeType: string; data: string } }
       > = [{ text: req.userPrompt }];
 
+      const imageNoun = req.tool === "product-description-generator" ? "Product image" : "Screenshot";
       for (const img of req.images) {
         parts.push({
-          text: `Screenshot ${img.index} of ${req.images.length} (${img.name})${img.note ? ` — Context note: ${img.note}` : ""}:`,
+          text: `${imageNoun} ${img.index} of ${req.images.length} (${img.name})${img.note ? ` — Context note: ${img.note}` : ""}:`,
         });
         parts.push({
           inlineData: {

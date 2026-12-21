@@ -204,21 +204,36 @@ export async function GET(
 
   const responseHeaders = new Headers();
 
-  const result = await resolveShortLinkService(
-    { code },
-    {
-      req: request,
-      responseHeaders,
-      setResponseStatus: () => {},
-    },
-  );
+  let result;
+  try {
+    result = await resolveShortLinkService(
+      { code },
+      {
+        req: request,
+        responseHeaders,
+        setResponseStatus: () => {},
+      },
+    );
+  } catch (err) {
+    console.error("[go:GET] resolveShortLinkService failed:", err instanceof Error ? err.message : "unknown");
+    return new Response(
+      errorPage(
+        "Service Temporarily Unavailable",
+        "We're having trouble reaching the link service right now. Please try again later.",
+        nonce,
+      ),
+      {
+        status: 503,
+        headers: buildGoHtmlHeaders(nonce, { "Retry-After": "60" }),
+      },
+    );
+  }
 
   const setCookie = responseHeaders.get("Set-Cookie");
   const cookieHeader: Record<string, string> = setCookie ? { "Set-Cookie": setCookie } : {};
 
   switch (result.status) {
     case "ok": {
-      // eslint-disable-next-line no-control-regex
       if (/[\r\n\x00-\x1F\x7F]/.test(result.url)) {
         return new Response(
           errorPage(
@@ -309,7 +324,24 @@ export async function POST(
   { params }: { params: Promise<{ code: string }> },
 ): Promise<Response> {
   const { code } = await params;
-  const response = await handleGoPostService(request, code);
+  let response: Response;
+  try {
+    response = await handleGoPostService(request, code);
+  } catch (err) {
+    console.error("[go:POST] handleGoPostService failed:", err instanceof Error ? err.message : "unknown");
+    const nonce = generateCspNonce();
+    return new Response(
+      errorPage(
+        "Service Temporarily Unavailable",
+        "We're having trouble reaching the link service right now. Please try again later.",
+        nonce,
+      ),
+      {
+        status: 503,
+        headers: buildGoHtmlHeaders(nonce, { "Retry-After": "60" }),
+      },
+    );
+  }
 
   if (response.status === 401) {
     const nonce = generateCspNonce();
