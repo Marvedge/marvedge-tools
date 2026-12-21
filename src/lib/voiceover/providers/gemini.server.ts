@@ -1,6 +1,9 @@
 import "server-only";
 
-import { normalizeAudioToCanonicalPcm } from "../audio-normalizer";
+import {
+  normalizeAudioToCanonicalPcm,
+  parseGenericPcmWavBuffer,
+} from "../audio-normalizer";
 import {
   VOICEOVER_STUDIO_CONFIG,
   WAV_BIT_DEPTH,
@@ -27,7 +30,7 @@ import {
 
 export const GEMINI_API_BASE_URL =
   "https://generativelanguage.googleapis.com/v1beta";
-export const DEFAULT_GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
+export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
 export const DEFAULT_GEMINI_TAKE_TIMEOUT_MS = 25_000;
 export const DEFAULT_GEMINI_REQUEST_TIMEOUT_MS = 55_000;
 
@@ -80,27 +83,49 @@ export function resolveGeminiApiKey(): string | null {
   return fallback || null;
 }
 
-function parseMimeRateAndChannels(mimeType: string): {
-  isWav: boolean;
-  sampleRate: number;
-  channels: number;
-} {
-  const lower = mimeType.toLowerCase();
-  const isWav = lower.includes("audio/wav") || lower.includes("audio/x-wav");
-  const rateMatch = lower.match(/(?:rate|samplerate)=(\d+)/);
-  const chanMatch = lower.match(/channels=(\d+)/);
-  const sampleRate = rateMatch
-    ? Number.parseInt(rateMatch[1]!, 10)
-    : WAV_SAMPLE_RATE_HZ;
-  const channels = chanMatch ? Number.parseInt(chanMatch[1]!, 10) : WAV_CHANNELS;
+function parseGeminiAudioMimeType(mimeType: string):
+  | { ok: true; isWav: true }
+  | { ok: true; isWav: false; sampleRate: number; channels: number }
+  | { ok: false; reason: string } {
+  const lower = mimeType.toLowerCase().trim();
+  if (!lower) {
+    return { ok: false, reason: "Missing audio MIME type in Gemini response." };
+  }
+  if (
+    lower.startsWith("audio/wav") ||
+    lower.startsWith("audio/x-wav") ||
+    lower.startsWith("audio/wave")
+  ) {
+    return { ok: true, isWav: true };
+  }
+  if (lower.startsWith("audio/l16") || lower.startsWith("audio/pcm")) {
+    const rateMatch = lower.match(/(?:rate|samplerate)=(\d+)/);
+    if (!rateMatch) {
+      return {
+        ok: false,
+        reason: `Raw PCM MIME type "${mimeType}" is missing explicit sample rate metadata (rate=...).`,
+      };
+    }
+    const sampleRate = Number.parseInt(rateMatch[1]!, 10);
+    if (!Number.isFinite(sampleRate) || sampleRate <= 0) {
+      return {
+        ok: false,
+        reason: `Invalid sample rate in Gemini PCM MIME type "${mimeType}".`,
+      };
+    }
+    const chanMatch = lower.match(/channels=(\d+)/);
+    const channels = chanMatch ? Number.parseInt(chanMatch[1]!, 10) : WAV_CHANNELS;
+    if (!Number.isFinite(channels) || channels <= 0) {
+      return {
+        ok: false,
+        reason: `Invalid channel count in Gemini PCM MIME type "${mimeType}".`,
+      };
+    }
+    return { ok: true, isWav: false, sampleRate, channels };
+  }
   return {
-    isWav,
-    sampleRate:
-      Number.isFinite(sampleRate) && sampleRate > 0
-        ? sampleRate
-        : WAV_SAMPLE_RATE_HZ,
-    channels:
-      Number.isFinite(channels) && channels > 0 ? channels : WAV_CHANNELS,
+    ok: false,
+    reason: `Unsupported Gemini audio MIME type "${mimeType}".`,
   };
 }
 
@@ -291,9 +316,14 @@ export class GeminiVoiceoverGatewayAdapter implements VoiceoverGatewayAdapter {
           };
         }
 
-        const inlineData =
-          json.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-        if (!inlineData?.data) {
+        const parts = json.candidates?.[0]?.content?.parts ?? [];
+        const audioPart = parts.find(
+          (p) =>
+            typeof p?.inlineData?.data === "string" &&
+            p.inlineData.data.trim().length > 0
+        );
+        const inlineData = audioPart?.inlineData;
+        if (!inlineData?.data || !inlineData.mimeType) {
           return {
             httpStatus: 502,
             body: {
@@ -301,7 +331,22 @@ export class GeminiVoiceoverGatewayAdapter implements VoiceoverGatewayAdapter {
               error: {
                 code: "GATEWAY_ERROR",
                 message:
-                  "Gemini speech API returned an empty audio payload.",
+                  "Gemini speech API returned no valid audio part with MIME type.",
+                retryable: true,
+              },
+            },
+          };
+        }
+
+        const mimeParsed = parseGeminiAudioMimeType(inlineData.mimeType);
+        if (!mimeParsed.ok) {
+          return {
+            httpStatus: 502,
+            body: {
+              ok: false,
+              error: {
+                code: "GATEWAY_ERROR",
+                message: mimeParsed.reason,
                 retryable: true,
               },
             },
@@ -323,31 +368,53 @@ export class GeminiVoiceoverGatewayAdapter implements VoiceoverGatewayAdapter {
           };
         }
 
-        const mimeInfo = parseMimeRateAndChannels(
-          inlineData.mimeType || "audio/L16;codec=pcm;rate=24000"
-        );
-        observedSourceSampleRate = mimeInfo.sampleRate;
-
-        if (!mimeInfo.isWav && (decoded.bytes.byteLength === 0 || decoded.bytes.byteLength % 2 !== 0)) {
-          return {
-            httpStatus: 502,
-            body: {
-              ok: false,
-              error: {
-                code: "GATEWAY_ERROR",
-                message:
-                  "Gemini returned empty or truncated 16-bit PCM audio.",
-                retryable: true,
+        let sourceSampleRate: number;
+        let sourceChannels: number;
+        if (mimeParsed.isWav) {
+          const wavMeta = parseGenericPcmWavBuffer(decoded.bytes);
+          if (!wavMeta.ok) {
+            return {
+              httpStatus: 502,
+              body: {
+                ok: false,
+                error: {
+                  code: "GATEWAY_ERROR",
+                  message: `Gemini returned malformed WAV audio: ${wavMeta.reason}`,
+                  retryable: true,
+                },
               },
-            },
-          };
+            };
+          }
+          sourceSampleRate = wavMeta.wav.sampleRate;
+          sourceChannels = wavMeta.wav.channels;
+        } else {
+          if (
+            decoded.bytes.byteLength === 0 ||
+            decoded.bytes.byteLength % 2 !== 0
+          ) {
+            return {
+              httpStatus: 502,
+              body: {
+                ok: false,
+                error: {
+                  code: "GATEWAY_ERROR",
+                  message:
+                    "Gemini returned empty or truncated 16-bit PCM audio.",
+                  retryable: true,
+                },
+              },
+            };
+          }
+          sourceSampleRate = mimeParsed.sampleRate;
+          sourceChannels = mimeParsed.channels;
         }
+        observedSourceSampleRate = sourceSampleRate;
 
         const normalized = normalizeAudioToCanonicalPcm({
           bytes: decoded.bytes,
-          mimeType: inlineData.mimeType || "audio/L16;codec=pcm;rate=24000",
-          sampleRate: mimeInfo.sampleRate,
-          channels: mimeInfo.channels,
+          mimeType: inlineData.mimeType,
+          sampleRate: sourceSampleRate,
+          channels: sourceChannels,
           bitDepth: WAV_BIT_DEPTH,
         });
         if (!normalized.ok) {
