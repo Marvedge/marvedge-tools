@@ -21,7 +21,7 @@ import {
 import { getLinkInfo, updateLink } from "@/lib/links.functions";
 import { CopyBtn, ErrorNote, inputCls } from "../ui";
 import { formatLinkDate, formatLinkError, getStatusBadge } from "./links-ui-helpers";
-import { MIN_LINK_PASSWORD_LENGTH, PasswordStrengthBar } from "./PasswordStrengthBar";
+import { MIN_LINK_PASSWORD_LENGTH, PasswordInput, PasswordStrengthBar } from "./PasswordStrengthBar";
 import type { LinkStats, StoredCreatorLink } from "./types";
 
 interface CreatorLinkManagerProps {
@@ -703,12 +703,10 @@ function CreatorLinkCard({
       {showPwEdit && (
         <div className="mt-3 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-3 text-xs space-y-2">
           <label className="block font-semibold text-[#000000]">Update Password:</label>
-          <input
-            type="password"
-            minLength={MIN_LINK_PASSWORD_LENGTH}
+          <PasswordInput
+            ariaLabel="Update password"
             value={newPw}
-            onChange={(e) => setNewPw(e.target.value)}
-            placeholder={`At least ${MIN_LINK_PASSWORD_LENGTH} characters`}
+            onChange={setNewPw}
             className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
           />
           <PasswordStrengthBar password={newPw} />

@@ -1,5 +1,8 @@
 "use client";
 
+import { useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
+
 export interface PasswordStrengthResult {
   score: 0 | 1 | 2 | 3 | 4;
   label: string;
@@ -58,6 +61,52 @@ export function getPasswordStrength(password: string): PasswordStrengthResult {
     return { score: 3, label: "Good", barClass: "bg-lime-600", textClass: "text-lime-700" };
   }
   return { score: 4, label: "Strong", barClass: "bg-emerald-600", textClass: "text-emerald-700" };
+}
+
+export function PasswordInput({
+  value,
+  onChange,
+  placeholder,
+  minLength = MIN_LINK_PASSWORD_LENGTH,
+  className = "",
+  ariaLabel = "Password",
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  minLength?: number;
+  className?: string;
+  ariaLabel?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <div className="relative">
+      <input
+        type={visible ? "text" : "password"}
+        aria-label={ariaLabel}
+        minLength={minLength}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder ?? `At least ${minLength} characters`}
+        className={`${className} pr-10`}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? "Hide password" : "Show password"}
+        aria-pressed={visible}
+        title={visible ? "Hide password" : "Show password"}
+        className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-1 text-[#4A4740] transition-colors hover:bg-[#FAF7F0] hover:text-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+      >
+        {visible ? (
+          <EyeOff className="h-4 w-4" aria-hidden="true" />
+        ) : (
+          <Eye className="h-4 w-4" aria-hidden="true" />
+        )}
+      </button>
+    </div>
+  );
 }
 
 export function PasswordStrengthBar({ password }: { password: string }) {
