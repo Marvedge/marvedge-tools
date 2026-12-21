@@ -371,6 +371,16 @@ function CreatorLinkCard({
       } else {
         setShowPwEdit(false);
         setNewPw("");
+        setStats((prev) =>
+          prev
+            ? {
+                ...prev,
+                hasPassword: res.link.hasPassword,
+                failedPasswordAttempts: 0,
+                tooManyPasswordAttempts: false,
+              }
+            : prev,
+        );
         setActionMsg(remove ? "Password protection removed." : "Password updated. Failed attempts reset.");
         void fetchStats();
         setTimeout(() => setActionMsg(null), 3000);

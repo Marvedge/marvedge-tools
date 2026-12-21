@@ -81,6 +81,38 @@ async function trySetResponseHeader(
   deps?.responseHeaders?.set(name, value);
 }
 
+async function countPasswordAttemptsSinceReset(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  code: string,
+): Promise<{ failedCount: number; rateLimitedCount: number; total: number }> {
+  try {
+    const lastReset = await db.auditLog?.findFirst?.({
+      where: { linkId: code, eventType: "password.reset" },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    const createdAtFilter = lastReset?.createdAt ? { createdAt: { gt: lastReset.createdAt } } : {};
+
+    const [failedRaw, rateLimitedRaw] = await Promise.all([
+      db.auditLog?.count?.({
+        where: { linkId: code, eventType: "password.failed", ...createdAtFilter },
+      }),
+      db.auditLog?.count?.({
+        where: { linkId: code, eventType: "password.rate_limited", ...createdAtFilter },
+      }),
+    ]);
+
+    const failedCount = typeof failedRaw === "number" && Number.isFinite(failedRaw) ? failedRaw : 0;
+    const rateLimitedCount =
+      typeof rateLimitedRaw === "number" && Number.isFinite(rateLimitedRaw) ? rateLimitedRaw : 0;
+
+    return { failedCount, rateLimitedCount, total: failedCount + rateLimitedCount };
+  } catch {
+    return { failedCount: 0, rateLimitedCount: 0, total: 0 };
+  }
+}
+
 function isSafeRedirectUrl(url: string): boolean {
   if (typeof url !== "string" || url.length === 0 || url.length > 2048) return false;
   if (/[\x00-\x20\x7F]/.test(url)) return false;
@@ -515,19 +547,7 @@ export async function resolveShortLinkService(
     const AUTO_DISABLE_PASSWORD_ATTEMPTS = 10;
     const maybeAutoDisableForPasswordAttempts = async (): Promise<boolean> => {
       try {
-        const [failedCount, rateLimitedCount] = await Promise.all([
-          db.auditLog?.count?.({
-            where: { linkId: input.code, eventType: "password.failed" },
-          }),
-          db.auditLog?.count?.({
-            where: { linkId: input.code, eventType: "password.rate_limited" },
-          }),
-        ]);
-        const total =
-          (typeof failedCount === "number" && Number.isFinite(failedCount) ? failedCount : 0) +
-          (typeof rateLimitedCount === "number" && Number.isFinite(rateLimitedCount)
-            ? rateLimitedCount
-            : 0);
+        const { total } = await countPasswordAttemptsSinceReset(db, input.code);
         if (total > AUTO_DISABLE_PASSWORD_ATTEMPTS) {
           await db.shortLink.update({
             where: { code: input.code },
@@ -880,28 +900,12 @@ export async function getLinkInfoService(
   let failedPasswordAttempts = 0;
   let tooManyPasswordAttempts = false;
   if (row.passwordHash) {
-    try {
-      const [failedCount, rateLimitedCount] = await Promise.all([
-        db.auditLog?.count?.({
-          where: { linkId: input.code, eventType: "password.failed" },
-        }),
-        db.auditLog?.count?.({
-          where: { linkId: input.code, eventType: "password.rate_limited" },
-        }),
-      ]);
-      if (typeof failedCount === "number" && Number.isFinite(failedCount)) {
-        failedPasswordAttempts = failedCount;
-      }
-      if (
-        (typeof rateLimitedCount === "number" && rateLimitedCount > 0) ||
-        failedPasswordAttempts >= LIMITS.password.limit
-      ) {
-        tooManyPasswordAttempts = true;
-      }
-    } catch {
-      failedPasswordAttempts = 0;
-      tooManyPasswordAttempts = false;
-    }
+    const { failedCount, rateLimitedCount } = await countPasswordAttemptsSinceReset(
+      db,
+      input.code,
+    );
+    failedPasswordAttempts = failedCount;
+    tooManyPasswordAttempts = rateLimitedCount > 0 || failedCount >= LIMITS.password.limit;
   }
 
   return {
@@ -1049,18 +1053,22 @@ export async function updateLinkService(
     return { ok: false, error: "invalid_request" };
   }
 
-  // Reset failed password attempts and lockouts whenever password is updated or removed
+  // Reset failed password attempts and lockouts whenever password is updated or removed.
+  // Records an append-only `password.reset` marker so prior failures stop counting even if
+  // audit_log DELETE is disallowed, and clears active `pw:<code>:*` rate-limit buckets.
   if (input.password !== undefined) {
-    try {
-      await db.auditLog?.deleteMany?.({
-        where: {
-          linkId: input.code,
-          eventType: { in: ["password.failed", "password.rate_limited"] },
-        },
-      });
-    } catch {
-      // Best-effort reset
-    }
+    await recordAuditEvent(
+      {
+        actorType: "creator",
+        eventType: "password.reset",
+        linkId: input.code,
+        requestId: getOrCreateRequestId(req),
+        ipHash,
+        level: "info",
+        metadata: { removed: input.password === null },
+      },
+      db,
+    );
     try {
       await db.rateLimit?.deleteMany?.({
         where: {
