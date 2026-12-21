@@ -45,6 +45,7 @@ import {
   parseScreenshotGuideResponse,
   prepareScreenshotUpload,
   SCREENSHOT_GUIDE_MAX_COUNT,
+  SCREENSHOT_NOTE_MAX_LENGTH,
   SCREENSHOT_PRIVACY_REMINDER,
   type GeneratedGuide,
   type GuideFormat,
@@ -169,6 +170,7 @@ const DEFAULT_SAMPLE_GUIDE: GeneratedGuide = {
       id: "step-1",
       stepNumber: 1,
       screenshotIndex: 1,
+      screenshotName: "domain-settings.png",
       heading: "Navigate to Domain Settings",
       instruction: "Click on Settings in the left sidebar and select the Custom Domains tab.",
       imageUrl: screen1,
@@ -189,6 +191,7 @@ const DEFAULT_SAMPLE_GUIDE: GeneratedGuide = {
       id: "step-2",
       stepNumber: 2,
       screenshotIndex: 2,
+      screenshotName: "dns-records.png",
       heading: "Enter CNAME and TXT verification records",
       instruction: "Copy the provided DNS records into your DNS provider (Cloudflare, GoDaddy, or Namecheap).",
       imageUrl: screen2,
@@ -209,6 +212,7 @@ const DEFAULT_SAMPLE_GUIDE: GeneratedGuide = {
       id: "step-3",
       stepNumber: 3,
       screenshotIndex: 3,
+      screenshotName: "activate-ssl.png",
       heading: "Confirm and activate SSL certification",
       instruction: "Click Verify Domain to activate automated TLS certificate provisioning.",
       imageUrl: screen3,
@@ -253,7 +257,7 @@ export function ScreenshotGuide() {
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [guide, setGuide] = useState<GeneratedGuide>(DEFAULT_SAMPLE_GUIDE);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; variant: "success" | "error" } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [draggedShotIdx, setDraggedShotIdx] = useState<number | null>(null);
   const [activeDragStep, setActiveDragStep] = useState<number | null>(null);
@@ -344,12 +348,20 @@ export function ScreenshotGuide() {
 
   // Toast timer
   useEffect(() => {
-    if (!toastMessage) return;
-    const t = setTimeout(() => setToastMessage(null), 2500);
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2500);
     return () => clearTimeout(t);
-  }, [toastMessage]);
+  }, [toast]);
 
-  const showToast = (msg: string) => setToastMessage(msg);
+  const showToast = (message: string, variant: "success" | "error" = "success") =>
+    setToast({ message, variant });
+
+  const updateShotNote = (shotId: string, nextNote: string) => {
+    const bounded = nextNote.slice(0, SCREENSHOT_NOTE_MAX_LENGTH);
+    setShots((prev) =>
+      prev.map((shot) => (shot.id === shotId ? { ...shot, note: bounded } : shot)),
+    );
+  };
 
   const handleFiles = async (files: FileList | File[]) => {
     const rawFiles = Array.from(files);
@@ -526,13 +538,21 @@ export function ScreenshotGuide() {
   };
 
   const addStepAfter = (stepIdx: number) => {
+    const targetShot = shots[stepIdx + 1] ?? shots[shots.length - 1];
     setGuide((prev) => {
       const newStep: GuideStep = {
         id: `step-${Date.now()}`,
         stepNumber: stepIdx + 2,
+        ...(targetShot
+          ? {
+              screenshotIndex:
+                (shots.findIndex((s) => s.id === targetShot.id) + 1) || stepIdx + 2,
+              screenshotName: targetShot.name,
+            }
+          : {}),
         heading: "Next action step",
         instruction: "Click on the designated button to proceed with configuration.",
-        imageUrl: shots[stepIdx + 1]?.url || shots[shots.length - 1]?.url || screen1,
+        imageUrl: targetShot?.url || screen1,
         annotation: {
           x: 50,
           y: 50,
@@ -684,7 +704,7 @@ export function ScreenshotGuide() {
           ? err.message
           : "Unable to analyze screenshots right now. Please try again.";
       setErrorMessage(message);
-      showToast(message);
+      showToast(message, "error");
     } finally {
       if (mountedRef.current && !controller.signal.aborted) {
         if (visionAttempted && gatewayStatus?.botProtectionRequired) {
@@ -697,10 +717,27 @@ export function ScreenshotGuide() {
   };
 
   // EXPORT 1: COPY AS MARKDOWN (SOP or Tutorial format)
-  const exportCopyMarkdown = (targetFormat: GuideFormat = outputStyle) => {
+  const exportCopyMarkdown = async (targetFormat: GuideFormat = outputStyle) => {
     const text = formatGuideAsMarkdown(guide, targetFormat);
-    void navigator.clipboard?.writeText(text);
-    showToast(`Copied ${targetFormat === "sop" ? "SOP" : "Tutorial"} Markdown!`);
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    if (!clipboard || typeof clipboard.writeText !== "function") {
+      const msg =
+        "Clipboard access is unavailable in this browser. Use the .md or HTML download buttons instead.";
+      setErrorMessage(msg);
+      showToast(msg, "error");
+      return;
+    }
+
+    try {
+      await clipboard.writeText(text);
+      setErrorMessage(null);
+      showToast(`Copied ${targetFormat === "sop" ? "SOP" : "Tutorial"} Markdown!`, "success");
+    } catch {
+      const msg =
+        "Could not copy Markdown to clipboard (permission denied or blocked). Use the .md download button instead.";
+      setErrorMessage(msg);
+      showToast(msg, "error");
+    }
   };
 
   // EXPORT 1B: DOWNLOAD .MD FILE (SOP or Tutorial format)
@@ -723,21 +760,49 @@ export function ScreenshotGuide() {
   const exportCopyRichText = async (targetFormat: GuideFormat = outputStyle) => {
     const html = formatGuideAsRichTextHtml(guide, targetFormat);
     const plainText = formatGuideAsMarkdown(guide, targetFormat);
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
 
-    try {
-      const blobHtml = new Blob([html], { type: "text/html" });
-      const blobText = new Blob([plainText], { type: "text/plain" });
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/html": blobHtml,
-          "text/plain": blobText,
-        }),
-      ]);
-      showToast("Copied Rich Text! Ready to paste into Google Docs or Word.");
-    } catch {
-      void navigator.clipboard?.writeText(plainText);
-      showToast("Copied text to clipboard!");
+    if (!clipboard) {
+      const msg =
+        "Clipboard access is unavailable in this browser. Use the .md or HTML download buttons instead.";
+      setErrorMessage(msg);
+      showToast(msg, "error");
+      return;
     }
+
+    if (typeof clipboard.write === "function" && typeof ClipboardItem !== "undefined") {
+      try {
+        const blobHtml = new Blob([html], { type: "text/html" });
+        const blobText = new Blob([plainText], { type: "text/plain" });
+        await clipboard.write([
+          new ClipboardItem({
+            "text/html": blobHtml,
+            "text/plain": blobText,
+          }),
+        ]);
+        setErrorMessage(null);
+        showToast("Copied Rich Text! Ready to paste into Google Docs or Word.", "success");
+        return;
+      } catch {
+        // Fall through to verified writeText fallback only if available
+      }
+    }
+
+    if (typeof clipboard.writeText === "function") {
+      try {
+        await clipboard.writeText(plainText);
+        setErrorMessage(null);
+        showToast("Copied plain-text Markdown fallback to clipboard!", "success");
+        return;
+      } catch {
+        // Fall through to explicit error reporting below
+      }
+    }
+
+    const msg =
+      "Could not copy Rich Text to clipboard (permission denied or unsupported). Use the .md or HTML download buttons instead.";
+    setErrorMessage(msg);
+    showToast(msg, "error");
   };
 
   // EXPORT 3: DOWNLOAD STANDALONE HTML (SOP or Tutorial format)
@@ -763,10 +828,22 @@ export function ScreenshotGuide() {
   return (
     <div className="relative mx-auto max-w-6xl w-full px-4 py-8">
       {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-[#000000] bg-[#000000] px-4 py-3 text-sm font-semibold text-[#FAF7F0] shadow-2xl animate-in fade-in slide-in-from-bottom-3 duration-200">
-          <CheckCircle2 className="h-4 w-4 text-blue-400" />
-          <span>{toastMessage}</span>
+      {toast && (
+        <div
+          role={toast.variant === "error" ? "status" : "status"}
+          data-toast-variant={toast.variant}
+          className={`fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold shadow-2xl animate-in fade-in slide-in-from-bottom-3 duration-200 ${
+            toast.variant === "error"
+              ? "border-rose-700 bg-rose-950 text-rose-50"
+              : "border-[#000000] bg-[#000000] text-[#FAF7F0]"
+          }`}
+        >
+          {toast.variant === "error" ? (
+            <AlertTriangle className="h-4 w-4 text-rose-300" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 text-blue-400" />
+          )}
+          <span>{toast.message}</span>
         </div>
       )}
 
@@ -971,6 +1048,61 @@ export function ScreenshotGuide() {
                     </div>
                   ))}
                 </div>
+
+                {/* Per-Screenshot Context Notes (Optional, <= 200 chars) */}
+                <div className="mt-3 space-y-2 border-t border-[#EFECE6] pt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-[#1A1917]">
+                      Per-screenshot context notes{" "}
+                      <span className="font-normal text-[#78716C]">(Optional)</span>
+                    </span>
+                    <span className="text-[10px] text-[#78716C]">
+                      Max {SCREENSHOT_NOTE_MAX_LENGTH} chars/note
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {shots.map((shot, idx) => {
+                      const noteVal = shot.note ?? "";
+                      return (
+                        <div key={`note-${shot.id}`} className="flex items-center gap-2">
+                          <label
+                            htmlFor={`shot-note-${shot.id}`}
+                            className="w-28 shrink-0 truncate text-[11px] font-medium text-[#4A4740]"
+                            title={`Screenshot ${idx + 1}: ${shot.name}`}
+                          >
+                            {idx + 1}. {shot.name}
+                          </label>
+                          <div className="relative flex-1">
+                            <input
+                              id={`shot-note-${shot.id}`}
+                              type="text"
+                              maxLength={SCREENSHOT_NOTE_MAX_LENGTH}
+                              value={noteVal}
+                              onChange={(e) => updateShotNote(shot.id, e.target.value)}
+                              placeholder="Optional note: what happens here?"
+                              aria-label={`Context note for screenshot ${idx + 1} (${shot.name})`}
+                              className="w-full rounded-lg border border-[#D6CCB5] bg-white px-2.5 py-1.5 pr-12 text-xs text-[#1A1917] placeholder:text-[#9E988D] focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                            />
+                            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] text-[#78716C]">
+                              {noteVal.length}/{SCREENSHOT_NOTE_MAX_LENGTH}
+                            </span>
+                          </div>
+                          {noteVal.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => updateShotNote(shot.id, "")}
+                              aria-label={`Clear note for screenshot ${idx + 1}`}
+                              title="Clear note"
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#D6CCB5] bg-white text-[#4A4740] hover:border-red-300 hover:bg-red-50 hover:text-red-600"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1114,7 +1246,7 @@ export function ScreenshotGuide() {
 
                 <button
                   type="button"
-                  onClick={() => exportCopyMarkdown(outputStyle)}
+                  onClick={() => void exportCopyMarkdown(outputStyle)}
                   className="flex items-center gap-1.5 rounded-lg border border-[#D6CCB5] bg-white px-3 py-1.5 text-xs font-semibold text-[#1A1917] hover:border-[#000000] hover:bg-[#FAF7F0] transition active:scale-95 shadow-xs"
                   title="Copy SOP or Tutorial as Markdown"
                 >
@@ -1188,18 +1320,69 @@ export function ScreenshotGuide() {
                 <Edit3 className="h-3.5 w-3.5 text-[#78716C] absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
               </div>
 
-              {guide.prerequisites && guide.prerequisites.length > 0 && (
-                <div className="rounded-xl border border-[#D6CCB5]/80 bg-[#FAF7F0]/60 px-4 py-2.5 text-xs text-[#4A4740]">
-                  <span className="font-bold text-[#1A1917] uppercase tracking-wider text-[10px] block mb-1">
-                    {outputStyle === "sop" ? "Prerequisites" : "Before You Start"}
+              <div className="rounded-xl border border-[#D6CCB5]/80 bg-[#FAF7F0]/60 px-4 py-3 text-xs text-[#4A4740] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#1A1917] uppercase tracking-wider text-[10px]">
+                    {outputStyle === "sop" ? "Prerequisites" : "Before You Start"}{" "}
+                    <span className="font-normal normal-case text-[#78716C]">(Optional)</span>
                   </span>
-                  <ul className="list-disc pl-4 space-y-0.5">
-                    {guide.prerequisites.map((req, rIdx) => (
-                      <li key={rIdx}>{req}</li>
-                    ))}
-                  </ul>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setGuide((prev) => ({
+                        ...prev,
+                        prerequisites: [...(prev.prerequisites ?? []), ""],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-[#D6CCB5] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1A1917] hover:border-blue-500 hover:text-blue-600 print:hidden"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Add prerequisite</span>
+                  </button>
                 </div>
-              )}
+
+                {guide.prerequisites && guide.prerequisites.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {guide.prerequisites.map((req, rIdx) => (
+                      <div key={rIdx} className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={req}
+                          aria-label={`Prerequisite ${rIdx + 1}`}
+                          onChange={(e) => {
+                            const next = [...(guide.prerequisites ?? [])];
+                            next[rIdx] = e.target.value;
+                            setGuide({ ...guide, prerequisites: next });
+                          }}
+                          placeholder="e.g. Workspace admin role required"
+                          className="flex-1 rounded-lg border border-[#D6CCB5] bg-white px-2.5 py-1.5 text-xs text-[#1A1917] placeholder:text-[#9E988D] focus:border-blue-600 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = (guide.prerequisites ?? []).filter(
+                              (_, i) => i !== rIdx,
+                            );
+                            setGuide({
+                              ...guide,
+                              prerequisites: next.length > 0 ? next : undefined,
+                            });
+                          }}
+                          aria-label={`Remove prerequisite ${rIdx + 1}`}
+                          title="Remove prerequisite"
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#D6CCB5] bg-white text-[#4A4740] hover:border-red-300 hover:bg-red-50 hover:text-red-600 print:hidden"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-[#78716C]">
+                    No prerequisites added. Click &ldquo;Add prerequisite&rdquo; if readers need setup or permissions first.
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* Numbered Step Cards */}
@@ -1240,6 +1423,32 @@ export function ScreenshotGuide() {
                           className="w-full text-xs md:text-sm text-[#4A4740] bg-transparent border-b border-transparent hover:border-[#D6CCB5] focus:border-blue-600 focus:outline-none resize-none"
                           placeholder="Describe specific instruction..."
                         />
+                        {/* Editable Optional Step Tip / SOP Note */}
+                        <div className="pt-1">
+                          <label
+                            htmlFor={`step-tip-${step.id || idx}`}
+                            className="block text-[10px] font-semibold uppercase tracking-wider text-[#78716C] mb-0.5"
+                          >
+                            {outputStyle === "sop" ? "SOP Note (Optional)" : "Tip (Optional)"}
+                          </label>
+                          <input
+                            id={`step-tip-${step.id || idx}`}
+                            type="text"
+                            value={step.tip ?? ""}
+                            aria-label={`Step ${step.stepNumber} optional tip`}
+                            onChange={(e) => {
+                              const copy = [...guide.steps];
+                              const nextTip = e.target.value;
+                              copy[idx] = {
+                                ...copy[idx]!,
+                                tip: nextTip.length > 0 ? nextTip : undefined,
+                              };
+                              setGuide({ ...guide, steps: copy });
+                            }}
+                            placeholder="Optional tip or edge-case note for this step..."
+                            className="w-full rounded-lg border border-[#D6CCB5]/80 bg-white/80 px-2.5 py-1 text-xs text-[#4A4740] placeholder:text-[#9E988D] focus:border-blue-600 focus:bg-white focus:outline-none"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -1826,15 +2035,35 @@ export function ScreenshotGuide() {
               ))}
             </div>
 
-            {/* Verification Check */}
-            {guide.verification && (
-              <div className="rounded-2xl border border-[#D6CCB5]/80 bg-[#FAF7F0]/70 px-4 py-3 text-xs text-[#1A1917]">
-                <span className="font-bold uppercase tracking-wider text-[10px] text-[#537190] block mb-0.5">
-                  {outputStyle === "sop" ? "Verification Check" : "Wrap-Up Check"}
-                </span>
-                <span>{guide.verification}</span>
-              </div>
-            )}
+            {/* Verification Check (Editable, Optional) */}
+            <div className="rounded-2xl border border-[#D6CCB5]/80 bg-[#FAF7F0]/70 px-4 py-3 text-xs text-[#1A1917] space-y-1.5">
+              <label
+                htmlFor="guide-verification-input"
+                className="font-bold uppercase tracking-wider text-[10px] text-[#537190] block"
+              >
+                {outputStyle === "sop" ? "Verification Check" : "Wrap-Up Check"}{" "}
+                <span className="font-normal normal-case text-[#78716C]">(Optional)</span>
+              </label>
+              <textarea
+                id="guide-verification-input"
+                rows={2}
+                aria-label={outputStyle === "sop" ? "Verification check" : "Wrap-up check"}
+                value={guide.verification ?? ""}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setGuide({
+                    ...guide,
+                    verification: val.length > 0 ? val : undefined,
+                  });
+                }}
+                placeholder={
+                  outputStyle === "sop"
+                    ? "Optional final check confirming the procedure succeeded..."
+                    : "Optional wrap-up check for readers..."
+                }
+                className="w-full rounded-lg border border-[#D6CCB5] bg-white px-2.5 py-1.5 text-xs text-[#1A1917] placeholder:text-[#9E988D] focus:border-blue-600 focus:outline-none resize-y"
+              />
+            </div>
 
             {/* Bottom Add Step Button */}
             <div className="pt-2 text-center print:hidden">

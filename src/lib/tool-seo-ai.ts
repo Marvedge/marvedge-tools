@@ -1059,7 +1059,7 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
           target: "SOP & Tutorial Markdown + HTML",
           status: "Yes",
           detail:
-            "Exports both SOP and Tutorial formats as copyable/downloadable Markdown (.md) and standalone HTML (.html).",
+            "Exports SOP and Tutorial formats as Markdown (.md with screenshot references and hotspot coordinates), Rich Text, and standalone HTML (.html with embedded screenshots and positioned hotspots).",
         },
       ],
     },
