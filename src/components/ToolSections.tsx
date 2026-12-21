@@ -19,7 +19,7 @@ function StatusBadge({ status }: { status: ToolStatusValue }) {
       </span>
     );
   }
-  if (status === "Partial") {
+  if (status === "Partial" || status === "Conditional") {
     return (
       <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
         <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -27,10 +27,20 @@ function StatusBadge({ status }: { status: ToolStatusValue }) {
       </span>
     );
   }
+  if (status === "No") {
+    return (
+      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
+        <X className="h-3 w-3 shrink-0" aria-hidden="true" />
+        Unsupported
+      </span>
+    );
+  }
+  // Any other value (for example "Explicit rule") is a documented rule, not a
+  // missing feature, so it must not show a red "Unsupported" badge (B0034).
   return (
-    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
-      <X className="h-3 w-3 shrink-0" aria-hidden="true" />
-      Unsupported
+    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-2.5 py-0.5 text-xs font-semibold text-[#4A4740]">
+      <Info className="h-3 w-3 shrink-0" aria-hidden="true" />
+      Rule
     </span>
   );
 }

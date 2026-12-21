@@ -153,7 +153,7 @@ export function Navbar({ voiceoverEnabled = false }: { voiceoverEnabled?: boolea
                   <NavToolList onPick={() => setOpen(false)} voiceoverEnabled={voiceoverEnabled} />
                   <div className="flex items-center justify-between border-t border-[#D6CCB5] bg-[#FAF7F0] px-5 py-3 text-xs">
                     <span className="text-[#4A4740]">
-                      Privacy First: All free tools run directly in your browser.
+                      Free tools run in your browser. AI tools and the Link Shortener use our servers.
                     </span>
                     <a
                       href={MARVEDGE_URL}
@@ -185,9 +185,10 @@ export function Navbar({ voiceoverEnabled = false }: { voiceoverEnabled?: boolea
             href={MARVEDGE_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className={`hidden items-center gap-1.5 rounded-full bg-[#000000] px-4 py-2 text-xs font-semibold text-[#FFFFFF] transition-colors hover:bg-[#1A1A1A] sm:inline-flex ${focusRing}`}
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[#000000] px-3 py-1.5 text-xs font-semibold text-[#FFFFFF] transition-colors hover:bg-[#1A1A1A] sm:px-4 sm:py-2 ${focusRing}`}
           >
-            <span>Launch Marvedge</span>
+            <span className="max-[399px]:hidden">Launch Marvedge</span>
+            <span className="min-[400px]:hidden">Launch</span>
           </a>
           <button
             type="button"

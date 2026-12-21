@@ -889,7 +889,7 @@ export function ScreenshotGuide() {
           </span>
           <span>•</span>
           <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-1 text-blue-700 font-bold">
-            5 runs a day
+            Fair-use limits
           </span>
         </div>
       </div>
@@ -1719,7 +1719,7 @@ export function ScreenshotGuide() {
                             {/* Row 1: Label Input + Color Presets + Color Wheel + Properties Toggle */}
                             <div className="flex flex-wrap items-center justify-between gap-2.5">
                               {/* Label text input */}
-                              <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 flex-1 min-w-[min(200px,100%)]">
                                 <Tag className="h-3.5 w-3.5 text-[#78716C] shrink-0" />
                                 <span className="font-semibold text-[#1A1917] text-xs shrink-0">Label:</span>
                                 <input
@@ -1727,14 +1727,14 @@ export function ScreenshotGuide() {
                                   value={step.annotation.label ?? ""}
                                   onChange={(e) => updateStepAnnotation(idx, { label: e.target.value })}
                                   placeholder={`Action ${step.stepNumber}...`}
-                                  className="flex-1 rounded-lg border border-[#D6CCB5] bg-white px-2.5 py-1 text-xs font-medium text-[#1A1917] focus:border-blue-600 focus:outline-none min-w-[120px]"
+                                  className="flex-1 rounded-lg border border-[#D6CCB5] bg-white px-2.5 py-1 text-xs font-medium text-[#1A1917] focus:border-blue-600 focus:outline-none min-w-0 basis-[120px]"
                                 />
                               </div>
 
                               {/* Right side: Color Presets + Color Selector Wheel + Properties Button */}
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                                 {/* Color Presets & Color Selector Wheel Container */}
-                                <div className="flex items-center gap-1.5 bg-white border border-[#D6CCB5] rounded-xl px-2 py-1 shadow-2xs">
+                                <div className="flex flex-wrap items-center gap-1.5 bg-white border border-[#D6CCB5] rounded-xl px-2 py-1 shadow-2xs">
                                   {(Object.keys(HOTSPOT_COLORS) as HotspotPresetColor[]).map((cKey) => {
                                     const c = HOTSPOT_COLORS[cKey];
                                     const isActive = annColor === cKey;
@@ -1792,7 +1792,7 @@ export function ScreenshotGuide() {
                                 <button
                                   type="button"
                                   onClick={() => setExpandedPropsStep(expandedPropsStep === idx ? null : idx)}
-                                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition duration-150 active:scale-[0.96] shadow-2xs ${
+                                  className={`flex min-w-0 max-w-full items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition duration-150 active:scale-[0.96] shadow-2xs ${
                                     expandedPropsStep === idx
                                       ? "bg-blue-600 border-blue-600 text-white shadow-xs"
                                       : "bg-white border-[#D6CCB5] text-[#1A1917] hover:border-[#1A1917]"
@@ -1800,7 +1800,7 @@ export function ScreenshotGuide() {
                                   title="Open Hotspot & Label properties panel"
                                 >
                                   <Sliders className="h-3.5 w-3.5" />
-                                  <span>Properties</span>
+                                  <span className="truncate">Properties</span>
                                   <ChevronDown
                                     className={`h-3.5 w-3.5 transition-transform duration-200 ${
                                       expandedPropsStep === idx ? "rotate-180" : ""
@@ -1813,9 +1813,9 @@ export function ScreenshotGuide() {
                             {/* Row 2: Shape Selector & Quick Position Bar */}
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#D6CCB5]/50">
                               {/* Shape Pills */}
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
                                 <span className="font-semibold text-[#78716C] text-[11px]">Shape:</span>
-                                <div className="flex items-center rounded-full border border-[#D6CCB5] bg-white p-0.5 text-xs font-medium text-[#1A1917]">
+                                <div className="flex flex-wrap items-center rounded-2xl border border-[#D6CCB5] bg-white p-0.5 text-xs font-medium text-[#1A1917]">
                                   {[
                                     { id: "circle", label: "Dot", icon: Circle },
                                     { id: "box", label: "Box", icon: Square },
@@ -1845,7 +1845,7 @@ export function ScreenshotGuide() {
                               </div>
 
                               {/* Quick Actions (Apple-style Capsule Buttons) */}
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() => updateStepAnnotation(idx, { x: 50, y: 50 })}

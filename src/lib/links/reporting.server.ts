@@ -101,6 +101,7 @@ function reportJson(body: unknown, status = 200, extraHeaders?: Record<string, s
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
       ...(extraHeaders ?? {}),
     },
   });

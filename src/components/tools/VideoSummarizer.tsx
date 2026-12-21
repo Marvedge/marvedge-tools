@@ -270,16 +270,23 @@ export function VideoSummarizer() {
       setErr("The imported text file is empty.");
       return;
     }
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    // Check the type first: a dropped video used to get a confusing
+    // "Text file exceeds the 1.00 MiB import limit" message (B0037).
+    if (file.type.startsWith("video/") || file.type.startsWith("audio/")) {
+      setErr(
+        `"${file.name}" is an audio or video file. Switch to the Audio / Video Upload tab to transcribe it, or import a .txt, .srt, .vtt or .md transcript here.`,
+      );
+      return;
+    }
+    if (!["txt", "srt", "vtt", "md"].includes(ext)) {
+      setErr("Unsupported text file format. Please import a .txt, .srt, .vtt, or .md file.");
+      return;
+    }
     if (file.size > VIDEO_SUMMARIZER_MAX_TEXT_FILE_BYTES) {
       setErr(
         `Text file "${file.name}" exceeds the ${formatMb(VIDEO_SUMMARIZER_MAX_TEXT_FILE_BYTES)} import limit.`,
       );
-      return;
-    }
-
-    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-    if (!["txt", "srt", "vtt", "md"].includes(ext)) {
-      setErr("Unsupported text file format. Please import a .txt, .srt, .vtt, or .md file.");
       return;
     }
 

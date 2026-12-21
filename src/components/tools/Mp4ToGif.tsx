@@ -335,32 +335,41 @@ export function Mp4ToGif() {
     const vid = videoRef.current;
     if (!vid || !v.file) return;
 
+    // Clear any earlier GIF so an old result never sits next to a new error.
+    const fail = (message: string) => {
+      setRes(null);
+      setErr(message);
+    };
+    const durLabel = v.dur > 0 ? `${v.dur.toFixed(1)}s` : "";
+
     if (!Number.isFinite(start) || start < 0) {
-      return setErr("Start time must be a valid positive number.");
+      return fail("Start time must be a valid positive number.");
     }
     if (!Number.isFinite(end) || end <= 0) {
-      return setErr("End time must be greater than zero.");
+      return fail("End time must be greater than zero.");
     }
     if (end <= start) {
-      return setErr("End time must be greater than start time.");
+      return fail("End time must be greater than start time.");
     }
-    if (end - start > 20) {
-      return setErr("Keep clips under 20 seconds for a smooth GIF.");
-    }
+    // Check against the real video length before the 20 s limit, so a 5 s clip
+    // with End 30 is told about its length, not about the 20 s limit.
     if (v.dur > 0 && start >= v.dur) {
-      return setErr("Start time cannot exceed the total video duration.");
+      return fail(`Start time must be less than the video length (${durLabel}).`);
     }
     if (v.dur > 0 && end > v.dur) {
-      return setErr("End time cannot exceed the total video duration.");
+      return fail(`End time cannot be more than the video length (${durLabel}).`);
+    }
+    if (end - start > 20) {
+      return fail("Keep clips under 20 seconds for a smooth GIF.");
     }
     if (!Number.isFinite(width) || width < 160 || width > 960) {
-      return setErr("Target width must be between 160px and 960px.");
+      return fail("Target width must be between 160px and 960px.");
     }
     if (!Number.isFinite(fps) || fps < 5 || fps > 25) {
-      return setErr("Frame rate must be between 5 and 25 FPS.");
+      return fail("Frame rate must be between 5 and 25 FPS.");
     }
     if (!Number.isFinite(colors) || colors < 16 || colors > 256) {
-      return setErr("Color count must be between 16 and 256.");
+      return fail("Color count must be between 16 and 256.");
     }
 
     setBusy(true);
