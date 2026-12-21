@@ -766,7 +766,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Is there a script length limit per generation?",
-      a: "The maximum script length is 1,000 characters per generation (scripts over 500 characters are automatically split along word boundaries into ~500-character takes and stitched into one continuous 24 kHz WAV within our 25s per-take / 55s total server timeout budget).",
+      a: "The maximum script length is 1,000 characters per generation (scripts over 500 characters are automatically split along word boundaries, with a 500-character code-point-safe fallback for unbroken tokens, and stitched into one continuous 24 kHz WAV within our 25s per-take / 55s total server timeout budget).",
     },
     {
       q: "Can I pair this voiceover with the Marvedge Demo Script Generator?",
@@ -774,7 +774,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Is my script text stored or shared?",
-      a: "No. Your script is sent securely to the speech provider solely to synthesize audio. It is processed ephemerally and never stored or used to train models.",
+      a: "Marvedge does not store your script text or generated WAV audio in its application databases, and synthesis responses are served with Cache-Control: no-store. For abuse prevention, PostgreSQL records only salted IP hash rate-limit counters (bucket key, window timestamp, and request count). Scripts are transmitted over HTTPS to /api/voiceover/generate for transient synthesis on the configured speech worker (the default isolated Piper CPU worker synthesizes audio in memory or short-lived temporary files deleted immediately after synthesis, and Marvedge does not use submitted scripts to train models). Standard hosting-platform ingress logs and any optional external speech provider integrations remain governed by their respective infrastructure and API retention policies.",
     },
   ],
 

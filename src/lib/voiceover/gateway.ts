@@ -24,6 +24,7 @@ import {
   buildClientGeneratePayload,
   computeDeterministicChecksum,
   computeScriptMetrics,
+  countScriptCharacters,
   encodeBytesToBase64,
   inspectPlainTextScript,
   splitScriptIntoTakes,
@@ -192,16 +193,17 @@ export function validateVoiceoverGeneratePayload(
     };
   }
 
+  const scriptCharacterCount = countScriptCharacters(rawTextCandidate);
   if (
     config.scriptEditor.maxCharacterLimit !== null &&
-    rawTextCandidate.length > config.scriptEditor.maxCharacterLimit
+    scriptCharacterCount > config.scriptEditor.maxCharacterLimit
   ) {
     return {
       ok: false,
       httpStatus: 400,
       error: {
         code: "SCRIPT_TOO_LONG",
-        message: `Script length (${rawTextCandidate.length.toLocaleString()} characters) exceeds the maximum limit of ${config.scriptEditor.maxCharacterLimit.toLocaleString()} characters.`,
+        message: `Script length (${scriptCharacterCount.toLocaleString()} characters) exceeds the maximum limit of ${config.scriptEditor.maxCharacterLimit.toLocaleString()} characters.`,
         field: "text",
         retryable: false,
       },
