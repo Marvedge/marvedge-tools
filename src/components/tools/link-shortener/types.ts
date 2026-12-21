@@ -15,4 +15,5 @@ export interface LinkStats {
   hasPassword?: boolean;
   lastClickedAt: string | null;
   failedPasswordAttempts?: number;
+  tooManyPasswordAttempts?: boolean;
 }

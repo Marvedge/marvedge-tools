@@ -256,8 +256,13 @@ function CreatorLinkCard({
     queueMicrotask(() => {
       if (!cancelled) void fetchStats();
     });
+    const onFocus = () => {
+      if (!cancelled) void fetchStats();
+    };
+    window.addEventListener("focus", onFocus);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", onFocus);
     };
   }, [fetchStats]);
 
@@ -389,6 +394,9 @@ function CreatorLinkCard({
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const shortUrl = `${origin}/go/${item.code}`;
   const badge = getStatusBadge(stats?.status ?? "loading", stats?.expiresAt);
+  const showTooManyAttemptsAlert = Boolean(
+    stats?.tooManyPasswordAttempts || (stats?.failedPasswordAttempts ?? 0) >= 3,
+  );
 
   return (
     <article
@@ -415,6 +423,16 @@ function CreatorLinkCard({
             >
               {badge.label}
             </span>
+
+            {showTooManyAttemptsAlert && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-[#D95338]/40 bg-[#D95338]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#9F2D18]"
+                title="Multiple failed password attempts detected on this link"
+              >
+                <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                Too many attempts
+              </span>
+            )}
           </div>
 
           <p className="truncate text-xs text-[#4A4740]" title={stats?.url || item.url}>
@@ -509,16 +527,18 @@ function CreatorLinkCard({
         </div>
       )}
 
-      {(stats?.failedPasswordAttempts ?? 0) >= 3 && (
+      {showTooManyAttemptsAlert && (
         <div
           role="alert"
-          className="mt-3 rounded-xl border border-red-300 bg-red-50 p-2.5 text-xs text-red-900 flex items-start gap-2"
+          className="mt-3 flex items-start gap-2 rounded-xl border border-[#D95338]/40 bg-[#D95338]/10 p-2.5 text-xs text-[#9F2D18]"
         >
-          <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#9F2D18]" aria-hidden="true" />
           <div>
-            <strong>Security Alert:</strong> {stats?.failedPasswordAttempts} failed password
-            attempts have been detected on this link. Consider changing the password or disabling
-            the link.
+            <strong>Too many attempts:</strong>{" "}
+            {stats?.failedPasswordAttempts && stats.failedPasswordAttempts > 0
+              ? `${stats.failedPasswordAttempts} failed password attempts were detected on this link.`
+              : "Multiple failed password attempts were detected on this link."}{" "}
+            Consider updating the password or disabling the link.
           </div>
         </div>
       )}
