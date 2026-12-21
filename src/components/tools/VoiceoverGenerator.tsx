@@ -391,7 +391,13 @@ export function VoiceoverGenerator() {
                 mono WAV · {lastSuccess.takeCount}{" "}
                 {lastSuccess.takeCount === 1 ? "take" : "takes"} ·{" "}
                 {lastSuccess.receipt.durationSeconds}s
-                {lastSuccess.providerId ? ` · Engine: ${lastSuccess.providerId}` : ""}
+                {lastSuccess.providerId
+                  ? ` · Engine: ${
+                      lastSuccess.providerId === "gemini"
+                        ? "gemini (Google Gemini Speech API)"
+                        : lastSuccess.providerId
+                    }`
+                  : ""}
               </p>
             </div>
             <DownloadBtn onClick={handleDownload}>Download .wav</DownloadBtn>

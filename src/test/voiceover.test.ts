@@ -2853,4 +2853,386 @@ describe("Voiceover Backend — Verified Gemini Spec, Chunking, WAV Stitching & 
       }
     });
   });
+
+  describe("11. Gemini Speech Generation Provider Integration & Audio Normalization", () => {
+    const originalEnv = { ...process.env };
+
+    beforeEach(() => {
+      process.env["ENABLE_PUBLIC_VOICEOVER"] = "true";
+      process.env["VOICEOVER_PROVIDER"] = "gemini";
+      process.env["GEMINI_API_KEY"] = "test-gemini-key";
+      resetLocalVoiceoverRateLimitsForTests();
+    });
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+      resetLocalVoiceoverRateLimitsForTests();
+      vi.restoreAllMocks();
+    });
+
+    it("synthesizes speech via official Gemini generateContent TTS endpoint, maps all 6 voices and 4 tones, and outputs 24 kHz mono WAV", async () => {
+      const {
+        DEFAULT_GEMINI_TTS_MODEL,
+        GEMINI_VOICE_NAME_MAP,
+        resolveGeminiVoiceName,
+      } = await import("@/lib/voiceover/providers/gemini.server");
+
+      expect(resolveGeminiVoiceName("Clara")).toBe("Kore");
+      expect(resolveGeminiVoiceName("Mason")).toBe("Puck");
+      expect(resolveGeminiVoiceName("Graham")).toBe("Charon");
+      expect(resolveGeminiVoiceName("Hannah")).toBe("Aoede");
+      expect(resolveGeminiVoiceName("Grant")).toBe("Fenrir");
+      expect(resolveGeminiVoiceName("Natalie")).toBe("Leda");
+      expect(Object.values(GEMINI_VOICE_NAME_MAP)).toContain("Kore");
+
+      const pcmWav48kStereo = makeSineWav({
+        sampleRate: 48000,
+        channels: 2,
+        bitDepth: 16,
+        durationSec: 0.1,
+      });
+
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (_url, init) => {
+          const headers = init?.headers as Record<string, string>;
+          expect(headers["x-goog-api-key"]).toBe("test-gemini-key");
+          const body = JSON.parse(String(init?.body)) as {
+            contents: Array<{ parts: Array<{ text: string }> }>;
+            generationConfig: {
+              responseModalities: string[];
+              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } };
+            };
+          };
+          expect(body.generationConfig.responseModalities).toEqual(["AUDIO"]);
+          expect(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe("Puck");
+          expect(body.contents[0]?.parts[0]?.text).toContain("Say enthusiastically");
+
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        inlineData: {
+                          mimeType: "audio/wav",
+                          data: encodeBytesToBase64(pcmWav48kStereo),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        });
+
+      const result = await processVoiceoverGenerateRequest({
+        text: "Hello from Gemini TTS.",
+        voiceId: "Mason",
+        tone: "Energetic",
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
+        `/models/${DEFAULT_GEMINI_TTS_MODEL}:generateContent`,
+      );
+      expect(result.httpStatus).toBe(200);
+      expect(result.body.ok).toBe(true);
+      if (result.body.ok) {
+        expect(result.body.providerId).toBe("gemini");
+        expect(result.body.isMockResponse).toBe(false);
+        expect(result.body.sampleRate).toBe(24000);
+        expect(result.body.channels).toBe(1);
+        expect(result.body.bitDepth).toBe(16);
+        const decoded = validateAndDecodeBase64Audio(result.body.audio);
+        expect(decoded.ok).toBe(true);
+        if (decoded.ok) {
+          const parsed = parseAndValidateWavBuffer(decoded.bytes);
+          expect(parsed.ok).toBe(true);
+          if (parsed.ok) {
+            expect(parsed.metadata.sampleRate).toBe(24000);
+            expect(parsed.metadata.channels).toBe(1);
+          }
+        }
+      }
+    });
+
+    it("handles missing API key, invalid API key (401), rate limit (429), timeout, malformed JSON, empty audio, and truncated PCM", async () => {
+      delete process.env["GEMINI_API_KEY"];
+      delete process.env["GOOGLE_GENERATIVE_AI_API_KEY"];
+      const missingKeyRes = await processVoiceoverGenerateRequest({
+        text: "Missing key test.",
+        voiceId: "Clara",
+        tone: "Natural",
+      });
+      expect(missingKeyRes.httpStatus).toBe(503);
+
+      process.env["GEMINI_API_KEY"] = "bad-key";
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response("Unauthorized", { status: 401 }),
+      );
+      const badKeyRes = await processVoiceoverGenerateRequest({
+        text: "Invalid key test.",
+        voiceId: "Clara",
+        tone: "Natural",
+      });
+      expect(badKeyRes.httpStatus).toBe(502);
+
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response("Rate limit", { status: 429, headers: { "Retry-After": "12" } }),
+      );
+      const rateLimitRes = await processVoiceoverGenerateRequest({
+        text: "Rate limit test.",
+        voiceId: "Clara",
+        tone: "Natural",
+      });
+      expect(rateLimitRes.httpStatus).toBe(429);
+      if (!rateLimitRes.body.ok) {
+        expect(rateLimitRes.body.error.retryAfterSeconds).toBe(12);
+      }
+
+      vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(
+        new DOMException("Aborted", "AbortError"),
+      );
+      const timeoutRes = await processVoiceoverGenerateRequest({
+        text: "Timeout test.",
+        voiceId: "Clara",
+        tone: "Natural",
+      });
+      expect(timeoutRes.httpStatus).toBe(504);
+
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response("{bad-json", { status: 200 }),
+      );
+      const malformedRes = await processVoiceoverGenerateRequest({
+        text: "Malformed JSON test.",
+        voiceId: "Clara",
+        tone: "Natural",
+      });
+      expect(malformedRes.httpStatus).toBe(502);
+
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(JSON.stringify({ candidates: [{ content: { parts: [] } }] }), {
+          status: 200,
+        }),
+      );
+      const emptyAudioRes = await processVoiceoverGenerateRequest({
+        text: "Empty audio test.",
+        voiceId: "Clara",
+        tone: "Natural",
+      });
+      expect(emptyAudioRes.httpStatus).toBe(502);
+
+      // Odd-byte truncated 16-bit PCM must be rejected
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: "audio/L16;codec=pcm;rate=24000",
+                        data: encodeBytesToBase64(new Uint8Array([1, 2, 3])),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+      const truncatedRes = await processVoiceoverGenerateRequest({
+        text: "Truncated PCM test.",
+        voiceId: "Clara",
+        tone: "Natural",
+      });
+      expect(truncatedRes.httpStatus).toBe(502);
+    });
+
+    it("stitches multi-chunk Gemini TTS takes into one continuous 24 kHz mono WAV", async () => {
+      const pcm24k = new Uint8Array(4800); // 0.1s @ 24kHz 16-bit mono
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: "audio/L16;codec=pcm;rate=24000",
+                        data: encodeBytesToBase64(pcm24k),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const longScript = "Gemini multi-take narration sentence. ".repeat(20); // ~760 chars -> 2 takes
+      const res = await processVoiceoverGenerateRequest({
+        text: longScript,
+        voiceId: "Natalie",
+        tone: "Calm",
+      });
+
+      expect(res.httpStatus).toBe(200);
+      expect(res.body.ok).toBe(true);
+      if (res.body.ok) {
+        expect(res.body.takeCount).toBe(2);
+        expect(res.body.receipt.pcmByteLength).toBe(9600);
+      }
+    });
+
+    it("parses audio from non-first response parts and rejects raw PCM missing rate= or unsupported MIME", async () => {
+      const pcm24k = new Uint8Array(2400);
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: "Transcript preamble" },
+                    {
+                      inlineData: {
+                        mimeType: "audio/L16;codec=pcm;rate=24000",
+                        data: encodeBytesToBase64(pcm24k),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+      const secondPartRes = await processVoiceoverGenerateRequest({
+        text: "Second part audio test.",
+        voiceId: "Clara",
+        tone: "Natural",
+      });
+      expect(secondPartRes.httpStatus).toBe(200);
+
+      // Missing rate= on raw PCM must be rejected
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: "audio/pcm",
+                        data: encodeBytesToBase64(pcm24k),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+      const missingRateRes = await processVoiceoverGenerateRequest({
+        text: "Missing rate test.",
+        voiceId: "Clara",
+        tone: "Natural",
+      });
+      expect(missingRateRes.httpStatus).toBe(502);
+    });
+
+    it("propagates parent AbortSignal, aborts between chunks without partial audio, enforces total deadline, and releases concurrency slots", async () => {
+      const { GeminiVoiceoverGatewayAdapter } = await import(
+        "@/lib/voiceover/providers/gemini.server"
+      );
+
+      // 1. Pre-aborted signal
+      const preAborted = new AbortController();
+      preAborted.abort();
+      const preRes = await processVoiceoverGenerateRequest(
+        { text: "Aborted before start.", voiceId: "Clara", tone: "Natural" },
+        { signal: preAborted.signal },
+      );
+      expect(preRes.httpStatus).toBe(499);
+      expect(preRes.body.ok).toBe(false);
+
+      // 2. Abort between chunks -> 2nd chunk never called, no partial audio returned
+      const betweenController = new AbortController();
+      const pcm24k = new Uint8Array(2400);
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementationOnce(async () => {
+          betweenController.abort();
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        inlineData: {
+                          mimeType: "audio/L16;codec=pcm;rate=24000",
+                          data: encodeBytesToBase64(pcm24k),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        });
+      const multiScript = "Abort between chunks sentence. ".repeat(20);
+      const betweenRes = await processVoiceoverGenerateRequest(
+        { text: multiScript, voiceId: "Clara", tone: "Natural" },
+        { signal: betweenController.signal },
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(betweenRes.httpStatus).toBe(499);
+      expect(betweenRes.body.ok).toBe(false);
+
+      // 3. Total request deadline enforcement
+      const expiredAdapter = new GeminiVoiceoverGatewayAdapter({
+        apiKey: "test-gemini-key",
+        requestTimeoutMs: -1,
+      });
+      const deadlineRes = await processVoiceoverGenerateRequest(
+        { text: "Deadline check.", voiceId: "Clara", tone: "Natural" },
+        { adapter: expiredAdapter },
+      );
+      expect(deadlineRes.httpStatus).toBe(504);
+
+      // 4. Concurrency slot cleanup on failed Gemini request
+      const beforeSlots = getActiveVoiceoverJobCount();
+      const slot = acquireVoiceoverConcurrencySlot();
+      expect(slot.acquired).toBe(true);
+      try {
+        vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("Network down"));
+        await processVoiceoverGenerateRequest({
+          text: "Concurrency cleanup test.",
+          voiceId: "Clara",
+          tone: "Natural",
+        });
+      } finally {
+        if (slot.acquired) slot.release();
+      }
+      expect(getActiveVoiceoverJobCount()).toBe(beforeSlots);
+    });
+  });
 });

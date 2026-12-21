@@ -1096,7 +1096,13 @@ async function resolveDefaultAdapter(): Promise<VoiceoverGatewayAdapter> {
   if (providerId === "mock") {
     return new MockVoiceoverGatewayAdapter();
   }
-  if (providerId === "kokoro" || providerId === "gemini") {
+  if (providerId === "gemini") {
+    const { GeminiVoiceoverGatewayAdapter } = await import(
+      "./providers/gemini.server"
+    );
+    return new GeminiVoiceoverGatewayAdapter();
+  }
+  if (providerId === "kokoro") {
     return new PlannedProviderGatewayAdapter(providerId);
   }
   const { PiperVoiceoverGatewayAdapter } = await import(
