@@ -512,6 +512,47 @@ export async function resolveShortLinkService(
     }
 
     // Rate-limit password attempt (fail-closed)
+    const AUTO_DISABLE_PASSWORD_ATTEMPTS = 10;
+    const maybeAutoDisableForPasswordAttempts = async (): Promise<boolean> => {
+      try {
+        const [failedCount, rateLimitedCount] = await Promise.all([
+          db.auditLog?.count?.({
+            where: { linkId: input.code, eventType: "password.failed" },
+          }),
+          db.auditLog?.count?.({
+            where: { linkId: input.code, eventType: "password.rate_limited" },
+          }),
+        ]);
+        const total =
+          (typeof failedCount === "number" && Number.isFinite(failedCount) ? failedCount : 0) +
+          (typeof rateLimitedCount === "number" && Number.isFinite(rateLimitedCount)
+            ? rateLimitedCount
+            : 0);
+        if (total > AUTO_DISABLE_PASSWORD_ATTEMPTS) {
+          await db.shortLink.update({
+            where: { code: input.code },
+            data: { status: "disabled", updatedAt: now },
+          });
+          await recordAuditEvent(
+            {
+              actorType: "system",
+              eventType: "password.auto_disabled",
+              linkId: input.code,
+              requestId: getOrCreateRequestId(req),
+              ipHash,
+              level: "warn",
+              metadata: { total_attempts: total },
+            },
+            db,
+          );
+          return true;
+        }
+      } catch {
+        // Best-effort auto-disable check when auditLog is unavailable
+      }
+      return false;
+    };
+
     const rlPw = await rl(
       `pw:${input.code}:${ipHash}`,
       LIMITS.password.windowSeconds,
@@ -531,6 +572,11 @@ export async function resolveShortLinkService(
         },
         db,
       );
+      if (await maybeAutoDisableForPasswordAttempts()) {
+        await trySetResponseStatus(410, deps);
+        await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
+        return { status: "disabled" };
+      }
       await trySetResponseStatus(429, deps);
       await trySetResponseHeader("Retry-After", String(rlPw.retryAfter), deps);
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
@@ -550,6 +596,11 @@ export async function resolveShortLinkService(
         },
         db,
       );
+      if (await maybeAutoDisableForPasswordAttempts()) {
+        await trySetResponseStatus(410, deps);
+        await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
+        return { status: "disabled" };
+      }
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
       return { status: "wrong" };
     }
@@ -996,6 +1047,29 @@ export async function updateLinkService(
     });
   } catch {
     return { ok: false, error: "invalid_request" };
+  }
+
+  // Reset failed password attempts and lockouts whenever password is updated or removed
+  if (input.password !== undefined) {
+    try {
+      await db.auditLog?.deleteMany?.({
+        where: {
+          linkId: input.code,
+          eventType: { in: ["password.failed", "password.rate_limited"] },
+        },
+      });
+    } catch {
+      // Best-effort reset
+    }
+    try {
+      await db.rateLimit?.deleteMany?.({
+        where: {
+          key: { startsWith: `pw:${input.code}:` },
+        },
+      });
+    } catch {
+      // Best-effort reset
+    }
   }
 
   return {
