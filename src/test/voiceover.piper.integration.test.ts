@@ -151,5 +151,50 @@ describe.runIf(hasLocalPiperInstallation())(
       },
       90_000
     );
+
+    it(
+      "B0017-3: synthesizes an unbroken >500-character token via real Piper CPU fallback splitting without gateway or engine rejection",
+      async () => {
+        const adapter = new PiperVoiceoverGatewayAdapter({
+          modelsDir: PIPER_MODELS_DIR,
+          pythonPath: existsSync(PIPER_PYDEPS_DIR) ? PIPER_PYDEPS_DIR : undefined,
+          takeTimeoutMs: 30_000,
+          requestTimeoutMs: 90_000,
+        });
+
+        const unbroken520 = "marvedge".repeat(65); // 520 unbroken ASCII characters
+        expect(unbroken520.length).toBe(520);
+
+        const result = await processVoiceoverGenerateRequest(
+          {
+            text: unbroken520,
+            voiceId: "Clara",
+            tone: "Natural",
+          },
+          { adapter }
+        );
+
+        expect(result.httpStatus).toBe(200);
+        expect(result.body.ok).toBe(true);
+        if (result.body.ok) {
+          expect(result.body.isMockResponse).toBe(false);
+          expect(result.body.takeCount).toBe(2);
+          expect(result.body.sampleRate).toBe(24000);
+          const decoded = validateAndDecodeBase64Audio(result.body.audio);
+          expect(decoded.ok).toBe(true);
+          if (decoded.ok) {
+            const parsedWav = parseAndValidateWavBuffer(decoded.bytes);
+            expect(parsedWav.ok).toBe(true);
+            if (parsedWav.ok) {
+              expect(parsedWav.metadata.sampleRate).toBe(24000);
+              expect(parsedWav.metadata.channels).toBe(1);
+              expect(parsedWav.metadata.bitsPerSample).toBe(16);
+              expect(parsedWav.pcmData.byteLength).toBeGreaterThan(24000);
+            }
+          }
+        }
+      },
+      90_000
+    );
   }
 );

@@ -1,3 +1,5 @@
+import type { ToolFaq } from "../tool-faqs";
+
 export type NavigationItemStatus = "active" | "coming_soon";
 
 export interface WorkspaceNavItem {
@@ -201,25 +203,7 @@ export interface GatewayIntegrationConfig {
   mockContractDisclosure: string;
 }
 
-export type VoiceoverFaqCategory =
-  | "character_limit"
-  | "output_formats"
-  | "speed_control"
-  | "voices_and_accents"
-  | "tone_presets"
-  | "privacy_and_processing";
-
-export type FaqResolutionStatus = "resolved_in_workspace";
-
-export interface VoiceoverFaqItem {
-  id: string;
-  category: VoiceoverFaqCategory;
-  question: string;
-  answer: string;
-  resolutionStatus: FaqResolutionStatus;
-  statusBadgeLabel: string;
-  sourceOfTruthKey: string;
-}
+export type VoiceoverFaqItem = ToolFaq;
 
 export interface VoiceoverStudioConfig {
   brandName: string;
@@ -237,7 +221,7 @@ export interface VoiceoverStudioConfig {
   speakingSpeed: SpeakingSpeedConfig;
   outputFormat: OutputFormatConfig;
   gateway: GatewayIntegrationConfig;
-  faqItems: VoiceoverFaqItem[];
+  faqItems: readonly VoiceoverFaqItem[];
   initialAudioPreview: AudioPreviewState;
   waveformReferenceBars: number[];
 }
