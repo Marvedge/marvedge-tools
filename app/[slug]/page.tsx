@@ -65,7 +65,14 @@ async function ToolPageContent({ params }: Props) {
   );
 }
 
-export default function DynamicToolPage({ params }: Props) {
+export default async function DynamicToolPage({ params }: Props) {
+  // Check the slug before the Suspense boundary. notFound() inside the
+  // boundary runs after the 200 status is already streamed, so unknown
+  // paths (and /robots.txt, /sitemap.xml before they existed) returned a
+  // soft 404: HTTP 200 with the home page.
+  const { slug } = await params;
+  if (!resolvePublicTool(slug, isPublicVoiceoverEnabled())) notFound();
+
   return (
     <Suspense fallback={null}>
       <ToolPageContent params={params} />
