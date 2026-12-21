@@ -2722,6 +2722,86 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       expect(assessed.estimatedCostMicrousd).toBe(30_000);
     });
 
+    it("prices gemini-3.5-flash-lite using verified Standard Paid Tier rates and falls back to unknown_pricing for unlisted models", () => {
+      expect(getModelPricingStatus("gemini-3.5-flash-lite")).toBe("known");
+      expect(getModelPricingStatus("gemini-unlisted-future-model")).toBe("unknown");
+
+      const textReserved = estimateReservationMicrousd({
+        operation: "text",
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        inputChars: 4_000,
+        maxOutputTokens: 1_000,
+      });
+      // 1,000 input tokens * $0.30/1M (300) + 1,000 output tokens * $2.50/1M (2,500) = 2,800 microusd
+      expect(textReserved).toBe(2_800);
+
+      const textAssessed = assessCompletedCost({
+        operation: "text",
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        usage: {
+          inputTokens: 1_000,
+          outputTokens: 500,
+          usageSource: "provider_reported",
+        },
+        reservationMicrousd: textReserved,
+      });
+      // (1,000 * 300_000 + 500 * 2_500_000) / 1_000_000 = 300 + 1,250 = 1,550 microusd
+      expect(textAssessed.costStatus).toBe("actual_usage_priced");
+      expect(textAssessed.estimatedCostMicrousd).toBe(1_550);
+
+      const visionReserved = estimateReservationMicrousd({
+        operation: "vision",
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        inputChars: 800,
+        maxOutputTokens: 2_000,
+        imageCount: 2,
+      });
+      // (200 + 2,000) input tokens * 0.3 + 2,000 output tokens * 2.5 = 660 + 5,000 = 5,660 microusd
+      expect(visionReserved).toBe(5_660);
+
+      const visionAssessed = assessCompletedCost({
+        operation: "vision",
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        usage: {
+          inputTokens: 1_563,
+          outputTokens: 173,
+          usageSource: "provider_reported",
+        },
+        reservationMicrousd: visionReserved,
+      });
+      // ceil((1,563 * 300_000 + 173 * 2_500_000) / 1_000_000) = ceil(468.9 + 432.5) = 902 microusd
+      expect(visionAssessed.costStatus).toBe("actual_usage_priced");
+      expect(visionAssessed.estimatedCostMicrousd).toBe(902);
+
+      const unknownReserved = estimateReservationMicrousd({
+        operation: "vision",
+        provider: "gemini",
+        model: "gemini-unlisted-future-model",
+        inputChars: 800,
+        maxOutputTokens: 2_000,
+        imageCount: 1,
+      });
+      expect(unknownReserved).toBe(35_000);
+
+      const unknownAssessed = assessCompletedCost({
+        operation: "vision",
+        provider: "gemini",
+        model: "gemini-unlisted-future-model",
+        usage: {
+          inputTokens: 1_563,
+          outputTokens: 173,
+          usageSource: "provider_reported",
+        },
+        reservationMicrousd: unknownReserved,
+      });
+      expect(unknownAssessed.costStatus).toBe("unknown_pricing");
+      expect(unknownAssessed.estimatedCostMicrousd).toBe(35_000);
+    });
+
     it("validates AI_SPEND_ALERT_WEBHOOK_URL schemes safely without leaking webhook URLs on failure", async () => {
       expect(resolveSpendAlertWebhookUrl("https://hooks.slack.com/services/T/B/secret-token")).toBe(
         "https://hooks.slack.com/services/T/B/secret-token",

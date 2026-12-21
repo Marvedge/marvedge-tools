@@ -1,8 +1,16 @@
 # AI Gateway — Neon PostgreSQL & Staging Verification Guide
 
-> **VERIFICATION STATUS: NOT YET EXECUTED**
+> **VERIFICATION STATUS: NOT YET EXECUTED (DEPLOYED STAGING & PRODUCTION)**
 >
-> This local environment has no live `DATABASE_URL` configured for Neon PostgreSQL. All SQL and live Neon queries below are **NOT YET EXECUTED** against a remote database and must be run by an operator after setting `DATABASE_URL` in `.env.local` (or hosting environment).
+> **Completed locally (2026-12-19 – 2026-12-21):**
+> - Disposable PostgreSQL 16 migration verification (clean slate + pre-vision upgrade + idempotency + transactional SQL smoke tests): **PASS**.
+> - Authorized local Neon PostgreSQL (`neondb`) additive migration deployment (`202612090001_abuse_protection_and_link_functions`, `202612190001_add_ai_usage_logs_vision_operation`), `ai_usage_logs_operation_check` (`'text'`, `'transcription'`, `'speech'`, `'vision'`), and transactional `BEGIN; ... ROLLBACK;` smoke tests: **PASS**. *(Note: `prisma migrate deploy` used Neon's direct endpoint with `?sslmode=require&connect_timeout=30` after the `-pooler` endpoint returned `P1001`.)*
+> - Local `next start` live Gemini (`gemini-3.5-flash-lite`) text + vision (`screenshot-to-guide`) smoke tests, `_mrv_ai_vis` cookie issuance/preservation, image validation (`413`/`415`/`400`), `503` DB outage fail-closed handling, and `ai_usage_logs` / `ai_daily_budgets` persistence: **PASS**.
+> - Official Google Gemini Developer API Standard Paid Tier pricing (`$0.30` / 1M input tokens, `$2.50` / 1M output tokens) verified and added for `gemini-3.5-flash-lite` in `src/lib/ai/pricing.ts`.
+>
+> **Remaining blockers (NOT YET EXECUTED):**
+> - **Deployed Staging:** Blocked pending authorized staging `PUBLIC_SITE_URL`, staging Neon `DATABASE_URL`, `IP_HASH_SALT`, `ADMIN_API_KEY`, `CRON_SECRET`, `TURNSTILE_SECRET_KEY` / `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (under production `'strict-dynamic'` CSP), and `AI_SPEND_ALERT_WEBHOOK_URL`.
+> - **Production:** Not yet authorized or executed. Keep `ENABLE_PUBLIC_VOICEOVER=false` until separate Legal + Piper/TTS QA sign-off.
 
 ---
 
