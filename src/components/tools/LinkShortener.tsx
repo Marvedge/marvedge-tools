@@ -19,7 +19,7 @@ import { formatSafeCreateError } from "./link-shortener/links-ui-helpers";
 import { useCreatorLinks } from "./link-shortener/useCreatorLinks";
 import { CreatorTokenNotice } from "./link-shortener/CreatorTokenNotice";
 import { CreatorLinkManager } from "./link-shortener/CreatorLinkManager";
-import { MIN_LINK_PASSWORD_LENGTH, PasswordStrengthBar } from "./link-shortener/PasswordStrengthBar";
+import { MIN_LINK_PASSWORD_LENGTH, PasswordInput, PasswordStrengthBar } from "./link-shortener/PasswordStrengthBar";
 
 const EXPIRY = [
   { label: "1 hour", h: 1 },
@@ -229,13 +229,10 @@ export function LinkShortener() {
           )}
           {on.password && (
             <Field label="Password">
-              <input
-                type="password"
-                minLength={MIN_LINK_PASSWORD_LENGTH}
-                className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
+              <PasswordInput
                 value={pw}
-                onChange={(e) => setPw(e.target.value)}
-                placeholder={`At least ${MIN_LINK_PASSWORD_LENGTH} characters`}
+                onChange={setPw}
+                className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
               />
               <PasswordStrengthBar password={pw} />
             </Field>
