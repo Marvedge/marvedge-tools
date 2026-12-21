@@ -140,6 +140,42 @@ describe("Video Prober — probeVideo", () => {
     expect(revokedUrl).toBe(createdUrl);
   });
 
+  it("resolves the real duration of browser-recorded WebM files that report Infinity (B0036)", async () => {
+    const mockFile = new File(["webm data"], "screen-recording.webm", { type: "video/webm" });
+    const createElementSpy = vi.spyOn(document, "createElement");
+    const probePromise = probeVideo(mockFile);
+
+    const elements = createElementSpy.mock.results.map((r) => r.value as HTMLVideoElement);
+    const videoInstance = elements[elements.length - 1]!;
+
+    let duration = Number.POSITIVE_INFINITY;
+    let seekTarget = 0;
+    Object.defineProperty(videoInstance, "duration", { get: () => duration, configurable: true });
+    Object.defineProperty(videoInstance, "currentTime", {
+      get: () => seekTarget,
+      set: (v: number) => {
+        seekTarget = v;
+      },
+      configurable: true,
+    });
+    Object.defineProperty(videoInstance, "videoWidth", { value: 1920, configurable: true });
+    Object.defineProperty(videoInstance, "videoHeight", { value: 1080, configurable: true });
+    videoInstance.canPlayType = vi.fn().mockReturnValue("probably");
+
+    videoInstance.onloadedmetadata?.(new Event("loadedmetadata"));
+    // The probe seeks far past the end to make the browser scan the file
+    expect(seekTarget).toBeGreaterThan(1e100);
+
+    // Browser finishes scanning and reports the real duration
+    duration = 7.25;
+    videoInstance.ondurationchange?.(new Event("durationchange"));
+
+    const metadata = await probePromise;
+    expect(metadata.duration).toBe(7.25);
+    expect(metadata.width).toBe(1920);
+    expect(revokedUrl).toBe(createdUrl);
+  });
+
   it("rejects videos with invalid duration (<= 0 or NaN)", async () => {
     const mockFile = new File(["bad stream"], "stream.mp4", { type: "video/mp4" });
 

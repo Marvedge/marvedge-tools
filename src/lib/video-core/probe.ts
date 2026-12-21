@@ -233,6 +233,8 @@ export function probeVideo(file: File | Blob, options?: ProbeOptions): Promise<V
         timer = null;
       }
       video.onloadedmetadata = null;
+      video.ondurationchange = null;
+      video.ontimeupdate = null;
       video.onerror = null;
       video.onstalled = null;
       video.removeAttribute("src");
@@ -265,6 +267,36 @@ export function probeVideo(file: File | Blob, options?: ProbeOptions): Promise<V
 
     // 6. Metadata Event Handler
     video.onloadedmetadata = () => {
+      if (isSettled) return;
+
+      // WebM files recorded in the browser with MediaRecorder have no duration
+      // in their header, so the browser reports Infinity until it has scanned
+      // the file. Seeking far past the end makes it scan and fire durationchange
+      // with the real value. The timeout guard above still covers a stuck seek
+      // (B0036: these recordings were rejected as "live stream or corrupt").
+      if (video.duration === Infinity) {
+        const onDurationKnown = () => {
+          if (isSettled) return;
+          if (Number.isFinite(video.duration) && video.duration > 0) {
+            video.ondurationchange = null;
+            video.ontimeupdate = null;
+            finishProbe();
+          }
+        };
+        video.ondurationchange = onDurationKnown;
+        video.ontimeupdate = onDurationKnown;
+        try {
+          video.currentTime = 1e101;
+        } catch {
+          finishProbe();
+        }
+        return;
+      }
+
+      finishProbe();
+    };
+
+    const finishProbe = () => {
       if (isSettled) return;
       isSettled = true;
 

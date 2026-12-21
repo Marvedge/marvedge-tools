@@ -97,11 +97,11 @@ export function getAiConfig(): AiProviderConfig | null {
           provider: "gemini",
           apiKey: geminiKey,
           baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-          model: process.env["GEMINI_MODEL"]?.trim() || "gemini-2.5-flash",
+          model: process.env["GEMINI_MODEL"]?.trim() || "gemini-3.5-flash-lite",
           transcriptionModel:
             process.env["GEMINI_STT_MODEL"]?.trim() ||
             process.env["GEMINI_MODEL"]?.trim() ||
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
           speechModel: process.env["GEMINI_TTS_MODEL"]?.trim() || "gemini-3.8-flash-tts",
         }
       : null;

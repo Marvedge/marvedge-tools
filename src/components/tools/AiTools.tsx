@@ -299,9 +299,9 @@ export function YoutubeTitleGenerator() {
       )}
 
       {/* 2-Column Responsive Layout */}
-      <div className="grid gap-8 lg:grid-cols-12 items-start pt-1">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 items-start pt-1">
         {/* Left Column: Input Form */}
-        <div className="grid gap-5 lg:col-span-5">
+        <div className="grid min-w-0 grid-cols-1 gap-5 lg:col-span-5">
           {/* Format Toggle */}
           <div>
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#000000]">
@@ -388,10 +388,10 @@ export function YoutubeTitleGenerator() {
         </div>
 
         {/* Right Column: Output Assets */}
-        <div className="grid gap-6 lg:col-span-7">
+        <div className="grid min-w-0 grid-cols-1 gap-6 lg:col-span-7">
           {/* Titles Block */}
           <div className="rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-5 shadow-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-[#D6CCB5]/60 mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#D6CCB5]/60 mb-3">
               <div className="flex items-center gap-2">
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#000000] text-white">
                   <Youtube className="h-3 w-3 text-[#7895B2]" />
@@ -455,7 +455,7 @@ export function YoutubeTitleGenerator() {
 
           {/* Description Block */}
           <div className="rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-5 shadow-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-[#D6CCB5]/60 mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#D6CCB5]/60 mb-3">
               <div className="flex items-center gap-2">
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#000000] text-white">
                   <FileText className="h-3 w-3 text-[#7895B2]" />
@@ -465,7 +465,7 @@ export function YoutubeTitleGenerator() {
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={handleCopyDesc}
