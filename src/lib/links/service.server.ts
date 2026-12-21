@@ -788,6 +788,7 @@ export type GetLinkInfoResult =
         hasPassword: boolean;
         lastClickedAt: string | null;
         failedPasswordAttempts?: number;
+        tooManyPasswordAttempts?: boolean;
       };
     }
   | { ok: false; error: "not_found" | "unauthorized" | "rate_limited" };
@@ -826,16 +827,29 @@ export async function getLinkInfoService(
   }
 
   let failedPasswordAttempts = 0;
+  let tooManyPasswordAttempts = false;
   if (row.passwordHash) {
     try {
-      const count = await db.auditLog?.count?.({
-        where: { linkId: input.code, eventType: "password.failed" },
-      });
-      if (typeof count === "number" && Number.isFinite(count)) {
-        failedPasswordAttempts = count;
+      const [failedCount, rateLimitedCount] = await Promise.all([
+        db.auditLog?.count?.({
+          where: { linkId: input.code, eventType: "password.failed" },
+        }),
+        db.auditLog?.count?.({
+          where: { linkId: input.code, eventType: "password.rate_limited" },
+        }),
+      ]);
+      if (typeof failedCount === "number" && Number.isFinite(failedCount)) {
+        failedPasswordAttempts = failedCount;
+      }
+      if (
+        (typeof rateLimitedCount === "number" && rateLimitedCount > 0) ||
+        failedPasswordAttempts >= LIMITS.password.limit
+      ) {
+        tooManyPasswordAttempts = true;
       }
     } catch {
       failedPasswordAttempts = 0;
+      tooManyPasswordAttempts = false;
     }
   }
 
@@ -851,6 +865,7 @@ export async function getLinkInfoService(
       hasPassword: Boolean(row.passwordHash),
       lastClickedAt: toIsoOrNull(row.lastClickedAt),
       failedPasswordAttempts,
+      tooManyPasswordAttempts,
     },
   };
 }

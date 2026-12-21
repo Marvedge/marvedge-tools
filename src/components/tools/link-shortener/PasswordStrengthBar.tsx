@@ -7,13 +7,27 @@ export interface PasswordStrengthResult {
   textClass: string;
 }
 
+export interface PasswordRequirement {
+  label: string;
+  met: boolean;
+}
+
 export const MIN_LINK_PASSWORD_LENGTH = 8;
+
+export function getPasswordRequirements(password: string): PasswordRequirement[] {
+  return [
+    { label: `At least ${MIN_LINK_PASSWORD_LENGTH} characters`, met: password.length >= MIN_LINK_PASSWORD_LENGTH },
+    { label: "Uppercase & lowercase letters (A–Z, a–z)", met: /[a-z]/.test(password) && /[A-Z]/.test(password) },
+    { label: "At least one number (0–9)", met: /\d/.test(password) },
+    { label: "At least one symbol (!@#$%)", met: /[^A-Za-z0-9]/.test(password) },
+  ];
+}
 
 export function getPasswordStrength(password: string): PasswordStrengthResult {
   if (!password) {
     return {
       score: 0,
-      label: "Enter at least 8 characters",
+      label: `Enter at least ${MIN_LINK_PASSWORD_LENGTH} characters`,
       barClass: "bg-[#D6CCB5]",
       textClass: "text-[#4A4740]",
     };
@@ -23,8 +37,8 @@ export function getPasswordStrength(password: string): PasswordStrengthResult {
     return {
       score: 1,
       label: `Too short (${password.length}/${MIN_LINK_PASSWORD_LENGTH} characters)`,
-      barClass: "bg-red-500",
-      textClass: "text-red-700",
+      barClass: "bg-[#D95338]",
+      textClass: "text-[#9F2D18]",
     };
   }
 
@@ -48,10 +62,11 @@ export function getPasswordStrength(password: string): PasswordStrengthResult {
 
 export function PasswordStrengthBar({ password }: { password: string }) {
   const strength = getPasswordStrength(password);
+  const requirements = getPasswordRequirements(password);
   const activeSegments = strength.score;
 
   return (
-    <div className="mt-1.5 space-y-1" role="status" aria-live="polite">
+    <div className="mt-1.5 space-y-1.5" role="status" aria-live="polite">
       <div className="grid grid-cols-4 gap-1" aria-hidden="true">
         {[1, 2, 3, 4].map((segment) => (
           <div
@@ -65,6 +80,17 @@ export function PasswordStrengthBar({ password }: { password: string }) {
       <p className={`text-[11px] font-medium ${strength.textClass}`}>
         Password strength: {strength.label}
       </p>
+      <ul className="space-y-0.5 text-[11px] text-[#4A4740]" aria-label="Password recommendations">
+        {requirements.map((req) => (
+          <li
+            key={req.label}
+            className={`flex items-center gap-1.5 ${req.met ? "text-emerald-700" : "text-[#4A4740]"}`}
+          >
+            <span aria-hidden="true">{req.met ? "✓" : "•"}</span>
+            <span>{req.label}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
