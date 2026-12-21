@@ -25,7 +25,7 @@ const createShortLinkSchema = z.object({
     .string()
     .regex(/^[A-Za-z0-9_-]{3,40}$/, "3–40 letters, numbers, - or _")
     .optional(),
-  password: z.string().min(4).max(100).optional(),
+  password: z.string().min(8, "Password must be at least 8 characters").max(100).optional(),
   expiresAt: z.string().datetime().optional(),
 });
 
@@ -44,7 +44,7 @@ const updateLinkSchema = z.object({
   creatorToken: z.string().max(100),
   status: z.enum(["active", "disabled"]).optional(),
   expiresAt: z.string().datetime().nullable().optional(),
-  password: z.string().min(4).max(100).nullable().optional(),
+  password: z.string().min(8, "Password must be at least 8 characters").max(100).nullable().optional(),
 });
 
 const disableLinkSchema = z.object({

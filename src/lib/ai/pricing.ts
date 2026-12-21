@@ -39,6 +39,10 @@ const MODEL_PRICING: Record<string, ModelPricing> = {
     audioPerMinuteMicrousd: 6_000,
   },
   // Gemini
+  "gemini-3.5-flash-lite": {
+    inputPer1MTokensMicrousd: 150_000,
+    outputPer1MTokensMicrousd: 600_000,
+  },
   "gemini-2.5-flash": {
     inputPer1MTokensMicrousd: 150_000,
     outputPer1MTokensMicrousd: 600_000,
