@@ -3299,5 +3299,35 @@ describe("AI Gateway — Full Security, Adapter, Budget & Mock Verification", ()
       expect(r2.webhookDispatched).toBe(0);
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
+
+    it("defaults Gemini text and transcription models to gemini-3.5-flash-lite, preserves env overrides, and keeps GEMINI_TTS_MODEL separate", async () => {
+      const { getAiConfig } = await import("@/lib/ai/gateway.server");
+      const origEnv = { ...process.env };
+      try {
+        delete process.env["OPENAI_API_KEY"];
+        delete process.env["LOVABLE_API_KEY"];
+        delete process.env["GEMINI_MODEL"];
+        delete process.env["GEMINI_STT_MODEL"];
+        delete process.env["GEMINI_TTS_MODEL"];
+        process.env["AI_PROVIDER"] = "gemini";
+        process.env["GEMINI_API_KEY"] = "test-gemini-key";
+
+        const defaults = getAiConfig();
+        expect(defaults?.provider).toBe("gemini");
+        expect(defaults?.model).toBe("gemini-3.5-flash-lite");
+        expect(defaults?.transcriptionModel).toBe("gemini-3.5-flash-lite");
+        expect(defaults?.speechModel).toBe("gemini-3.8-flash-tts");
+
+        process.env["GEMINI_MODEL"] = "gemini-3.8-flash";
+        process.env["GEMINI_STT_MODEL"] = "gemini-3.5-flash-lite";
+        process.env["GEMINI_TTS_MODEL"] = "gemini-3.8-flash-lite-tts";
+        const overridden = getAiConfig();
+        expect(overridden?.model).toBe("gemini-3.8-flash");
+        expect(overridden?.transcriptionModel).toBe("gemini-3.5-flash-lite");
+        expect(overridden?.speechModel).toBe("gemini-3.8-flash-lite-tts");
+      } finally {
+        process.env = origEnv;
+      }
+    });
   });
 });
