@@ -371,7 +371,8 @@ function CreatorLinkCard({
       } else {
         setShowPwEdit(false);
         setNewPw("");
-        setActionMsg(remove ? "Password protection removed." : "Password updated.");
+        setActionMsg(remove ? "Password protection removed." : "Password updated. Failed attempts reset.");
+        void fetchStats();
         setTimeout(() => setActionMsg(null), 3000);
       }
     } catch {
