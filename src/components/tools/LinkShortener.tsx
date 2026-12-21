@@ -19,6 +19,7 @@ import { formatSafeCreateError } from "./link-shortener/links-ui-helpers";
 import { useCreatorLinks } from "./link-shortener/useCreatorLinks";
 import { CreatorTokenNotice } from "./link-shortener/CreatorTokenNotice";
 import { CreatorLinkManager } from "./link-shortener/CreatorLinkManager";
+import { MIN_LINK_PASSWORD_LENGTH, PasswordStrengthBar } from "./link-shortener/PasswordStrengthBar";
 
 const EXPIRY = [
   { label: "1 hour", h: 1 },
@@ -101,6 +102,9 @@ export function LinkShortener() {
       }
     }
     const password = on.password && pw ? pw : undefined;
+    if (on.password && password && password.length < MIN_LINK_PASSWORD_LENGTH) {
+      return setErr(`Password must be at least ${MIN_LINK_PASSWORD_LENGTH} characters.`);
+    }
     setBusy(true);
     try {
       const r = await createShortLink({
@@ -227,11 +231,13 @@ export function LinkShortener() {
             <Field label="Password">
               <input
                 type="password"
+                minLength={MIN_LINK_PASSWORD_LENGTH}
                 className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
                 value={pw}
                 onChange={(e) => setPw(e.target.value)}
-                placeholder="At least 4 characters"
+                placeholder={`At least ${MIN_LINK_PASSWORD_LENGTH} characters`}
               />
+              <PasswordStrengthBar password={pw} />
             </Field>
           )}
           {on.expiry && (

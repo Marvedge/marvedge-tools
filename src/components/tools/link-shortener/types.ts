@@ -14,4 +14,5 @@ export interface LinkStats {
   expiresAt: string | null;
   hasPassword?: boolean;
   lastClickedAt: string | null;
+  failedPasswordAttempts?: number;
 }

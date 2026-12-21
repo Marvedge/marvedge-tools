@@ -21,6 +21,7 @@ import {
 import { getLinkInfo, updateLink } from "@/lib/links.functions";
 import { CopyBtn, ErrorNote, inputCls } from "../ui";
 import { formatLinkDate, formatLinkError, getStatusBadge } from "./links-ui-helpers";
+import { MIN_LINK_PASSWORD_LENGTH, PasswordStrengthBar } from "./PasswordStrengthBar";
 import type { LinkStats, StoredCreatorLink } from "./types";
 
 interface CreatorLinkManagerProps {
@@ -347,8 +348,8 @@ function CreatorLinkCard({
   const savePassword = async (remove = false) => {
     setActionErr(null);
     setActionMsg(null);
-    if (!remove && newPw.length < 4) {
-      setActionErr("Password must be at least 4 characters.");
+    if (!remove && newPw.length < MIN_LINK_PASSWORD_LENGTH) {
+      setActionErr(`Password must be at least ${MIN_LINK_PASSWORD_LENGTH} characters.`);
       return;
     }
     setActionBusy(true);
@@ -504,6 +505,20 @@ function CreatorLinkCard({
           <div>
             <strong>Blocked:</strong> This link was disabled by administrators for security or
             policy violations. It cannot be edited or reactivated.
+          </div>
+        </div>
+      )}
+
+      {(stats?.failedPasswordAttempts ?? 0) >= 3 && (
+        <div
+          role="alert"
+          className="mt-3 rounded-xl border border-red-300 bg-red-50 p-2.5 text-xs text-red-900 flex items-start gap-2"
+        >
+          <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+          <div>
+            <strong>Security Alert:</strong> {stats?.failedPasswordAttempts} failed password
+            attempts have been detected on this link. Consider changing the password or disabling
+            the link.
           </div>
         </div>
       )}
@@ -670,11 +685,13 @@ function CreatorLinkCard({
           <label className="block font-semibold text-[#000000]">Update Password:</label>
           <input
             type="password"
+            minLength={MIN_LINK_PASSWORD_LENGTH}
             value={newPw}
             onChange={(e) => setNewPw(e.target.value)}
-            placeholder="At least 4 characters"
+            placeholder={`At least ${MIN_LINK_PASSWORD_LENGTH} characters`}
             className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
           />
+          <PasswordStrengthBar password={newPw} />
           <div className="flex flex-wrap justify-between gap-2 pt-1">
             <button
               type="button"

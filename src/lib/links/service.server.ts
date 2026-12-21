@@ -787,6 +787,7 @@ export type GetLinkInfoResult =
         expiresAt: string | null;
         hasPassword: boolean;
         lastClickedAt: string | null;
+        failedPasswordAttempts?: number;
       };
     }
   | { ok: false; error: "not_found" | "unauthorized" | "rate_limited" };
@@ -824,6 +825,20 @@ export async function getLinkInfoService(
     return { ok: false, error: "unauthorized" };
   }
 
+  let failedPasswordAttempts = 0;
+  if (row.passwordHash) {
+    try {
+      const count = await db.auditLog?.count?.({
+        where: { linkId: input.code, eventType: "password.failed" },
+      });
+      if (typeof count === "number" && Number.isFinite(count)) {
+        failedPasswordAttempts = count;
+      }
+    } catch {
+      failedPasswordAttempts = 0;
+    }
+  }
+
   return {
     ok: true,
     link: {
@@ -835,6 +850,7 @@ export async function getLinkInfoService(
       expiresAt: toIsoOrNull(row.expiresAt),
       hasPassword: Boolean(row.passwordHash),
       lastClickedAt: toIsoOrNull(row.lastClickedAt),
+      failedPasswordAttempts,
     },
   };
 }
@@ -949,7 +965,7 @@ export async function updateLinkService(
     } else {
       if (
         typeof input.password !== "string" ||
-        input.password.length < 4 ||
+        input.password.length < 8 ||
         input.password.length > 100
       ) {
         return { ok: false, error: "invalid_request" };
