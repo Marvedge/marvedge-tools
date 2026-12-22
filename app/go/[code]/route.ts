@@ -275,8 +275,8 @@ export async function GET(
     case "rate_limited":
       return new Response(
         errorPage(
-          "Too Many Requests",
-          "You have made too many requests. Please try again later.",
+          "Too Many Attempts",
+          "You have made too many wrong password attempts. Please try again later.",
           nonce,
         ),
         {
@@ -349,6 +349,37 @@ export async function POST(
       passwordForm(code, nonce, "Incorrect password. Please check your password and try again."),
       {
         status: 401,
+        headers: buildGoHtmlHeaders(nonce),
+      },
+    );
+  }
+
+  if (response.status === 429) {
+    const nonce = generateCspNonce();
+    const retryAfter = response.headers.get("Retry-After");
+    return new Response(
+      errorPage(
+        "Too Many Attempts",
+        "You have made too many wrong password attempts. Please try again later.",
+        nonce,
+      ),
+      {
+        status: 429,
+        headers: buildGoHtmlHeaders(nonce, retryAfter ? { "Retry-After": retryAfter } : undefined),
+      },
+    );
+  }
+
+  if (response.status === 410) {
+    const nonce = generateCspNonce();
+    return new Response(
+      errorPage(
+        "Link Unavailable",
+        "This link has been disabled after too many failed attempts or by its creator.",
+        nonce,
+      ),
+      {
+        status: 410,
         headers: buildGoHtmlHeaders(nonce),
       },
     );
