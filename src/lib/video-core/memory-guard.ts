@@ -19,13 +19,15 @@ import type { MemoryBudgetOptions, MemoryBudgetEstimate, InputFileSizeCheckResul
  */
 export const VIDEO_CONFIG = {
   /** Desktop maximum input file size in Megabytes (upload limit) */
-  DESKTOP_INPUT_MAX_MB: 300,
+  DESKTOP_INPUT_MAX_MB: 250,
   /** Mobile maximum input file size in Megabytes (upload limit) */
-  MOBILE_INPUT_MAX_MB: 155,
+  MOBILE_INPUT_MAX_MB: 150,
   /** Advisory threshold in Megabytes to warn user about large files */
   LARGE_FILE_WARNING_MB: 200,
 
-  /** Desktop working-memory budget in Megabytes for decoded RGBA frames & encoder buffers */
+  /** Hard safety ceiling in Megabytes for VidCore-controlled processing allocations */
+  HARD_MEMORY_CEILING_MB: 500,
+  /** Desktop baseline working-memory budget in Megabytes */
   DESKTOP_MEMORY_BUDGET_MB: 250,
   /** Mobile working-memory budget in Megabytes for constrained WebKit/Blink runtimes */
   MOBILE_MEMORY_BUDGET_MB: 150,
@@ -33,13 +35,14 @@ export const VIDEO_CONFIG = {
 
 /** Input file size limits in bytes derived from central configuration */
 export const MAX_DESKTOP_INPUT_FILE_SIZE_BYTES =
-  VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB * 1024 * 1024; // 300 MB
+  VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB * 1024 * 1024; // 250 MB
 export const MAX_MOBILE_INPUT_FILE_SIZE_BYTES =
-  VIDEO_CONFIG.MOBILE_INPUT_MAX_MB * 1024 * 1024; // 155 MB
+  VIDEO_CONFIG.MOBILE_INPUT_MAX_MB * 1024 * 1024; // 150 MB
 export const LARGE_INPUT_FILE_WARNING_BYTES =
   VIDEO_CONFIG.LARGE_FILE_WARNING_MB * 1024 * 1024; // 200 MB
 
-/** Working memory budget thresholds in Megabytes (separate from file size) */
+/** Hard safety ceiling and working memory budget thresholds in Megabytes */
+export const HARD_MEMORY_CEILING_MB = VIDEO_CONFIG.HARD_MEMORY_CEILING_MB; // 500 MB
 export const DEFAULT_THRESHOLD_MB = VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB; // 250 MB
 export const MOBILE_SAFE_THRESHOLD_MB = VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB; // 150 MB
 export const ORIGINAL_SPEC_THRESHOLD_MB = VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB;
@@ -132,6 +135,36 @@ export const TRANSIENT_FRAME_BUFFER_MULTIPLIER = 4;
  * @param options - Video dimensions, duration, FPS, and optional memory ceiling.
  * @returns MemoryBudgetEstimate with safety decision, byte calculations, and clear reasons.
  */
+/**
+ * Computes an adaptive working-memory budget (in MB) strictly below the 500 MB
+ * hard safety ceiling. Uses conservative fallbacks when deviceMemory is unavailable.
+ */
+export function getAdaptiveMemoryBudget(isMobile = isMobileBrowser()): number {
+  if (isMobile) {
+    return MOBILE_SAFE_THRESHOLD_MB; // 150 MB
+  }
+  const nav = typeof navigator !== "undefined" ? (navigator as Navigator & { deviceMemory?: number }) : undefined;
+  const deviceMemGb = typeof nav?.deviceMemory === "number" && Number.isFinite(nav.deviceMemory) ? nav.deviceMemory : 4;
+  // Scale conservatively on high-RAM desktops while staying well below the 500 MB hard ceiling
+  const adaptive = deviceMemGb >= 8 ? 400 : DEFAULT_THRESHOLD_MB;
+  return Math.min(adaptive, VIDEO_CONFIG.HARD_MEMORY_CEILING_MB);
+}
+
+/**
+ * Computes a bounded batch size (in frames) for streaming decode -> encode
+ * so transient frame buffers stay within the working-memory budget.
+ */
+export function computeAdaptiveBatchSize(
+  width: number,
+  height: number,
+  budgetMb: number = getAdaptiveMemoryBudget(),
+): number {
+  const frameBytes = Math.max(1, Math.round(width) * Math.round(height) * 4);
+  const transientBudgetBytes = Math.max(1, budgetMb * 1024 * 1024 * 0.25);
+  const rawBatch = Math.floor(transientBudgetBytes / (frameBytes * TRANSIENT_FRAME_BUFFER_MULTIPLIER));
+  return Math.max(1, Math.min(16, rawBatch));
+}
+
 export function estimateMemoryBudget(options: MemoryBudgetOptions): MemoryBudgetEstimate {
   const threshold = options.thresholdMegabytes ?? DEFAULT_THRESHOLD_MB;
 
@@ -213,12 +246,19 @@ export function estimateMemoryBudget(options: MemoryBudgetOptions): MemoryBudget
   const estimatedRawBytes = singleFrameBytes * totalFrames;
   const estimatedRawMb = Number((estimatedRawBytes / (1024 * 1024)).toFixed(2));
 
-  // Estimated final compressed GIF accumulation buffer
+  // Estimated total compressed GIF output size (used for storage quota checks & in-memory fallback)
   const estimatedGifBytes = Math.round(estimatedRawBytes * ESTIMATED_GIF_COMPRESSION_RATIO);
 
-  // Peak streaming memory: instantaneous transient frame buffers + accumulated GIF bytes
+  // Instantaneous transient frame buffers (Canvas + Transferable + Worker lookup + decode cache)
   const peakTransientBytes = singleFrameBytes * TRANSIENT_FRAME_BUFFER_MULTIPLIER;
-  const estimatedPeakBytes = peakTransientBytes + estimatedGifBytes;
+
+  // When streaming chunks incrementally to disk-backed storage (OPFS / FSA) and resetting
+  // the encoder stream per frame, RAM holds only transient buffers + current frame's encoded chunk.
+  const accumulatedOutputInRam = options.streamingToDisk
+    ? Math.round(singleFrameBytes * ESTIMATED_GIF_COMPRESSION_RATIO * 2)
+    : estimatedGifBytes;
+
+  const estimatedPeakBytes = peakTransientBytes + accumulatedOutputInRam;
   const estimatedPeakMb = Number((estimatedPeakBytes / (1024 * 1024)).toFixed(2));
 
   // 5. Safety Determination

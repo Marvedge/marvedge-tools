@@ -10,13 +10,19 @@ import { GIFEncoder, quantize, applyPalette } from "./gifenc";
 
 import type { WorkerInMessage, WorkerOutMessage } from "./types";
 
+type StreamableEncoder = ReturnType<typeof GIFEncoder> & {
+  stream?: { reset: () => void };
+};
+
 // State held inside the worker instance
-let encoder: ReturnType<typeof GIFEncoder> | null = null;
+let encoder: StreamableEncoder | null = null;
 let currentWidth = 0;
 let currentHeight = 0;
 let currentColorDepth = 128;
 let framesProcessed = 0;
 let isAborted = false;
+let isStreaming = false;
+let totalStreamedBytes = 0;
 
 function post(msg: WorkerOutMessage, transfer?: Transferable[]) {
   if (transfer && transfer.length > 0) {
@@ -35,9 +41,11 @@ self.onmessage = (e: MessageEvent<WorkerInMessage>) => {
     case "INIT": {
       isAborted = false;
       framesProcessed = 0;
+      totalStreamedBytes = 0;
       currentWidth = msg.options.width;
       currentHeight = msg.options.height;
       currentColorDepth = msg.options.colors;
+      isStreaming = Boolean(msg.options.streaming);
 
       try {
         encoder = GIFEncoder();
@@ -88,6 +96,28 @@ self.onmessage = (e: MessageEvent<WorkerInMessage>) => {
         });
 
         framesProcessed++;
+
+        // In streaming mode, drain the frame's encoded bytes immediately, transfer zero-copy
+        // to storage, and reset the encoder stream cursor so worker RAM stays O(1).
+        if (isStreaming) {
+          const chunk = encoder.bytes();
+          if (chunk.byteLength > 0) {
+            const chunkBuffer = new ArrayBuffer(chunk.byteLength);
+            new Uint8Array(chunkBuffer).set(chunk);
+            totalStreamedBytes += chunk.byteLength;
+            post(
+              {
+                type: "CHUNK",
+                chunkBuffer,
+                frameIndex,
+                totalFrames,
+              },
+              [chunkBuffer],
+            );
+          }
+          encoder.stream?.reset();
+        }
+
         const percent = Math.min(100, Math.round((framesProcessed / totalFrames) * 100));
 
         post({
@@ -118,22 +148,52 @@ self.onmessage = (e: MessageEvent<WorkerInMessage>) => {
 
       try {
         encoder.finish();
-        const bytes = encoder.bytes();
-        const byteLength = bytes.byteLength;
+        if (isStreaming) {
+          const tail = encoder.bytes();
+          if (tail.byteLength > 0) {
+            const tailBuffer = new ArrayBuffer(tail.byteLength);
+            new Uint8Array(tailBuffer).set(tail);
+            totalStreamedBytes += tail.byteLength;
+            post(
+              {
+                type: "CHUNK",
+                chunkBuffer: tailBuffer,
+                frameIndex: framesProcessed,
+                totalFrames: framesProcessed,
+              },
+              [tailBuffer],
+            );
+          }
+          encoder.stream?.reset();
+          const emptyBuffer = new ArrayBuffer(0);
+          post(
+            {
+              type: "SUCCESS",
+              gifBuffer: emptyBuffer,
+              totalFrames: framesProcessed,
+              byteLength: totalStreamedBytes,
+              streamed: true,
+            },
+            [emptyBuffer],
+          );
+        } else {
+          const bytes = encoder.bytes();
+          const byteLength = bytes.byteLength;
 
-        // Extract transferable ArrayBuffer slice
-        const copyBuffer = new ArrayBuffer(byteLength);
-        new Uint8Array(copyBuffer).set(bytes);
+          // Extract transferable ArrayBuffer slice
+          const copyBuffer = new ArrayBuffer(byteLength);
+          new Uint8Array(copyBuffer).set(bytes);
 
-        post(
-          {
-            type: "SUCCESS",
-            gifBuffer: copyBuffer,
-            totalFrames: framesProcessed,
-            byteLength,
-          },
-          [copyBuffer],
-        );
+          post(
+            {
+              type: "SUCCESS",
+              gifBuffer: copyBuffer,
+              totalFrames: framesProcessed,
+              byteLength,
+            },
+            [copyBuffer],
+          );
+        }
 
         encoder = null;
       } catch (err) {

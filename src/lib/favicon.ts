@@ -167,6 +167,7 @@ export function generateFaviconHtmlSnippet(): string {
     `<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">`,
     `<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png">`,
     `<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">`,
+    `<link rel="mask-icon" href="/safari-pinned-tab.svg" color="#000000">`,
     `<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png">`,
     `<link rel="icon" type="image/png" sizes="512x512" href="/favicon-512x512.png">`,
     `<link rel="manifest" href="/site.webmanifest">`,
@@ -186,11 +187,13 @@ export function generateWebManifest(siteName = "My Website"): string {
           src: "/favicon-192x192.png",
           sizes: "192x192",
           type: "image/png",
+          purpose: "any",
         },
         {
           src: "/favicon-512x512.png",
           sizes: "512x512",
           type: "image/png",
+          purpose: "any",
         },
       ],
       theme_color: "#ffffff",
@@ -200,4 +203,57 @@ export function generateWebManifest(siteName = "My Website"): string {
     null,
     2,
   );
+}
+
+/**
+ * Generates a monochrome SVG mask icon for Safari Pinned Tabs.
+ * Samples alpha/luminance from a small grid into solid #000000 rects.
+ */
+export function generateSafariPinnedTabSvg(
+  imageData?: { data: Uint8ClampedArray; width: number; height: number } | null,
+): string {
+  if (!imageData || imageData.width <= 0 || imageData.height <= 0) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">\n  <rect x="4" y="4" width="24" height="24" rx="6" fill="#000000"/>\n</svg>`;
+  }
+
+  const { data, width, height } = imageData;
+  const totalPixels = width * height;
+  let transparentPixels = 0;
+  for (let i = 0; i < totalPixels; i++) {
+    if ((data[i * 4 + 3] ?? 0) < 128) transparentPixels++;
+  }
+  const hasTransparency = transparentPixels > totalPixels * 0.05;
+
+  const rects: string[] = [];
+  for (let y = 0; y < height; y++) {
+    let runStart = -1;
+    for (let x = 0; x <= width; x++) {
+      let active = false;
+      if (x < width) {
+        const idx = (y * width + x) * 4;
+        const r = data[idx] ?? 0;
+        const g = data[idx + 1] ?? 0;
+        const b = data[idx + 2] ?? 0;
+        const a = data[idx + 3] ?? 0;
+        if (hasTransparency) {
+          active = a >= 128;
+        } else {
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          active = lum < 235;
+        }
+      }
+      if (active && runStart === -1) {
+        runStart = x;
+      } else if (!active && runStart !== -1) {
+        rects.push(`  <rect x="${runStart}" y="${y}" width="${x - runStart}" height="1"/>`);
+        runStart = -1;
+      }
+    }
+  }
+
+  if (rects.length === 0) {
+    rects.push(`  <rect x="4" y="4" width="24" height="24" rx="6"/>`);
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">\n<g fill="#000000">\n${rects.join("\n")}\n</g>\n</svg>`;
 }
