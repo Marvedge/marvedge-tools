@@ -161,3 +161,30 @@ const SUCCESS_MESSAGES: Record<ToolKey, string> = {
 export function getSuccessMessage(tool: ToolKey): string {
   return SUCCESS_MESSAGES[tool];
 }
+
+/**
+ * Ensures progress percentages are strictly non-decreasing within a single operation.
+ * Prevents multi-pass encoders or out-of-order async callbacks from moving backwards.
+ */
+export function createMonotonicProgress(onUpdate: (percent: number) => void) {
+  let highWaterMark = 0;
+
+  return {
+    report(rawPercent: number) {
+      if (!Number.isFinite(rawPercent)) return;
+      const clamped = Math.max(0, Math.min(99, Math.round(rawPercent)));
+      if (clamped > highWaterMark) {
+        highWaterMark = clamped;
+        onUpdate(highWaterMark);
+      }
+    },
+    complete() {
+      highWaterMark = 100;
+      onUpdate(100);
+    },
+    reset() {
+      highWaterMark = 0;
+      onUpdate(0);
+    },
+  };
+}

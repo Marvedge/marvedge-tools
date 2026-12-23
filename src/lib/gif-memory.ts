@@ -18,20 +18,20 @@ export function validateGifFile(
   if (file.size === 0) {
     return {
       valid: false,
-      error: "The selected file is empty (0 bytes). Please upload a valid animated GIF.",
+      error: "😕 Couldn't read this GIF—it appears to be empty.",
     };
   }
   if (file.type && file.type !== "image/gif" && !file.name.toLowerCase().endsWith(".gif")) {
     return {
       valid: false,
-      error: "Unsupported format. Please select an animated .gif file.",
+      error: "🤔 Please choose a valid .gif file.",
     };
   }
   if (file.size > GIF_MAX_FILE_SIZE_BYTES) {
     const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
     return {
       valid: false,
-      error: `This GIF is ${sizeMb} MB. The current upload limit is ${GIF_MAX_FILE_SIZE_MB} MB.`,
+      error: `😅 Oops! That GIF is ${sizeMb} MB—max limit is ${GIF_MAX_FILE_SIZE_MB} MB.`,
     };
   }
   return { valid: true, error: null };

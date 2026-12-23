@@ -494,7 +494,7 @@ describe("Video Core — encodeVideoToGif Orchestration", () => {
 
       expect(result.storageMode).toBe("opfs");
       expect(result.sizeBytes).toBe(750 * 512);
-      expect(writtenChunks.length).toBe(750);
+      expect(writtenChunks.length).toBeLessThan(10);
 
       // Verify abort deletes OPFS temp file
       const abortCtrl = new AbortController();

@@ -179,6 +179,7 @@ export async function encodeVideoToGif({
   return new Promise((resolve, reject) => {
     let settled = false;
     let ackedFrames = 0;
+    let maxReportedPercent = 0;
     let batchWaiters: Array<() => void> = [];
     let writeQueue: Promise<void> = Promise.resolve();
 
@@ -256,13 +257,15 @@ export async function encodeVideoToGif({
           ackedFrames = Math.max(ackedFrames, msg.currentFrame);
           notifyBatchWaiters();
 
-          // Scale worker frame progress across 35% to 90%
+          // Scale worker frame progress across 35% to 90% monotonically
           const fraction =
             msg.totalFrames > 0 ? msg.currentFrame / msg.totalFrames : 0;
-          const mappedPercent = Math.min(
+          const rawMapped = Math.min(
             90,
             Math.max(35, Math.round(35 + fraction * 55)),
           );
+          const mappedPercent = Math.max(maxReportedPercent, rawMapped);
+          maxReportedPercent = mappedPercent;
 
           onProgress?.({
             percent: mappedPercent,
@@ -421,11 +424,6 @@ export async function encodeVideoToGif({
             },
             [buffer],
           );
-
-          // Yield once at batch boundaries so UI & storage tasks flush cleanly
-          if ((i + 1) % batchSize === 0) {
-            await yieldBatch();
-          }
         }
 
         // 7. All frames dispatched — request FINISH

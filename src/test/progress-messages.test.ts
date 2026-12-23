@@ -6,6 +6,7 @@ import {
   classifyAspectRatioWorkload,
   getProgressMessage,
   getSuccessMessage,
+  createMonotonicProgress,
   POSITIVE_CANCEL_MESSAGE,
   type ToolKey,
   type WorkloadLevel,
@@ -42,5 +43,23 @@ describe("Delightful Progress, Cancel, and Success Messages", () => {
     }
 
     expect(POSITIVE_CANCEL_MESSAGE).toContain("original file is safe");
+  });
+
+  it("enforces monotonic progress even when out-of-order or multi-pass percentages arrive", () => {
+    const updates: number[] = [];
+    const tracker = createMonotonicProgress((pct) => updates.push(pct));
+
+    tracker.report(25);
+    tracker.report(79);
+    // Out-of-order / Pass-2 drop to 53% or 40% must be ignored
+    tracker.report(53);
+    tracker.report(40);
+    tracker.report(85);
+    tracker.complete();
+
+    expect(updates).toEqual([25, 79, 85, 100]);
+
+    tracker.reset();
+    expect(updates[updates.length - 1]).toBe(0);
   });
 });

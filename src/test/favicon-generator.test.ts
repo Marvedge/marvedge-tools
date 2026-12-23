@@ -37,21 +37,21 @@ describe("T-00017: Favicon Generator & ICO Packaging", () => {
       const emptyFile = { size: 0, type: "image/png", name: "empty.png" };
       const res = validateFaviconFile(emptyFile);
       expect(res.valid).toBe(false);
-      expect(res.error).toBe("The selected file is empty (0 bytes). Please upload a valid image.");
+      expect(res.error).toBe("😕 Couldn't read this image—it appears to be empty.");
     });
 
     it("rejects oversized files exceeding 25MB limit", () => {
       const largeFile = { size: MAX_FAVICON_FILE_BYTES + 1, type: "image/png", name: "giant.png" };
       const res = validateFaviconFile(largeFile);
       expect(res.valid).toBe(false);
-      expect(res.error).toBe("This image is larger than 25MB. Please upload a smaller image file.");
+      expect(res.error).toBe("😅 Oops! That image is 25 MB—max limit is 25 MB.");
     });
 
     it("rejects non-image MIME types and unsupported formats", () => {
       const pdfFile = { size: 5000, type: "application/pdf", name: "document.pdf" };
       const resPdf = validateFaviconFile(pdfFile);
       expect(resPdf.valid).toBe(false);
-      expect(resPdf.error).toBe("Unsupported file format. Please upload a PNG, JPG, WebP, or SVG image.");
+      expect(resPdf.error).toBe("🤔 Unsupported image—try PNG, JPG, SVG, or WebP.");
 
       const audioFile = { size: 5000, type: "audio/mpeg", name: "song.mp3" };
       const resAudio = validateFaviconFile(audioFile);

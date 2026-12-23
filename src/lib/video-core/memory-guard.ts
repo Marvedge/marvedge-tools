@@ -160,9 +160,9 @@ export function computeAdaptiveBatchSize(
   budgetMb: number = getAdaptiveMemoryBudget(),
 ): number {
   const frameBytes = Math.max(1, Math.round(width) * Math.round(height) * 4);
-  const transientBudgetBytes = Math.max(1, budgetMb * 1024 * 1024 * 0.25);
+  const transientBudgetBytes = Math.max(1, budgetMb * 1024 * 1024 * 0.35);
   const rawBatch = Math.floor(transientBudgetBytes / (frameBytes * TRANSIENT_FRAME_BUFFER_MULTIPLIER));
-  return Math.max(1, Math.min(16, rawBatch));
+  return Math.max(1, Math.min(32, rawBatch));
 }
 
 export function estimateMemoryBudget(options: MemoryBudgetOptions): MemoryBudgetEstimate {
@@ -277,7 +277,7 @@ export function estimateMemoryBudget(options: MemoryBudgetOptions): MemoryBudget
       thresholdMegabytes: threshold,
       isSafe: false,
       code: "EXCEEDS_BUDGET",
-      reason: `Your video needs more memory than this browser can safely use (converting ${Math.round(width)}×${Math.round(height)} at ${fps} fps for ${Number(duration.toFixed(1))}s). Estimated memory: ${roundedEst} MB | Safe limit: ${roundedLimit} MB. Try reducing the output width, shortening the clip, or lowering the frame rate. Your original video is unchanged.`,
+      reason: `🧠 Needs ~${roundedEst} MB RAM (safe limit: ${roundedLimit} MB) for ${Math.round(width)}×${Math.round(height)} at ${fps} fps (${Number(duration.toFixed(1))}s). Lower width, FPS, or duration.`,
     };
   }
 

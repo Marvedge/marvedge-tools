@@ -564,7 +564,7 @@ export function Mp4ToGif() {
         signal: abortCtrl.signal,
         onProgress: ({ percent, statusText }) => {
           if (jobIdRef.current !== jobId) return;
-          setProgress(percent);
+          setProgress((prev) => Math.max(prev, percent));
           if (statusText) {
             setProgressStatus(statusText);
           }
