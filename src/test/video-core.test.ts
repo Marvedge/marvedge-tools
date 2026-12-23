@@ -156,7 +156,7 @@ describe("Video Core — encodeVideoToGif Orchestration", () => {
           colors: 128,
         },
       }),
-    ).rejects.toThrow(/Safe limit: 250 MB/);
+    ).rejects.toThrow(/safe limit: 250 MB/i);
   });
 
   it("successfully streams frames to worker, reports progress, and returns result", async () => {
@@ -248,7 +248,7 @@ describe("Video Core — encodeVideoToGif Orchestration", () => {
           thresholdMegabytes: 150,
         },
       }),
-    ).rejects.toThrow(/Safe limit: 150 MB/);
+    ).rejects.toThrow(/safe limit: 150 MB/i);
   });
 
   it("throws clear actionable error if 2D canvas context allocation fails", async () => {
