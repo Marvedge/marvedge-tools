@@ -139,7 +139,33 @@ describe("T-00017: Favicon Generator & ICO Packaging", () => {
       expect(snippet).toContain('<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">');
       expect(snippet).toContain('sizes="192x192" href="/favicon-192x192.png"');
       expect(snippet).toContain('sizes="512x512" href="/favicon-512x512.png"');
+      expect(snippet).toContain('<link rel="mask-icon" href="/safari-pinned-tab.svg" color="#000000">');
       expect(snippet).toContain('<link rel="manifest" href="/site.webmanifest">');
+    });
+
+    it("generates a valid monochrome Safari pinned-tab SVG mask", async () => {
+      const { generateSafariPinnedTabSvg } = await import("../lib/favicon");
+      const fallbackSvg = generateSafariPinnedTabSvg(null);
+      expect(fallbackSvg).toContain('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">');
+      expect(fallbackSvg).toContain('fill="#000000"');
+
+      const data = new Uint8ClampedArray(4 * 4 * 4);
+      // Set pixel (1,1) to opaque black
+      const idx = (1 * 4 + 1) * 4;
+      data[idx + 3] = 255;
+      const svg = generateSafariPinnedTabSvg({ data, width: 4, height: 4 });
+      expect(svg).toContain('viewBox="0 0 4 4"');
+      expect(svg).toContain('<rect x="1" y="1" width="1" height="1"/>');
+
+      // Also handle a white opaque logo on transparent background
+      const whiteData = new Uint8ClampedArray(4 * 4 * 4);
+      const wIdx = (2 * 4 + 2) * 4;
+      whiteData[wIdx] = 255;
+      whiteData[wIdx + 1] = 255;
+      whiteData[wIdx + 2] = 255;
+      whiteData[wIdx + 3] = 255;
+      const whiteSvg = generateSafariPinnedTabSvg({ data: whiteData, width: 4, height: 4 });
+      expect(whiteSvg).toContain('<rect x="2" y="2" width="1" height="1"/>');
     });
 
     it("generates valid PWA site.webmanifest JSON string", () => {
@@ -149,8 +175,8 @@ describe("T-00017: Favicon Generator & ICO Packaging", () => {
       expect(parsed.name).toBe("Test Site");
       expect(parsed.short_name).toBe("Test Site");
       expect(Array.isArray(parsed.icons)).toBe(true);
-      expect(parsed.icons.some((i: { sizes: string }) => i.sizes === "192x192")).toBe(true);
-      expect(parsed.icons.some((i: { sizes: string }) => i.sizes === "512x512")).toBe(true);
+      expect(parsed.icons.some((i: { sizes: string; purpose?: string }) => i.sizes === "192x192" && i.purpose === "any")).toBe(true);
+      expect(parsed.icons.some((i: { sizes: string; purpose?: string }) => i.sizes === "512x512" && i.purpose === "any")).toBe(true);
     });
   });
 

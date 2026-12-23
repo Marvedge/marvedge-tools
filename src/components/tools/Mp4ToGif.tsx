@@ -7,6 +7,7 @@ import {
   validateVideoFile,
   validateInputFileSize,
   isMobileBrowser,
+  getAdaptiveMemoryBudget,
   MOBILE_SAFE_THRESHOLD_MB,
   DEFAULT_THRESHOLD_MB,
   GIFEncoder,
@@ -31,17 +32,29 @@ import {
 } from "@/lib/video-core/compress-to-target";
 import {
   Btn,
+  CancelNote,
   Dropzone,
   DownloadBtn,
   ErrorNote,
+  EstimatedOutputSize,
   Field,
   Panel,
+  ProTip,
+  SuccessNote,
+  type ProTipItem,
   baseName,
   download,
   fmtBytes,
   inputCls,
   rangeCls,
 } from "./ui";
+import { estimateMp4ToGifSize } from "@/lib/output-estimate";
+import {
+  classifyMp4ToGifWorkload,
+  getProgressMessage,
+  getSuccessMessage,
+  POSITIVE_CANCEL_MESSAGE,
+} from "@/lib/progress-messages";
 
 const seek = (v: HTMLVideoElement, t: number) =>
   new Promise<void>((res) => {
@@ -132,6 +145,75 @@ function ResultBox({ res, kind }: { res: Res; kind: "gif" | "video" }) {
   );
 }
 
+const MP4_TO_GIF_TIPS: readonly ProTipItem[] = [
+  {
+    body: (
+      <>
+        Use <strong>10–15 FPS</strong> for smaller, smoother GIFs in many cases.
+      </>
+    ),
+  },
+  {
+    heading: "Faster Conversion",
+    body: (
+      <>
+        Using <strong>lower FPS, smaller dimensions, and fewer colors</strong> can make GIF
+        conversion faster and reduce output size.
+      </>
+    ),
+  },
+  {
+    body: (
+      <>
+        Try <strong>320–480 px</strong> width when smaller output is important.
+      </>
+    ),
+  },
+  {
+    heading: "Maximum Settings",
+    body: (
+      <>
+        <strong>Maximum width, FPS, and colors</strong> can produce larger, more detailed GIFs, but
+        conversion may take longer.
+      </>
+    ),
+  },
+  {
+    body: (
+      <>
+        <strong>Trim</strong> unnecessary video sections and <strong>preview</strong> the loop
+        before downloading.
+      </>
+    ),
+  },
+  {
+    heading: "Find the Balance",
+    body: (
+      <>
+        Choose settings based on your needs—you don&apos;t always need{" "}
+        <strong>maximum resolution and FPS</strong> for a good-looking GIF.
+      </>
+    ),
+  },
+  {
+    heading: "Longer Videos",
+    body: (
+      <>
+        <strong>Longer clips</strong> contain more frames to process and may take considerably
+        longer to convert depending on your device.
+      </>
+    ),
+  },
+  {
+    body: (
+      <>
+        Balance <strong>FPS, dimensions, and colors</strong> for your intended use and browser
+        performance.
+      </>
+    ),
+  },
+];
+
 /* ---------- MP4 → GIF ---------- */
 export function Mp4ToGif() {
   const v = useVideo();
@@ -145,13 +227,16 @@ export function Mp4ToGif() {
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Res | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [cancelMsg, setCancelMsg] = useState<string | null>(null);
   const [codecWarning, setCodecWarning] = useState<string | null>(null);
   const [fileSizeWarning, setFileSizeWarning] = useState<string | null>(null);
   const [loopPreview, setLoopPreview] = useState(true);
+  const [videoDims, setVideoDims] = useState<{ w: number; h: number } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const abortCtrlRef = useRef<AbortController | null>(null);
   const lastLoopSeekTsRef = useRef(0);
+  const jobIdRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -196,6 +281,13 @@ export function Mp4ToGif() {
       val = val.replace(/^0+(?=\d)/, "");
     }
     setEndStr(val);
+    const num = parseFloat(val);
+    if (Number.isFinite(num) && num >= 0 && videoRef.current && !videoRef.current.seeking) {
+      const dur = Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0
+        ? videoRef.current.duration
+        : v.dur;
+      videoRef.current.currentTime = dur > 0 ? Math.min(num, Math.max(0, dur - 0.05)) : num;
+    }
   };
 
   const handleFilePick = (file?: File) => {
@@ -231,6 +323,7 @@ export function Mp4ToGif() {
     setRes(null);
     setProgress(0);
     setProgressStatus("");
+    setVideoDims(null);
     v.pick(file);
   };
 
@@ -287,6 +380,7 @@ export function Mp4ToGif() {
     setRes(null);
     setProgress(0);
     setProgressStatus("");
+    setVideoDims(null);
     v.reset();
   };
 
@@ -322,6 +416,7 @@ export function Mp4ToGif() {
   };
 
   const cancelEncoding = () => {
+    jobIdRef.current += 1;
     if (abortCtrlRef.current) {
       abortCtrlRef.current.abort();
       abortCtrlRef.current = null;
@@ -329,6 +424,8 @@ export function Mp4ToGif() {
     setBusy(false);
     setProgress(0);
     setProgressStatus("");
+    setErr(null);
+    setCancelMsg(POSITIVE_CANCEL_MESSAGE);
   };
 
   const run = async () => {
@@ -337,11 +434,21 @@ export function Mp4ToGif() {
 
     // Clear any earlier GIF so an old result never sits next to a new error.
     const fail = (message: string) => {
+      if (res?.url) {
+        try {
+          URL.revokeObjectURL(res.url);
+        } catch {
+          // Safe teardown
+        }
+      }
       setRes(null);
       setErr(message);
     };
     const durLabel = v.dur > 0 ? `${v.dur.toFixed(1)}s` : "";
 
+    if (v.dur <= 0 || !Number.isFinite(v.dur)) {
+      return fail("Wait until the video metadata has loaded.");
+    }
     if (!Number.isFinite(start) || start < 0) {
       return fail("Start time must be a valid positive number.");
     }
@@ -351,16 +458,11 @@ export function Mp4ToGif() {
     if (end <= start) {
       return fail("End time must be greater than start time.");
     }
-    // Check against the real video length before the 20 s limit, so a 5 s clip
-    // with End 30 is told about its length, not about the 20 s limit.
     if (v.dur > 0 && start >= v.dur) {
       return fail(`Start time must be less than the video length (${durLabel}).`);
     }
     if (v.dur > 0 && end > v.dur) {
       return fail(`End time cannot be more than the video length (${durLabel}).`);
-    }
-    if (end - start > 20) {
-      return fail("Keep clips under 20 seconds for a smooth GIF.");
     }
     if (!Number.isFinite(width) || width < 160 || width > 960) {
       return fail("Target width must be between 160px and 960px.");
@@ -372,12 +474,20 @@ export function Mp4ToGif() {
       return fail("Color count must be between 16 and 256.");
     }
 
+    const jobId = ++jobIdRef.current;
     setBusy(true);
     setErr(null);
+    setCancelMsg(null);
+    if (res?.url) {
+      try {
+        URL.revokeObjectURL(res.url);
+      } catch {
+        // Safe teardown
+      }
+    }
     setRes(null);
     setProgress(0);
     setProgressStatus("Queuing up your clip...");
-    vid.pause();
 
     const abortCtrl = new AbortController();
     abortCtrlRef.current = abortCtrl;
@@ -404,9 +514,43 @@ export function Mp4ToGif() {
       return setErr("Calculated video height is invalid.");
     }
 
+    const workerVid = document.createElement("video");
+    workerVid.muted = true;
+    workerVid.playsInline = true;
+    workerVid.preload = "auto";
+    workerVid.src = v.url;
+
     try {
+      await new Promise<void>((resolve, reject) => {
+        if (abortCtrl.signal.aborted) {
+          reject(new DOMException("Export cancelled", "AbortError"));
+          return;
+        }
+        const onReady = () => {
+          cleanup();
+          resolve();
+        };
+        const onErr = () => {
+          cleanup();
+          reject(new Error("Could not load video for GIF conversion."));
+        };
+        const onAbort = () => {
+          cleanup();
+          reject(new DOMException("Export cancelled", "AbortError"));
+        };
+        const cleanup = () => {
+          workerVid.removeEventListener("loadeddata", onReady);
+          workerVid.removeEventListener("error", onErr);
+          abortCtrl.signal.removeEventListener("abort", onAbort);
+        };
+        workerVid.addEventListener("loadeddata", onReady);
+        workerVid.addEventListener("error", onErr);
+        abortCtrl.signal.addEventListener("abort", onAbort);
+        workerVid.load();
+      });
+
       const result = await encodeVideoToGif({
-        video: vid,
+        video: workerVid,
         filename: v.file.name,
         options: {
           startTime: start,
@@ -415,18 +559,22 @@ export function Mp4ToGif() {
           height: h,
           fps,
           colors,
-          thresholdMegabytes: isMobileBrowser()
-            ? MOBILE_SAFE_THRESHOLD_MB
-            : DEFAULT_THRESHOLD_MB,
+          thresholdMegabytes: getAdaptiveMemoryBudget(isMobileBrowser()),
         },
         signal: abortCtrl.signal,
         onProgress: ({ percent, statusText }) => {
+          if (jobIdRef.current !== jobId) return;
           setProgress(percent);
           if (statusText) {
             setProgressStatus(statusText);
           }
         },
       });
+
+      if (jobIdRef.current !== jobId) {
+        if (result.url) URL.revokeObjectURL(result.url);
+        return;
+      }
 
       if (!result.blob || result.blob.size === 0) {
         throw new Error("Generated GIF is empty. Please try adjusting trim or quality settings.");
@@ -440,16 +588,22 @@ export function Mp4ToGif() {
         name: result.filename,
       });
     } catch (err: unknown) {
+      if (jobIdRef.current !== jobId) return;
       setProgress(0);
       setProgressStatus("");
       if (err instanceof DOMException && err.name === "AbortError") {
-        setErr("GIF creation cancelled.");
+        setErr(null);
+        setCancelMsg(POSITIVE_CANCEL_MESSAGE);
       } else {
-        setErr(err instanceof Error ? err.message : "GIF creation failed.");
+        setErr(err instanceof Error ? err.message : "Something interrupted the process. Your original file remains unchanged.");
       }
     } finally {
-      setBusy(false);
-      abortCtrlRef.current = null;
+      workerVid.src = "";
+      workerVid.load();
+      if (jobIdRef.current === jobId) {
+        setBusy(false);
+        abortCtrlRef.current = null;
+      }
     }
   };
 
@@ -469,7 +623,7 @@ export function Mp4ToGif() {
         />
       ) : (
         <div className="grid gap-6 lg:grid-cols-2">
-          <div className="grid gap-3">
+          <div className="grid content-start gap-3">
             <video
               key={v.url}
               ref={videoRef}
@@ -484,8 +638,10 @@ export function Mp4ToGif() {
               onLoadedMetadata={(e) => {
                 const d = e.currentTarget.duration;
                 v.setDur(d);
-                const defaultEnd = Math.min(3, d);
-                setEndStr(Number(defaultEnd.toFixed(1)).toString());
+                const vw = e.currentTarget.videoWidth;
+                const vh = e.currentTarget.videoHeight;
+                setVideoDims(vw > 0 && vh > 0 ? { w: vw, h: vh } : null);
+                setEndStr(Number(d.toFixed(1)).toString());
                 setErr(null);
               }}
               onError={() => {
@@ -500,7 +656,7 @@ export function Mp4ToGif() {
                 }
               }}
             />
-            <div className="flex items-center justify-between text-xs text-[#4A4740]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#4A4740]">
               <label className="flex cursor-pointer items-center gap-1.5 font-medium">
                 <input
                   type="checkbox"
@@ -557,13 +713,14 @@ export function Mp4ToGif() {
                   onFocus={(e) => e.target.select()}
                   onBlur={() => {
                     if (endStr.trim() === "") {
-                      setEndStr(v.dur > 0 ? Math.min(3, v.dur).toFixed(1) : "3");
+                      setEndStr(v.dur > 0 ? v.dur.toFixed(1) : "3");
                     }
                   }}
                   placeholder="3"
                 />
               </Field>
             </div>
+            <ProTip tips={MP4_TO_GIF_TIPS} />
             <Field label={`Width ${width}px`}>
               <input
                 type="range"
@@ -597,37 +754,19 @@ export function Mp4ToGif() {
               />
             </Field>
 
-            {/* Real-time conversion progress bar */}
-            {(busy || (res && progress === 100)) && (
-              <div
-                role="progressbar"
-                aria-valuenow={progress}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="GIF conversion progress"
-                className="grid gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-xs"
-              >
-                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
-                  <span className="flex items-center gap-2 text-[#4A4740]">
-                    <span
-                      className={`inline-block h-2 w-2 rounded-full bg-[#000000] ${
-                        busy ? "animate-pulse" : ""
-                      }`}
-                    />
-                    {progressStatus || (busy ? "Capturing the best frames..." : "Your GIF is ready to download!")}
-                  </span>
-                  <span className="tabular-nums font-bold text-[#000000]">
-                    {progress}%
-                  </span>
-                </div>
-                <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
-                  <div
-                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
-                    style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-                  />
-                </div>
-              </div>
-            )}
+            <EstimatedOutputSize
+              actualBytes={!busy && res ? res.blob.size : null}
+              formatLabel="Estimated GIF File Size"
+              estimate={estimateMp4ToGifSize({
+                startSec: start,
+                endSec: end,
+                sourceWidth: videoDims?.w,
+                sourceHeight: videoDims?.h,
+                targetWidth: width,
+                fps,
+                colors,
+              })}
+            />
 
             <div className="flex gap-2">
               <Btn busy={busy} onClick={run}>
@@ -645,9 +784,48 @@ export function Mp4ToGif() {
                 </button>
               )}
             </div>
+
+            {busy && (
+              <div
+                role="progressbar"
+                aria-valuenow={progress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="GIF conversion progress"
+                className="grid gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3.5 py-2.5"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
+                  <span className="flex items-center gap-2 text-[#4A4740]">
+                    <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#000000]" />
+                    {getProgressMessage(
+                      "mp4-to-gif",
+                      classifyMp4ToGifWorkload({
+                        width,
+                        fps,
+                        durationSec: Number.isFinite(end - start) && end > start ? end - start : v.dur || 5,
+                      }),
+                      progress,
+                    )}
+                  </span>
+                  <span className="tabular-nums font-bold text-[#000000]">
+                    {progress}%
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
+                  <div
+                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
+                    style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            {!busy && res && progress === 100 && (
+              <SuccessNote msg={getSuccessMessage("mp4-to-gif")} />
+            )}
           </div>
         </div>
       )}
+      <CancelNote msg={cancelMsg} />
       <ErrorNote msg={err} />
       {res && <ResultBox res={res} kind="gif" />}
     </Panel>

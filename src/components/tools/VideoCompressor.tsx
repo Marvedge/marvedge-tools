@@ -29,17 +29,27 @@ const COMPRESS_AUDIO_BITRATE = 128_000;
 const extOf = (b: Blob) => (b.type.includes("mp4") ? "mp4" : "webm");
 import { loadSample } from "@/lib/samples";
 import {
+  classifyVideoCompressorWorkload,
+  getProgressMessage,
+  getSuccessMessage,
+  POSITIVE_CANCEL_MESSAGE,
+} from "@/lib/progress-messages";
+import {
   canCompressToTarget,
   compressToTargetSize,
   type CompressionContainer,
 } from "@/lib/video-core/compress-to-target";
 import {
   Btn,
+  CancelNote,
   Dropzone,
   DownloadBtn,
   ErrorNote,
   Field,
   Panel,
+  ProTip,
+  SuccessNote,
+  type ProTipItem,
   baseName,
   download,
   fmtBytes,
@@ -136,7 +146,67 @@ function ResultBox({ res, kind }: { res: Res; kind: "gif" | "video" }) {
   );
 }
 
-/* ---------- MP4 → GIF ---------- */
+const VIDEO_COMPRESSOR_TIPS: readonly ProTipItem[] = [
+  {
+    body: (
+      <>
+        Choose a <strong>suitable compression level</strong> for your target size.
+      </>
+    ),
+  },
+  {
+    heading: "Processing Time",
+    body: (
+      <>
+        <strong>Large videos and demanding settings</strong> can take longer to process depending on
+        your browser.
+      </>
+    ),
+  },
+  {
+    body: (
+      <>
+        Avoid <strong>unnecessary quality reduction</strong> on short or sharp clips.
+      </>
+    ),
+  },
+  {
+    heading: "Quality vs Speed",
+    body: (
+      <>
+        <strong>Higher quality settings</strong> may increase both output file size and processing
+        time.
+      </>
+    ),
+  },
+  {
+    heading: "Faster Results",
+    body: (
+      <>
+        Choose an <strong>output resolution</strong> that matches your viewing needs instead of
+        always selecting the highest resolution.
+      </>
+    ),
+  },
+  {
+    heading: "Large Videos",
+    body: (
+      <>
+        <strong>Longer and larger videos</strong> generally require more processing time; results
+        also depend on your device.
+      </>
+    ),
+  },
+  {
+    body: (
+      <>
+        <strong>Compare</strong> playback clarity with the original video before downloading.
+      </>
+    ),
+  },
+];
+
+/* ---------- Video Compressor ---------- */
 export type CompressPreset =
   | { id: string; label: string; kind: "percent"; fraction: number }
   | { id: string; label: string; kind: "fixed"; sizeMb: number };
@@ -639,8 +709,8 @@ export function VideoCompressor() {
               label="Resolution"
               hint={
                 useTargetEncoder
-                  ? `Target size: ${fmtBytes(targetBytes)}. The result is checked and re-encoded if it misses, so it lands within about 10% below the target. Resolution is the maximum, it is lowered only if the target is too small for it.`
-                  : `Estimated output ≈ ${fmtBytes(estimatedOutputSize)} (${Math.round(estimatedBitrate / 1000)} kbps video + ${Math.round(compressionPlan.audioBitrate / 1000)} kbps audio). Your browser can only estimate, the real size depends on the video.`
+                  ? `Target: ${fmtBytes(targetBytes)}. Target size is approximate. Output is checked after encoding.`
+                  : `Estimated Download Size ≈ ${fmtBytes(estimatedOutputSize)}. Approximate size; actual size may vary.`
               }
             >
               <select
@@ -668,50 +738,7 @@ export function VideoCompressor() {
                 </select>
               </Field>
             )}
-            {(busy || (res && p === 100)) && (
-              <div
-                role="progressbar"
-                aria-valuenow={p}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="Video compression progress"
-                className="grid gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-xs"
-              >
-                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
-                  <span className="flex items-center gap-2 text-[#4A4740]">
-                    <span
-                      className={`inline-block h-2 w-2 rounded-full bg-[#000000] ${
-                        busy ? "animate-pulse" : ""
-                      }`}
-                    />
-                    {getCompressionMilestoneMessage(p)}
-                  </span>
-                  <span className="tabular-nums font-bold text-[#000000]">
-                    {p}%
-                  </span>
-                </div>
-                <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
-                  <div
-                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
-                    style={{ width: `${Math.min(100, Math.max(0, p))}%` }}
-                  />
-                </div>
-                {res && p === 100 && v.file && (
-                  <div className="flex items-center justify-between text-[11px] text-[#4A4740]">
-                    <span>Output: {fmtBytes(res.blob.size)}</span>
-                    <span>
-                      {v.file.size > 0
-                        ? (() => {
-                            const diffPct = Math.round(((v.file.size - res.blob.size) / v.file.size) * 100);
-                            return diffPct >= 0 ? `${diffPct}% smaller` : `${Math.abs(diffPct)}% larger`;
-                          })()
-                        : ""}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-
+            <ProTip tips={VIDEO_COMPRESSOR_TIPS} />
             <div className="flex gap-2">
               <Btn busy={busy} onClick={run}>
                 <span className="tabular-nums">{busy ? `Compressing… ${p}%` : "Compress video"}</span>
@@ -726,10 +753,44 @@ export function VideoCompressor() {
                 </button>
               )}
             </div>
+            {busy && (
+              <div
+                role="progressbar"
+                aria-valuenow={p}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Video compression progress"
+                className="grid gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3.5 py-2.5"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
+                  <span className="flex items-center gap-2 text-[#4A4740]">
+                    <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#000000]" />
+                    {getProgressMessage(
+                      "video-compressor",
+                      classifyVideoCompressorWorkload({
+                        fileSizeBytes: v.file?.size ?? 0,
+                        resolution,
+                      }),
+                      p,
+                    )}
+                  </span>
+                  <span className="tabular-nums font-bold text-[#000000]">
+                    {p}%
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
+                  <div
+                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
+                    style={{ width: `${Math.min(100, Math.max(0, p))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            {!busy && res && p === 100 && (
+              <SuccessNote msg={getSuccessMessage("video-compressor")} />
+            )}
             <p className="text-xs text-[#4A4740]">
-              {useTargetEncoder
-                ? "Everything runs inside your browser. Keep this tab open until it finishes."
-                : "Processing plays the video in real time inside your browser. Keep this tab open."}
+              Runs locally in your browser. Keep this tab open.
             </p>
             <Btn variant="ghost" onClick={handleReset}>
               Choose another video

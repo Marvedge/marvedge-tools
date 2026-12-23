@@ -48,6 +48,7 @@ import {
   createIco,
   validateFaviconFile,
   generateFaviconHtmlSnippet,
+  generateSafariPinnedTabSvg,
   generateWebManifest,
   FAVICON_SIZES,
 } from "@/lib/favicon";
@@ -292,10 +293,33 @@ export function FaviconGenerator() {
       const icoBinary = createIco(icoSources);
       z.file("favicon.ico", icoBinary);
 
-      // 3. Package web manifest & HTML snippet
+      // 3. Package Safari pinned-tab SVG, web manifest & HTML snippet
       setProgress(45);
       setProgressStatus("Assembling multi-size ICO & manifest...");
       await paint();
+      let pinnedTabSvg = generateSafariPinnedTabSvg(null);
+      if (img) {
+        const maskCanvas = document.createElement("canvas");
+        maskCanvas.width = 32;
+        maskCanvas.height = 32;
+        const maskCtx = maskCanvas.getContext("2d");
+        if (maskCtx) {
+          const m = Math.min(img.naturalWidth, img.naturalHeight);
+          maskCtx.drawImage(
+            img,
+            (img.naturalWidth - m) / 2,
+            (img.naturalHeight - m) / 2,
+            m,
+            m,
+            0,
+            0,
+            32,
+            32,
+          );
+          pinnedTabSvg = generateSafariPinnedTabSvg(maskCtx.getImageData(0, 0, 32, 32));
+        }
+      }
+      z.file("safari-pinned-tab.svg", pinnedTabSvg);
       z.file("site.webmanifest", generateWebManifest(fileName));
       z.file("snippet.html", generateFaviconHtmlSnippet());
 

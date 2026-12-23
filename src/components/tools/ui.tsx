@@ -1,7 +1,9 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
-import { Upload, Download, Copy, Check, Loader2, Wand2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Upload, Download, Copy, Check, CheckCircle2, Loader2, Wand2, Sparkles, HardDrive, ChevronDown } from "lucide-react";
+import type { OutputEstimate } from "@/lib/output-estimate";
+import { formatEstimatedSize } from "@/lib/output-estimate";
 
 export const SAMPLE_NOTE = "A dummy file so you can see the result before uploading your own.";
 export type Sample = { label: string; onPick: () => void; busy?: boolean; note?: string };
@@ -196,6 +198,32 @@ export function CopyBtn({ text }: { text: string }) {
   );
 }
 
+export function SuccessNote({ msg }: { msg: string }) {
+  return (
+    <p
+      role="status"
+      aria-live="polite"
+      className="flex items-center gap-2 rounded-xl border border-emerald-700/20 bg-emerald-50/80 px-3.5 py-2 text-xs font-semibold text-emerald-900"
+    >
+      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+      <span>{msg}</span>
+    </p>
+  );
+}
+
+export function CancelNote({ msg }: { msg: string | null }) {
+  if (!msg) return null;
+  return (
+    <p
+      role="status"
+      aria-live="polite"
+      className="rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3.5 py-2.5 text-xs font-medium text-[#2E2C27]"
+    >
+      {msg}
+    </p>
+  );
+}
+
 export function ErrorNote({ msg }: { msg: string | null }) {
   if (!msg) return null;
   return (
@@ -213,6 +241,230 @@ export function Panel({ children }: { children: ReactNode }) {
   return (
     <div className="grid min-w-0 grid-cols-1 gap-6 rounded-3xl border border-[#D6CCB5] bg-[#FFFFFF] p-4 shadow-[0_18px_40px_-28px_rgba(0,0,0,0.18)] sm:p-6 md:p-8">
       {children}
+    </div>
+  );
+}
+
+export interface ProTipItem {
+  heading?: string;
+  body: ReactNode;
+}
+
+const PRO_TIP_INTERVAL_MS = 5500;
+
+export function ProTip({
+  heading,
+  children,
+  tips,
+  intervalMs = PRO_TIP_INTERVAL_MS,
+}: {
+  heading?: string;
+  children?: ReactNode;
+  tips?: readonly ProTipItem[];
+  intervalMs?: number;
+}) {
+  const items: readonly ProTipItem[] =
+    tips && tips.length > 0
+      ? tips
+      : [{ heading, body: children ?? null }];
+
+  const [index, setIndex] = useState(0);
+  const [fading, setFading] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const lastScrollTsRef = useRef(0);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const stepTip = (delta: 1 | -1) => {
+    if (items.length <= 1) return;
+    setIndex((prev) => (prev + delta + items.length) % items.length);
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => setPrefersReducedMotion(mq.matches);
+    sync();
+    mq.addEventListener?.("change", sync);
+    return () => mq.removeEventListener?.("change", sync);
+  }, []);
+
+  useEffect(() => {
+    if (items.length <= 1 || paused) return;
+    let fadeTimer: ReturnType<typeof setTimeout> | null = null;
+    const timer = setInterval(() => {
+      if (prefersReducedMotion) {
+        setIndex((prev) => (prev + 1) % items.length);
+      } else {
+        setFading(true);
+        fadeTimer = setTimeout(() => {
+          setIndex((prev) => (prev + 1) % items.length);
+          setFading(false);
+        }, 150);
+      }
+    }, intervalMs);
+
+    return () => {
+      clearInterval(timer);
+      if (fadeTimer) clearTimeout(fadeTimer);
+      setFading(false);
+    };
+  }, [items.length, paused, prefersReducedMotion, intervalMs]);
+
+  const safeIndex = index % items.length;
+  const active = items[safeIndex] ?? items[0];
+
+  return (
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label="Pro tips"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setPaused(false);
+        }
+      }}
+      onWheel={(e) => {
+        if (items.length <= 1) return;
+        e.preventDefault();
+        const now = Date.now();
+        if (now - lastScrollTsRef.current < 260) return;
+        lastScrollTsRef.current = now;
+        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (delta > 0) stepTip(1);
+        else if (delta < 0) stepTip(-1);
+      }}
+      onTouchStart={(e) => {
+        setPaused(true);
+        const t = e.touches[0];
+        if (t) touchStartRef.current = { x: t.clientX, y: t.clientY };
+      }}
+      onTouchEnd={(e) => {
+        const start = touchStartRef.current;
+        touchStartRef.current = null;
+        const t = e.changedTouches[0];
+        if (start && t && items.length > 1) {
+          const dx = t.clientX - start.x;
+          const dy = t.clientY - start.y;
+          if (Math.abs(dx) > 28 || Math.abs(dy) > 28) {
+            const primary = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+            stepTip(primary < 0 ? 1 : -1);
+          }
+        }
+        setPaused(false);
+      }}
+      onKeyDown={(e) => {
+        if (items.length <= 1) return;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+          e.preventDefault();
+          stepTip(1);
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+          e.preventDefault();
+          stepTip(-1);
+        }
+      }}
+      className="grid gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3 py-2 text-xs text-[#2E2C27] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#000000] px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase text-[#FFFFFF]">
+          <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+          PRO TIP
+        </span>
+        {items.length > 1 && (
+          <div
+            className="flex shrink-0 items-center gap-1"
+            aria-label={`Tip ${safeIndex + 1} of ${items.length}`}
+          >
+            {items.map((_, i) => (
+              <button
+                key={i}
+                type="button"
+                aria-label={`Show tip ${i + 1}`}
+                aria-pressed={i === safeIndex}
+                onClick={() => setIndex(i)}
+                className={`h-1.5 cursor-pointer rounded-full transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#7895B2] ${
+                  i === safeIndex
+                    ? "w-3 bg-[#000000]"
+                    : "w-1.5 bg-[#D6CCB5] hover:bg-[#8E836B]"
+                }`}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      <p
+        className={`min-w-0 leading-snug text-[#3D3A34] [&_strong]:font-semibold [&_strong]:text-[#000000] ${
+          prefersReducedMotion ? "" : "transition-opacity duration-200"
+        } ${fading ? "opacity-0" : "opacity-100"}`}
+      >
+        {active.heading ? <strong>{active.heading}: </strong> : null}
+        {active.body}
+      </p>
+    </div>
+  );
+}
+
+export function EstimatedOutputSize({
+  estimate,
+  actualBytes,
+  formatLabel = "Estimated GIF File Size",
+}: {
+  estimate: OutputEstimate;
+  actualBytes?: number | null;
+  formatLabel?: "Estimated GIF File Size" | "Estimated Video File Size";
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const hasActual = typeof actualBytes === "number" && Number.isFinite(actualBytes) && actualBytes > 0;
+
+  return (
+    <div
+      aria-live="polite"
+      className="grid gap-1 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3.5 py-2.5 text-xs"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-[#000000]">
+          <HardDrive className="h-3.5 w-3.5 text-[#537190]" aria-hidden="true" />
+          {hasActual ? "Actual Download Size" : "Estimated Download Size"}
+        </span>
+        <span className="text-sm font-bold tabular-nums text-[#000000]">
+          {hasActual
+            ? fmtBytes(actualBytes)
+            : estimate.available && estimate.estimatedBytes !== null
+              ? `${Math.max(1, Math.round(estimate.estimatedBytes / (1024 * 1024)))} MB`
+              : "Unavailable"}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#4A4740]">
+        <span>
+          {hasActual
+            ? "Actual size of the generated file ready to download."
+            : estimate.available
+              ? "Approximate size of the output file you will download. Actual size may vary."
+              : estimate.reason ?? "Waiting for source metadata."}
+        </span>
+        {!hasActual && estimate.available && estimate.detail && (
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-[#4A4740] underline decoration-[#D6CCB5] underline-offset-2 hover:text-[#000000]"
+          >
+            Details
+            <ChevronDown
+              className={`h-3 w-3 transition-transform ${expanded ? "rotate-180" : ""}`}
+              aria-hidden="true"
+            />
+          </button>
+        )}
+      </div>
+      {!hasActual && expanded && estimate.available && estimate.detail && (
+        <p className="border-t border-[#E5DED0] pt-1 text-[11px] tabular-nums text-[#4A4740]">
+          {estimate.detail} ({formatLabel}, separate from Processing Memory Limit).
+        </p>
+      )}
     </div>
   );
 }

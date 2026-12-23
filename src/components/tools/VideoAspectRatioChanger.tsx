@@ -31,17 +31,29 @@ import {
 } from "@/lib/video-core/compress-to-target";
 import {
   Btn,
+  CancelNote,
   Dropzone,
   DownloadBtn,
   ErrorNote,
+  EstimatedOutputSize,
   Field,
   Panel,
+  ProTip,
+  SuccessNote,
+  type ProTipItem,
   baseName,
   download,
   fmtBytes,
   inputCls,
   rangeCls,
 } from "./ui";
+import { estimateAspectRatioVideoSize } from "@/lib/output-estimate";
+import {
+  classifyAspectRatioWorkload,
+  getProgressMessage,
+  getSuccessMessage,
+  POSITIVE_CANCEL_MESSAGE,
+} from "@/lib/progress-messages";
 
 const seek = (v: HTMLVideoElement, t: number) =>
   new Promise<void>((res) => {
@@ -352,6 +364,56 @@ async function recordVideo(
 }
 const extOf = (b: Blob) => (b.type.includes("mp4") ? "mp4" : "webm");
 
+const ASPECT_RATIO_TIPS: readonly ProTipItem[] = [
+  {
+    body: (
+      <>
+        <strong>16:9</strong> for landscape, <strong>9:16</strong> for vertical,{" "}
+        <strong>1:1</strong> for square.
+      </>
+    ),
+  },
+  {
+    heading: "Output Dimensions",
+    body: (
+      <>
+        <strong>Higher dimensions</strong> may increase processing time and file size.
+      </>
+    ),
+  },
+  {
+    body: (
+      <>
+        Keep <strong>key subjects</strong> inside the visible frame.
+      </>
+    ),
+  },
+  {
+    heading: "Choose Wisely",
+    body: (
+      <>
+        Match dimensions to your <strong>target platform</strong> instead of maxing out.
+      </>
+    ),
+  },
+  {
+    heading: "Faster Processing",
+    body: (
+      <>
+        <strong>Smaller dimensions</strong> can often make processing faster.
+      </>
+    ),
+  },
+  {
+    heading: "Preview First",
+    body: (
+      <>
+        Check <strong>cropping and framing</strong> before exporting.
+      </>
+    ),
+  },
+];
+
 export function AspectRatio() {
   const v = useVideo();
   const [ratio, setRatio] = useState<AspectRatioKey>("9:16");
@@ -573,6 +635,10 @@ export function AspectRatio() {
             controls
             muted
             playsInline
+            onLoadedMetadata={(e) => {
+              const d = e.currentTarget.duration;
+              if (Number.isFinite(d) && d > 0) v.setDur(d);
+            }}
             className="w-full rounded-2xl border border-[#D6CCB5] bg-[#000000]"
           />
           <div className="grid-dots flex items-center justify-center rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-3">
@@ -628,37 +694,18 @@ export function AspectRatio() {
                 />
               </Field>
             )}
-            {(busy || (res && p === 100)) && (
-              <div
-                role="progressbar"
-                aria-valuenow={p}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="Video aspect ratio export progress"
-                className="grid gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-xs"
-              >
-                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
-                  <span className="flex items-center gap-2 text-[#4A4740]">
-                    <span
-                      className={`inline-block h-2 w-2 rounded-full bg-[#000000] ${
-                        busy ? "animate-pulse" : ""
-                      }`}
-                    />
-                    {getAspectRatioMilestoneMessage(p)}
-                  </span>
-                  <span className="tabular-nums font-bold text-[#000000]">
-                    {p}%
-                  </span>
-                </div>
-                <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
-                  <div
-                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
-                    style={{ width: `${Math.min(100, Math.max(0, p))}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
+            <ProTip tips={ASPECT_RATIO_TIPS} />
+            <EstimatedOutputSize
+              actualBytes={!busy && res ? res.blob.size : null}
+              formatLabel="Estimated Video File Size"
+              estimate={estimateAspectRatioVideoSize({
+                durationSec: meta?.duration ?? v.dur,
+                outWidth: outW,
+                outHeight: outH,
+                fillMode: mode,
+                hasAudio: meta?.hasAudio ?? true,
+              })}
+            />
             <div className="flex gap-2">
               <Btn busy={busy} onClick={run}>
                 <span className="tabular-nums">{busy ? `Exporting… ${p}%` : "Export video"}</span>
@@ -673,6 +720,43 @@ export function AspectRatio() {
                 </button>
               )}
             </div>
+            {busy && (
+              <div
+                role="progressbar"
+                aria-valuenow={p}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Video aspect ratio export progress"
+                className="grid gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3.5 py-2.5"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
+                  <span className="flex items-center gap-2 text-[#4A4740]">
+                    <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#000000]" />
+                    {getProgressMessage(
+                      "aspect-ratio",
+                      classifyAspectRatioWorkload({
+                        durationSec: meta?.duration ?? v.dur ?? 5,
+                        outWidth: outW,
+                        outHeight: outH,
+                      }),
+                      p,
+                    )}
+                  </span>
+                  <span className="tabular-nums font-bold text-[#000000]">
+                    {p}%
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
+                  <div
+                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
+                    style={{ width: `${Math.min(100, Math.max(0, p))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            {!busy && res && p === 100 && (
+              <SuccessNote msg={getSuccessMessage("aspect-ratio")} />
+            )}
             <Btn variant="ghost" onClick={handleReset}>
               Choose another video
             </Btn>

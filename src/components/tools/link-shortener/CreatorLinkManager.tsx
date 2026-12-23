@@ -21,6 +21,7 @@ import {
 import { getLinkInfo, updateLink } from "@/lib/links.functions";
 import { CopyBtn, ErrorNote, inputCls } from "../ui";
 import { formatLinkDate, formatLinkError, getStatusBadge } from "./links-ui-helpers";
+import { MIN_LINK_PASSWORD_LENGTH, PasswordInput, PasswordStrengthBar } from "./PasswordStrengthBar";
 import type { LinkStats, StoredCreatorLink } from "./types";
 
 interface CreatorLinkManagerProps {
@@ -255,8 +256,13 @@ function CreatorLinkCard({
     queueMicrotask(() => {
       if (!cancelled) void fetchStats();
     });
+    const onFocus = () => {
+      if (!cancelled) void fetchStats();
+    };
+    window.addEventListener("focus", onFocus);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", onFocus);
     };
   }, [fetchStats]);
 
@@ -347,8 +353,8 @@ function CreatorLinkCard({
   const savePassword = async (remove = false) => {
     setActionErr(null);
     setActionMsg(null);
-    if (!remove && newPw.length < 4) {
-      setActionErr("Password must be at least 4 characters.");
+    if (!remove && newPw.length < MIN_LINK_PASSWORD_LENGTH) {
+      setActionErr(`Password must be at least ${MIN_LINK_PASSWORD_LENGTH} characters.`);
       return;
     }
     setActionBusy(true);
@@ -365,7 +371,18 @@ function CreatorLinkCard({
       } else {
         setShowPwEdit(false);
         setNewPw("");
-        setActionMsg(remove ? "Password protection removed." : "Password updated.");
+        setStats((prev) =>
+          prev
+            ? {
+                ...prev,
+                hasPassword: res.link.hasPassword,
+                failedPasswordAttempts: 0,
+                tooManyPasswordAttempts: false,
+              }
+            : prev,
+        );
+        setActionMsg(remove ? "Password protection removed." : "Password updated. Failed attempts reset.");
+        void fetchStats();
         setTimeout(() => setActionMsg(null), 3000);
       }
     } catch {
@@ -388,6 +405,9 @@ function CreatorLinkCard({
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const shortUrl = `${origin}/go/${item.code}`;
   const badge = getStatusBadge(stats?.status ?? "loading", stats?.expiresAt);
+  const showTooManyAttemptsAlert = Boolean(
+    stats?.tooManyPasswordAttempts || (stats?.failedPasswordAttempts ?? 0) >= 3,
+  );
 
   return (
     <article
@@ -414,6 +434,16 @@ function CreatorLinkCard({
             >
               {badge.label}
             </span>
+
+            {showTooManyAttemptsAlert && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-[#D95338]/40 bg-[#D95338]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#9F2D18]"
+                title="Multiple failed password attempts detected on this link"
+              >
+                <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                Too many attempts
+              </span>
+            )}
           </div>
 
           <p className="truncate text-xs text-[#4A4740]" title={stats?.url || item.url}>
@@ -504,6 +534,22 @@ function CreatorLinkCard({
           <div>
             <strong>Blocked:</strong> This link was disabled by administrators for security or
             policy violations. It cannot be edited or reactivated.
+          </div>
+        </div>
+      )}
+
+      {showTooManyAttemptsAlert && (
+        <div
+          role="alert"
+          className="mt-3 flex items-start gap-2 rounded-xl border border-[#D95338]/40 bg-[#D95338]/10 p-2.5 text-xs text-[#9F2D18]"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#9F2D18]" aria-hidden="true" />
+          <div>
+            <strong>Too many attempts:</strong>{" "}
+            {stats?.failedPasswordAttempts && stats.failedPasswordAttempts > 0
+              ? `${stats.failedPasswordAttempts} failed password attempts were detected on this link.`
+              : "Multiple failed password attempts were detected on this link."}{" "}
+            Consider updating the password or disabling the link.
           </div>
         </div>
       )}
@@ -668,13 +714,13 @@ function CreatorLinkCard({
       {showPwEdit && (
         <div className="mt-3 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-3 text-xs space-y-2">
           <label className="block font-semibold text-[#000000]">Update Password:</label>
-          <input
-            type="password"
+          <PasswordInput
+            ariaLabel="Update password"
             value={newPw}
-            onChange={(e) => setNewPw(e.target.value)}
-            placeholder="At least 4 characters"
+            onChange={setNewPw}
             className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
           />
+          <PasswordStrengthBar password={newPw} />
           <div className="flex flex-wrap justify-between gap-2 pt-1">
             <button
               type="button"

@@ -34,17 +34,29 @@ import {
 } from "@/lib/video-core/compress-to-target";
 import {
   Btn,
+  CancelNote,
   Dropzone,
   DownloadBtn,
   ErrorNote,
+  EstimatedOutputSize,
   Field,
   Panel,
+  ProTip,
+  SuccessNote,
+  type ProTipItem,
   baseName,
   download,
   fmtBytes,
   inputCls,
   rangeCls,
 } from "./ui";
+import { estimateGifCompressorSize } from "@/lib/output-estimate";
+import {
+  classifyGifCompressorWorkload,
+  getProgressMessage,
+  getSuccessMessage,
+  POSITIVE_CANCEL_MESSAGE,
+} from "@/lib/progress-messages";
 
 const seek = (v: HTMLVideoElement, t: number) =>
   new Promise<void>((res) => {
@@ -135,7 +147,67 @@ function ResultBox({ res, kind }: { res: Res; kind: "gif" | "video" }) {
   );
 }
 
-/* ---------- MP4 → GIF ---------- */
+const GIF_COMPRESSOR_TIPS: readonly ProTipItem[] = [
+  {
+    body: (
+      <>
+        Adjust <strong>compression strength</strong> to balance size and quality.
+      </>
+    ),
+  },
+  {
+    heading: "Faster Compression",
+    body: (
+      <>
+        <strong>Smaller dimensions and fewer colors</strong> can reduce the amount of data the
+        compressor needs to process.
+      </>
+    ),
+  },
+  {
+    body: (
+      <>
+        <strong>Reduce colors</strong> when flat graphics don&apos;t need all 256 shades.
+      </>
+    ),
+  },
+  {
+    heading: "Compression Quality",
+    body: (
+      <>
+        <strong>Stronger compression</strong> may take longer depending on the GIF and selected
+        settings.
+      </>
+    ),
+  },
+  {
+    body: (
+      <>
+        Compare the <strong>original and compressed preview</strong> and review frame settings
+        before saving.
+      </>
+    ),
+  },
+  {
+    heading: "Large GIFs",
+    body: (
+      <>
+        GIFs with <strong>many frames or large dimensions</strong> can require more processing time
+        and memory.
+      </>
+    ),
+  },
+  {
+    heading: "Balanced Settings",
+    body: (
+      <>
+        Try <strong>moderate compression first</strong>, then increase it if you need a smaller file.
+      </>
+    ),
+  },
+];
+
+/* ---------- GIF Compressor ---------- */
 export function GifCompressor() {
   const [file, setFile] = useState<File | null>(null);
   const [origUrl, setOrigUrl] = useState<string>("");
@@ -148,6 +220,7 @@ export function GifCompressor() {
   const [progressStatus, setProgressStatus] = useState("");
   const [res, setRes] = useState<Res | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [cancelMsg, setCancelMsg] = useState<string | null>(null);
   const [sampling, setSampling] = useState(false);
   const cancelRef = useRef(false);
 
@@ -224,7 +297,8 @@ export function GifCompressor() {
     setBusy(false);
     setProgress(0);
     setProgressStatus("");
-    setErr("GIF compression cancelled.");
+    setErr(null);
+    setCancelMsg(POSITIVE_CANCEL_MESSAGE);
   };
 
   const run = async () => {
@@ -237,6 +311,7 @@ export function GifCompressor() {
 
     setBusy(true);
     setErr(null);
+    setCancelMsg(null);
     if (res?.url) {
       try {
         URL.revokeObjectURL(res.url);
@@ -313,7 +388,7 @@ export function GifCompressor() {
 
       if (mem.exceedsBudget) {
         throw new Error(
-          `This GIF needs more memory than this browser can safely use. Estimated peak memory: ${mem.estimatedPeakMb} MB | Safe limit: ${mem.safeLimitMb} MB. Try lowering Size %, keeping fewer frames, or reducing colors.`,
+          `This GIF exceeds the temporary Processing Memory Limit (${mem.safeLimitMb} MB, estimated peak: ${mem.estimatedPeakMb} MB). This is separate from downloaded file size. Try lowering Size %, keeping fewer frames, or reducing colors.`,
         );
       }
 
@@ -564,36 +639,19 @@ export function GifCompressor() {
                 className={rangeCls}
               />
             </Field>
-
-            {/* Real-time conversion progress bar */}
-            {(busy || (res && progress === 100)) && (
-              <div
-                role="progressbar"
-                aria-valuenow={progress}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="GIF compression progress"
-                className="grid gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 shadow-xs"
-              >
-                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
-                  <span className="flex items-center gap-2 text-[#4A4740]">
-                    <span
-                      className={`inline-block h-2 w-2 rounded-full bg-[#000000] ${
-                        busy ? "animate-pulse" : ""
-                      }`}
-                    />
-                    {progressStatus || (busy ? "Trimming extra weight..." : "Your GIF is ready to download!")}
-                  </span>
-                  <span className="tabular-nums font-bold text-[#000000]">{progress}%</span>
-                </div>
-                <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
-                  <div
-                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
-                    style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-                  />
-                </div>
-              </div>
-            )}
+            <ProTip tips={GIF_COMPRESSOR_TIPS} />
+            <EstimatedOutputSize
+              actualBytes={!busy && res ? res.blob.size : null}
+              formatLabel="Estimated GIF File Size"
+              estimate={estimateGifCompressorSize({
+                originalBytes: file?.size,
+                sourceWidth: origDims?.w,
+                sourceHeight: origDims?.h,
+                scalePct: scale,
+                skipFrames: skip,
+                colors,
+              })}
+            />
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <Btn busy={busy} onClick={run}>
@@ -614,9 +672,46 @@ export function GifCompressor() {
                 Choose another GIF
               </Btn>
             </div>
+
+            {busy && (
+              <div
+                role="progressbar"
+                aria-valuenow={progress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="GIF compression progress"
+                className="grid gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3.5 py-2.5"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
+                  <span className="flex items-center gap-2 text-[#4A4740]">
+                    <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#000000]" />
+                    {getProgressMessage(
+                      "gif-compressor",
+                      classifyGifCompressorWorkload({
+                        fileSizeBytes: file?.size ?? 0,
+                        scalePct: scale,
+                        colors,
+                      }),
+                      progress,
+                    )}
+                  </span>
+                  <span className="tabular-nums font-bold text-[#000000]">{progress}%</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full border border-[#D6CCB5] bg-[#FFFFFF]">
+                  <div
+                    className="h-full rounded-full bg-[#000000] transition-all duration-200 ease-out"
+                    style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            {!busy && res && progress === 100 && (
+              <SuccessNote msg={getSuccessMessage("gif-compressor")} />
+            )}
           </div>
         </div>
       )}
+      <CancelNote msg={cancelMsg} />
       <ErrorNote msg={err} />
       {res && file && (
         <>

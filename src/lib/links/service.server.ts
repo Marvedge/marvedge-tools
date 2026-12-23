@@ -81,6 +81,38 @@ async function trySetResponseHeader(
   deps?.responseHeaders?.set(name, value);
 }
 
+async function countPasswordAttemptsSinceReset(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  code: string,
+): Promise<{ failedCount: number; rateLimitedCount: number; total: number }> {
+  try {
+    const lastReset = await db.auditLog?.findFirst?.({
+      where: { linkId: code, eventType: "password.reset" },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    const createdAtFilter = lastReset?.createdAt ? { createdAt: { gt: lastReset.createdAt } } : {};
+
+    const [failedRaw, rateLimitedRaw] = await Promise.all([
+      db.auditLog?.count?.({
+        where: { linkId: code, eventType: "password.failed", ...createdAtFilter },
+      }),
+      db.auditLog?.count?.({
+        where: { linkId: code, eventType: "password.rate_limited", ...createdAtFilter },
+      }),
+    ]);
+
+    const failedCount = typeof failedRaw === "number" && Number.isFinite(failedRaw) ? failedRaw : 0;
+    const rateLimitedCount =
+      typeof rateLimitedRaw === "number" && Number.isFinite(rateLimitedRaw) ? rateLimitedRaw : 0;
+
+    return { failedCount, rateLimitedCount, total: failedCount + rateLimitedCount };
+  } catch {
+    return { failedCount: 0, rateLimitedCount: 0, total: 0 };
+  }
+}
+
 function isSafeRedirectUrl(url: string): boolean {
   if (typeof url !== "string" || url.length === 0 || url.length > 2048) return false;
   if (/[\x00-\x20\x7F]/.test(url)) return false;
@@ -512,6 +544,35 @@ export async function resolveShortLinkService(
     }
 
     // Rate-limit password attempt (fail-closed)
+    const AUTO_DISABLE_PASSWORD_ATTEMPTS = 10;
+    const maybeAutoDisableForPasswordAttempts = async (): Promise<boolean> => {
+      try {
+        const { total } = await countPasswordAttemptsSinceReset(db, input.code);
+        if (total > AUTO_DISABLE_PASSWORD_ATTEMPTS) {
+          await db.shortLink.update({
+            where: { code: input.code },
+            data: { status: "disabled", updatedAt: now },
+          });
+          await recordAuditEvent(
+            {
+              actorType: "system",
+              eventType: "password.auto_disabled",
+              linkId: input.code,
+              requestId: getOrCreateRequestId(req),
+              ipHash,
+              level: "warn",
+              metadata: { total_attempts: total },
+            },
+            db,
+          );
+          return true;
+        }
+      } catch {
+        // Best-effort auto-disable check when auditLog is unavailable
+      }
+      return false;
+    };
+
     const rlPw = await rl(
       `pw:${input.code}:${ipHash}`,
       LIMITS.password.windowSeconds,
@@ -531,6 +592,11 @@ export async function resolveShortLinkService(
         },
         db,
       );
+      if (await maybeAutoDisableForPasswordAttempts()) {
+        await trySetResponseStatus(410, deps);
+        await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
+        return { status: "disabled" };
+      }
       await trySetResponseStatus(429, deps);
       await trySetResponseHeader("Retry-After", String(rlPw.retryAfter), deps);
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
@@ -550,6 +616,11 @@ export async function resolveShortLinkService(
         },
         db,
       );
+      if (await maybeAutoDisableForPasswordAttempts()) {
+        await trySetResponseStatus(410, deps);
+        await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
+        return { status: "disabled" };
+      }
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
       return { status: "wrong" };
     }
@@ -787,6 +858,8 @@ export type GetLinkInfoResult =
         expiresAt: string | null;
         hasPassword: boolean;
         lastClickedAt: string | null;
+        failedPasswordAttempts?: number;
+        tooManyPasswordAttempts?: boolean;
       };
     }
   | { ok: false; error: "not_found" | "unauthorized" | "rate_limited" };
@@ -824,6 +897,17 @@ export async function getLinkInfoService(
     return { ok: false, error: "unauthorized" };
   }
 
+  let failedPasswordAttempts = 0;
+  let tooManyPasswordAttempts = false;
+  if (row.passwordHash) {
+    const { failedCount, rateLimitedCount } = await countPasswordAttemptsSinceReset(
+      db,
+      input.code,
+    );
+    failedPasswordAttempts = failedCount;
+    tooManyPasswordAttempts = rateLimitedCount > 0 || failedCount >= LIMITS.password.limit;
+  }
+
   return {
     ok: true,
     link: {
@@ -835,6 +919,8 @@ export async function getLinkInfoService(
       expiresAt: toIsoOrNull(row.expiresAt),
       hasPassword: Boolean(row.passwordHash),
       lastClickedAt: toIsoOrNull(row.lastClickedAt),
+      failedPasswordAttempts,
+      tooManyPasswordAttempts,
     },
   };
 }
@@ -949,7 +1035,7 @@ export async function updateLinkService(
     } else {
       if (
         typeof input.password !== "string" ||
-        input.password.length < 4 ||
+        input.password.length < 8 ||
         input.password.length > 100
       ) {
         return { ok: false, error: "invalid_request" };
@@ -965,6 +1051,33 @@ export async function updateLinkService(
     });
   } catch {
     return { ok: false, error: "invalid_request" };
+  }
+
+  // Reset failed password attempts and lockouts whenever password is updated or removed.
+  // Records an append-only `password.reset` marker so prior failures stop counting even if
+  // audit_log DELETE is disallowed, and clears active `pw:<code>:*` rate-limit buckets.
+  if (input.password !== undefined) {
+    await recordAuditEvent(
+      {
+        actorType: "creator",
+        eventType: "password.reset",
+        linkId: input.code,
+        requestId: getOrCreateRequestId(req),
+        ipHash,
+        level: "info",
+        metadata: { removed: input.password === null },
+      },
+      db,
+    );
+    try {
+      await db.rateLimit?.deleteMany?.({
+        where: {
+          key: { startsWith: `pw:${input.code}:` },
+        },
+      });
+    } catch {
+      // Best-effort reset
+    }
   }
 
   return {
