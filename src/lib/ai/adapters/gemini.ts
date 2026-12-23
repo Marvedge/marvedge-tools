@@ -127,6 +127,9 @@ export function createGeminiAdapter(cfg: GeminiConfig): AiProviderAdapter {
             generationConfig: {
               temperature: req.temperature ?? 0.7,
               maxOutputTokens: req.maxTokens ?? 2000,
+              ...(req.tool === "video-clips-studio"
+                ? { responseMimeType: "application/json" }
+                : {}),
             },
           }),
           signal,

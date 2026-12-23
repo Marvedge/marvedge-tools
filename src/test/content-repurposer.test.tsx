@@ -27,11 +27,14 @@ const mockRunAiTool = vi.fn<
   }) => Promise<AiGatewayResult<{ text: string }>>
 >();
 
+const mockRunVideoClipsScan = vi.fn();
+
 vi.mock("@/lib/ai.functions", () => ({
   checkAiStatus: () => mockCheckAiStatus(),
   runAiTool: (arg: {
     data: { tool: string; input: string; botToken?: string; honeypot?: string };
   }) => mockRunAiTool(arg),
+  runVideoClipsScan: (arg: unknown) => mockRunVideoClipsScan(arg),
   runTranscribe: vi.fn(),
   runSpeech: vi.fn(),
 }));
@@ -812,5 +815,121 @@ Newsletter body copy.`;
     } finally {
       delete window.turnstile;
     }
+  });
+
+  it("Video Clips Studio processes https://www.youtube.com/shorts/qVMdwstXVHY without Micro-SaaS demo fallback and clears stale clips on failure", async () => {
+    await renderTool();
+
+    await act(async () => {
+      clickButtonByText("Video Clips Studio");
+    });
+
+    const urlInput = container.querySelector('input[aria-label="Video URL"]') as HTMLInputElement;
+    expect(urlInput).toBeTruthy();
+
+    // Empty submission shows validation error and does not display Micro-SaaS demo clips
+    await act(async () => {
+      clickButtonByText("Scan for Clips");
+    });
+    expect(container.textContent).toContain("Please paste a YouTube, Vimeo, or Loom video URL");
+    expect(container.textContent).not.toContain("Micro-SaaS Playbook");
+    expect(mockRunVideoClipsScan).not.toHaveBeenCalled();
+
+    // Submit the reported YouTube Shorts URL
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(urlInput, "https://www.youtube.com/shorts/qVMdwstXVHY");
+      urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+      urlInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    mockRunVideoClipsScan.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        source: {
+          platform: "youtube",
+          videoId: "qVMdwstXVHY",
+          canonicalUrl: "https://www.youtube.com/shorts/qVMdwstXVHY",
+          embedUrl: "https://www.youtube-nocookie.com/embed/qVMdwstXVHY",
+          title: "How To Become An AI Engineer In 2026",
+          authorName: "Erik Cupsa",
+          durationSec: 56,
+          hasTranscript: false,
+          isShort: true,
+        },
+        clips: [
+          {
+            id: "clip-1",
+            hookTitle: "AI Engineering Roadmap for 2026",
+            viralityScore: 94,
+            startSec: 0,
+            endSec: 28,
+            transcript: "Everything to learn and build for AI engineering in 2026.",
+            captions: "AI ENGINEERING IN 2026 EXPLAINED IN 60 SECONDS",
+            hashtags: ["#aiengineer", "#roadmap", "#ai"],
+          },
+        ],
+      },
+      meta: {
+        requestId: "req-vc-1",
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        operation: "text",
+        isMock: false,
+        usage: { inputTokens: 100, outputTokens: 120, usageSource: "provider_reported" },
+        cost: { estimatedCostMicrousd: 330, costStatus: "actual_usage_priced", reservationMicrousd: 500 },
+      },
+    });
+
+    await act(async () => {
+      clickButtonByText("Scan for Clips");
+    });
+    await flushUi(20);
+
+    expect(mockRunVideoClipsScan).toHaveBeenCalledTimes(1);
+    expect(mockRunVideoClipsScan.mock.calls[0]?.[0]?.data.url).toBe(
+      "https://www.youtube.com/shorts/qVMdwstXVHY",
+    );
+    expect(container.textContent).toContain("How To Become An AI Engineer In 2026");
+    expect(container.textContent).toContain("AI Engineering Roadmap for 2026");
+    expect(container.textContent).not.toContain("Micro-SaaS");
+    expect(container.innerHTML).not.toContain("/samples/clip.webm");
+
+    const watchLink = container.querySelector(
+      'a[href="https://www.youtube.com/watch?v=qVMdwstXVHY&t=0s"]',
+    );
+    expect(watchLink).toBeTruthy();
+
+    // Reset to scan another video and fail: stale clips must NEVER reappear
+    await act(async () => {
+      clickButtonByText("Scan Another Video");
+    });
+    expect(container.textContent).not.toContain("How To Become An AI Engineer In 2026");
+
+    const nextInput = container.querySelector('input[aria-label="Video URL"]') as HTMLInputElement;
+    await act(async () => {
+      setter.call(nextInput, "https://www.youtube.com/watch?v=aaaaaaaaaaa");
+      nextInput.dispatchEvent(new Event("input", { bubbles: true }));
+      nextInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    mockRunVideoClipsScan.mockResolvedValueOnce({
+      ok: false,
+      error: {
+        code: "validation_error",
+        message: "YouTube video not found or invalid. Check the URL and try again.",
+        status: 400,
+        requestId: "req-vc-err",
+      },
+    });
+
+    await act(async () => {
+      clickButtonByText("Scan for Clips");
+    });
+    await flushUi(20);
+
+    expect(container.textContent).toContain("YouTube video not found or invalid");
+    expect(container.textContent).not.toContain("AI Engineering Roadmap for 2026");
+    expect(container.textContent).not.toContain("Micro-SaaS");
   });
 });

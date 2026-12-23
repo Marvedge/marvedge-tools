@@ -242,6 +242,33 @@ This is a deterministic mock preview showing how your draft ("${topic}") splits 
 
 Best,
 Marvedge Tools Preview`;
+      } else if (req.tool === "video-clips-studio") {
+        const videoTitle = extractLabeledField(req.userPrompt, "Video Title") ?? topic;
+        const rawDur = Number(extractLabeledField(req.userPrompt, "Duration Seconds") ?? 60);
+        const dur = Number.isFinite(rawDur) && rawDur >= 10 ? Math.round(rawDur) : 60;
+        const mid = Math.max(5, Math.floor(dur / 2));
+        text = JSON.stringify({
+          clips: [
+            {
+              hookTitle: `[MOCK] ${videoTitle} — Opening Hook`,
+              viralityScore: 92,
+              startSec: 0,
+              endSec: Math.min(dur, Math.max(8, mid)),
+              transcript: `[Simulated Mock Preview] Opening segment grounded in "${videoTitle}".`,
+              captions: `${videoTitle.toUpperCase().slice(0, 44)}`,
+              hashtags: ["#MockPreview", "#VideoClips", "#Shorts"],
+            },
+            {
+              hookTitle: `[MOCK] ${videoTitle} — Key Takeaway`,
+              viralityScore: 87,
+              startSec: Math.min(mid, Math.max(0, dur - 8)),
+              endSec: dur,
+              transcript: `[Simulated Mock Preview] Closing takeaway segment from "${videoTitle}".`,
+              captions: "KEY TAKEAWAY FROM THIS VIDEO",
+              hashtags: ["#MockPreview", "#CreatorTools", "#Highlights"],
+            },
+          ],
+        });
       } else if (req.tool === "demo-script-generator") {
         const productName = extractLabeledField(req.userPrompt, "Product Name") ?? topic;
         const audience =

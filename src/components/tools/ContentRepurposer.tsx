@@ -20,9 +20,16 @@ import {
   Check,
   AlertCircle,
   Upload,
+  ExternalLink,
 } from "lucide-react";
-import { runAiTool, checkAiStatus } from "@/lib/ai.functions";
+import { runAiTool, checkAiStatus, runVideoClipsScan } from "@/lib/ai.functions";
 import type { GatewayStatus } from "@/lib/ai/gateway.server";
+import {
+  buildTimestampedVideoUrl,
+  parseVideoClipUrl,
+  type ClipItem,
+  type VideoClipSourceMetadata,
+} from "@/lib/ai/video-clips";
 import {
   EMPTY_REPURPOSED_CHANNELS,
   PLATFORM_LIMITS,
@@ -53,66 +60,8 @@ const errMsg = (e: unknown) =>
   e instanceof Error ? e.message : "Something went wrong. Please check your AI configuration.";
 
 // ---------------------------------------------------------------------------
-// 1. Types & Data for Video Repurposer
+// 1. Types & Helpers for Video Repurposer
 // ---------------------------------------------------------------------------
-
-interface ClipItem {
-  id: string;
-  hookTitle: string;
-  viralityScore: number;
-  startSec: number;
-  endSec: number;
-  transcript: string;
-  captions: string;
-  hashtags: string[];
-}
-
-const DEFAULT_CLIPS: ClipItem[] = [
-  {
-    id: "clip-1",
-    hookTitle: "The $0 to $10k Micro-SaaS Playbook Nobody Talks About",
-    viralityScore: 96,
-    startSec: 194, // 03:14
-    endSec: 232, // 03:52
-    transcript:
-      "Most founders waste 6 months building in stealth before talking to a single human. Here's how we pre-sold $10,000 in software before writing 1 line of code...",
-    captions: "WE PRE-SOLD $10K IN SOFTWARE BEFORE WRITING A SINGLE LINE OF CODE.",
-    hashtags: ["#saas", "#startups", "#indiehacker", "#founders", "#buildinpublic"],
-  },
-  {
-    id: "clip-2",
-    hookTitle: "Why 90% of Landing Pages Bleed Conversions",
-    viralityScore: 91,
-    startSec: 452, // 07:32
-    endSec: 498, // 08:18
-    transcript:
-      "If your hero section takes more than 3 seconds to explain what you do, you lost them. Let me show you the 3-second clarity test...",
-    captions: "IF YOUR HERO SECTION TAKES OVER 3 SECONDS, YOU ALREADY LOST THEM.",
-    hashtags: ["#webdesign", "#cro", "#growthhacks", "#marketing", "#uiux"],
-  },
-  {
-    id: "clip-3",
-    hookTitle: "The Secret Pricing Rule High-Growth Apps Use",
-    viralityScore: 88,
-    startSec: 680, // 11:20
-    endSec: 725, // 12:05
-    transcript:
-      "Never price based on your costs; price based on the outcome you unlock. When we bumped our tier from $19 to $79, churn actually dropped by half...",
-    captions: "PRICE BASED ON THE OUTCOME YOU UNLOCK — NOT WHAT IT COSTS YOU.",
-    hashtags: ["#pricing", "#productledgrowth", "#business", "#solopreneur"],
-  },
-  {
-    id: "clip-4",
-    hookTitle: "How to Automate 80% of Customer Support",
-    viralityScore: 84,
-    startSec: 810, // 13:30
-    endSec: 855, // 14:15
-    transcript:
-      "We turned 400 support tickets a week into zero manual replies using this simple 3-tier workflow that filters repetitive questions automatically...",
-    captions: "ZERO MANUAL REPLIES USING A SMART THREE-TIER WORKFLOW.",
-    hashtags: ["#ai", "#automation", "#customersupport", "#nocode", "#productivity"],
-  },
-];
 
 function formatTime(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -161,13 +110,9 @@ export const ASPECT_RATIOS: AspectRatioOption[] = [
   },
 ];
 
-const SOURCES = [
-  { id: "youtube", label: "YouTube", url: "https://www.youtube.com/watch?v=saas-blueprint-10k" },
-  { id: "vimeo", label: "Vimeo", url: "https://vimeo.com/894210345" },
-  { id: "loom", label: "Loom", url: "https://www.loom.com/share/product-demo-123" },
-  { id: "tiktok", label: "TikTok", url: "https://www.tiktok.com/@growth/video/1000" },
-  { id: "gdrive", label: "Drive", url: "https://drive.google.com/file/d/sample-video" },
-  { id: "upload", label: "Upload File", isUpload: true },
+const SOURCES: Array<{ id: string; label: string; url?: string; isUpload?: boolean }> = [
+  { id: "youtube-short", label: "YouTube Short Sample", url: "https://www.youtube.com/shorts/qVMdwstXVHY" },
+  { id: "upload", label: "Upload Video File", isUpload: true },
 ];
 
 // ---------------------------------------------------------------------------
@@ -215,11 +160,13 @@ export function ContentRepurposer() {
 
   // Video repurposer state
   const [urlInput, setUrlInput] = useState("");
-  const [videoTitle, setVideoTitle] = useState("Micro-SaaS 10k MRR Blueprint");
+  const [videoSource, setVideoSource] = useState<VideoClipSourceMetadata | null>(null);
+  const [uploadedVideoUrl, setUploadedVideoUrl] = useState<string | null>(null);
   const [viewState, setViewState] = useState<"input" | "scanning" | "results">("input");
   const [scanStep, setScanStep] = useState(0);
-  const [clips, setClips] = useState<ClipItem[]>(DEFAULT_CLIPS);
-  const [activeClipId, setActiveClipId] = useState<string>("clip-1");
+  const [errVideo, setErrVideo] = useState<string | null>(null);
+  const [clips, setClips] = useState<ClipItem[]>([]);
+  const [activeClipId, setActiveClipId] = useState<string>("");
   const [activeAr, setActiveAr] = useState<AspectRatioType>("9:16");
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
@@ -227,6 +174,17 @@ export function ContentRepurposer() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const reqSeqRef = useRef(0);
+  const videoReqSeqRef = useRef(0);
+  const uploadedUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (uploadedUrlRef.current) {
+        URL.revokeObjectURL(uploadedUrlRef.current);
+        uploadedUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -369,54 +327,146 @@ export function ContentRepurposer() {
   const channelValidation = validateRepurposedChannels(repurposed);
 
   // Video Handlers
-  const handleStartScan = (sourceTitle?: string) => {
-    if (sourceTitle) setVideoTitle(sourceTitle);
+  const clearVideoResults = () => {
+    setClips([]);
+    setVideoSource(null);
+    setActiveClipId("");
+    setIsPlaying(false);
+    setToast(null);
+  };
+
+  const resetUploadedUrl = (nextUrl: string | null) => {
+    if (uploadedUrlRef.current && uploadedUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(uploadedUrlRef.current);
+    }
+    uploadedUrlRef.current = nextUrl;
+    setUploadedVideoUrl(nextUrl);
+  };
+
+  const runScanRequest = async (payload: {
+    url?: string;
+    uploadedVideo?: { title: string; durationSec: number; transcript?: string };
+  }) => {
+    if (isTurnstileMisconfigured(gatewayStatus)) {
+      setErrVideo(
+        "Bot verification is required by the server, but no public Turnstile site key is configured.",
+      );
+      return;
+    }
+
+    const seq = ++videoReqSeqRef.current;
+    setErrVideo(null);
+    clearVideoResults();
     setViewState("scanning");
     setScanStep(0);
 
-    const steps = [
-      "Downloading high-res audio & video streams...",
-      "Scanning speech pauses, hooks & emotional spikes...",
-      "Auto-framing 9:16 vertical subject tracking...",
-      "Synthesizing dynamic word-level subtitles...",
-    ];
+    const progressTimer = setInterval(() => {
+      setScanStep((prev) => (prev < 3 ? prev + 1 : prev));
+    }, 650);
 
-    let current = 0;
-    const interval = setInterval(() => {
-      current += 1;
-      if (current < steps.length) {
-        setScanStep(current);
-      } else {
-        clearInterval(interval);
-        setTimeout(() => {
-          setViewState("results");
-        }, 400);
+    let requestAttempted = false;
+    try {
+      requestAttempted = true;
+      const res = await runVideoClipsScan({
+        data: {
+          ...payload,
+          ...(botToken ? { botToken } : {}),
+        },
+      });
+      if (seq !== videoReqSeqRef.current) return;
+
+      if (!res.ok) {
+        clearVideoResults();
+        setViewState("input");
+        setErrVideo(formatGatewayError(res.error));
+        return;
       }
-    }, 550);
+
+      setVideoSource(res.data.source);
+      setClips(res.data.clips);
+      setActiveClipId(res.data.clips[0]?.id ?? "");
+      setViewState("results");
+      showToast(
+        res.meta.isMock
+          ? `Detected ${res.data.clips.length} simulated mock clips`
+          : `Detected ${res.data.clips.length} clips for "${res.data.source.title}"`,
+      );
+    } catch (e) {
+      if (seq === videoReqSeqRef.current) {
+        clearVideoResults();
+        setViewState("input");
+        setErrVideo(errMsg(e));
+      }
+    } finally {
+      clearInterval(progressTimer);
+      if (seq === videoReqSeqRef.current && requestAttempted && gatewayStatus?.botProtectionRequired) {
+        setBotToken("");
+        setTurnstileResetKey((k) => k + 1);
+      }
+    }
   };
 
-  const handleSourceSelect = (src: (typeof SOURCES)[0]) => {
+  const handleStartScan = async () => {
+    const parsed = parseVideoClipUrl(urlInput);
+    if (!parsed.ok) {
+      clearVideoResults();
+      setErrVideo(parsed.error);
+      return;
+    }
+    resetUploadedUrl(null);
+    await runScanRequest({ url: parsed.canonicalUrl });
+  };
+
+  const handleSourceSelect = (src: (typeof SOURCES)[number]) => {
     if (src.isUpload) {
       fileInputRef.current?.click();
       return;
     }
     if (src.url) {
+      setErrVideo(null);
       setUrlInput(src.url);
       showToast(`Selected ${src.label}`);
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const readVideoDuration = (objectUrl: string): Promise<number> =>
+    new Promise((resolve) => {
+      const el = document.createElement("video");
+      el.preload = "metadata";
+      el.src = objectUrl;
+      el.onloadedmetadata = () => {
+        const d = Number.isFinite(el.duration) && el.duration > 0 ? Math.round(el.duration) : 60;
+        resolve(Math.max(5, d));
+      };
+      el.onerror = () => resolve(60);
+    });
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setUrlInput(file.name);
-      handleStartScan(file.name.replace(/\.[^/.]+$/, ""));
+    if (!file) return;
+    if (file.size === 0) {
+      setErrVideo("The selected video file is empty.");
+      return;
     }
+
+    const cleanTitle = file.name.replace(/\.[^/.]+$/, "") || "Uploaded Video";
+    setUrlInput(file.name);
+    const objectUrl = URL.createObjectURL(file);
+    resetUploadedUrl(objectUrl);
+    const durationSec = await readVideoDuration(objectUrl);
+    await runScanRequest({
+      uploadedVideo: {
+        title: cleanTitle,
+        durationSec,
+      },
+    });
   };
 
-  const activeClip = clips.find((c) => c.id === activeClipId) || clips[0]!;
+  const activeClip = clips.find((c) => c.id === activeClipId) ?? clips[0] ?? null;
 
   const handleTrimNudge = (type: "start" | "end", delta: number) => {
+    if (!activeClip) return;
+    const maxDur = videoSource?.durationSec ?? 3600;
     setClips((prev) =>
       prev.map((c) => {
         if (c.id !== activeClip.id) return c;
@@ -424,23 +474,31 @@ export function ContentRepurposer() {
           const nextVal = Math.max(0, Math.min(c.startSec + delta, c.endSec - 3));
           return { ...c, startSec: nextVal };
         } else {
-          const nextVal = Math.max(c.startSec + 3, c.endSec + delta);
+          const nextVal = Math.min(maxDur, Math.max(c.startSec + 3, c.endSec + delta));
           return { ...c, endSec: nextVal };
         }
       }),
     );
   };
 
-  const handleCopyHook = () => {
+  const handleCopyHook = async () => {
+    if (!activeClip) return;
     const textToCopy = `${activeClip.hookTitle}\n\n${activeClip.hashtags.join(" ")}`;
-    navigator.clipboard.writeText(textToCopy);
-    showToast("Hook & hashtags copied!");
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      showToast("Hook & hashtags copied!");
+    } catch {
+      setErrVideo("Could not copy to clipboard in this browser.");
+    }
   };
 
   const handleDownload = () => {
-    const dummyBlob = new Blob([activeClip.transcript], { type: "text/plain" });
-    download(dummyBlob, `${activeClip.id}-repurposed-clip.txt`);
-    showToast("Sample clip summary downloaded!");
+    if (!activeClip) return;
+    const header = videoSource ? `${videoSource.title} (${videoSource.canonicalUrl || videoSource.platform})\n` : "";
+    const content = `${header}${activeClip.hookTitle} [${formatTime(activeClip.startSec)} - ${formatTime(activeClip.endSec)}]\n\n${activeClip.transcript}\n\n${activeClip.hashtags.join(" ")}`;
+    const blob = new Blob([content], { type: "text/plain" });
+    download(blob, `${activeClip.id}-clip-notes.txt`);
+    showToast("Clip notes downloaded!");
   };
 
   return (
@@ -917,19 +975,41 @@ export function ContentRepurposer() {
                 <Link2 className="h-5 w-5 text-[#7895B2] shrink-0 ml-2" />
                 <input
                   type="text"
+                  aria-label="Video URL"
                   placeholder="Paste YouTube, Vimeo, Loom link or upload clip..."
                   className="flex-1 text-xs sm:text-sm outline-none px-2 text-[#000000]"
                   value={urlInput}
-                  onChange={(e) => setUrlInput(e.target.value)}
+                  onChange={(e) => {
+                    setUrlInput(e.target.value);
+                    if (errVideo) setErrVideo(null);
+                  }}
                 />
                 <button
                   type="button"
-                  onClick={() => handleStartScan(urlInput ? "Imported Video" : undefined)}
+                  onClick={() => {
+                    void handleStartScan();
+                  }}
                   className="rounded-xl bg-[#000000] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#1A1917] cursor-pointer"
                 >
                   Scan for Clips
                 </button>
               </div>
+
+              {errVideo && (
+                <div className="w-full mt-3 text-left">
+                  <ErrorNote msg={errVideo} />
+                </div>
+              )}
+
+              {gatewayStatus?.botProtectionRequired && gatewayStatus.turnstileSiteKey && (
+                <div className="mt-4">
+                  <TurnstileWidget
+                    siteKey={gatewayStatus.turnstileSiteKey}
+                    onToken={setBotToken}
+                    resetKey={turnstileResetKey}
+                  />
+                </div>
+              )}
 
               {/* Source Quick-Select Chips */}
               <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
@@ -952,7 +1032,9 @@ export function ContentRepurposer() {
                 type="file"
                 accept="video/*"
                 className="hidden"
-                onChange={handleFileChange}
+                onChange={(e) => {
+                  void handleFileChange(e);
+                }}
               />
             </div>
           )}
@@ -966,7 +1048,7 @@ export function ContentRepurposer() {
                 Scanning Video Moments
               </h3>
               <p className="text-xs sm:text-sm text-[#4A4740] max-w-sm mb-4">
-                Detecting speaking pauses, emotional inflection points, and candidate hook timestamps...
+                Fetching video details and extracting candidate short-clip hooks...
               </p>
               <div className="w-48 bg-[#E8DFCA] rounded-full h-1.5 overflow-hidden">
                 <div
@@ -977,15 +1059,23 @@ export function ContentRepurposer() {
             </div>
           )}
 
-          {viewState === "results" && (
+          {viewState === "results" && videoSource && activeClip && (
             <div className="grid gap-6">
               {/* Telemetry Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
                 <div>
-                  <h4 className="text-sm font-bold text-[#000000]">{videoTitle}</h4>
-                  <div className="flex items-center gap-2 text-xs text-[#4A4740] mt-0.5">
+                  <h4 className="text-sm font-bold text-[#000000]">{videoSource.title}</h4>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#4A4740] mt-0.5">
                     <Clock className="h-3 w-3 text-[#7895B2]" />
-                    <span className="font-semibold text-emerald-700">{clips.length} viral clips detected</span>
+                    <span className="font-semibold text-emerald-700">{clips.length} clips detected</span>
+                    {videoSource.authorName && (
+                      <>
+                        <span>·</span>
+                        <span>{videoSource.authorName}</span>
+                      </>
+                    )}
+                    <span>·</span>
+                    <span>Duration: {formatTime(videoSource.durationSec)}</span>
                     <span>·</span>
                     <span>Active clip: {activeClip.hookTitle}</span>
                   </div>
@@ -994,7 +1084,12 @@ export function ContentRepurposer() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setViewState("input")}
+                    onClick={() => {
+                      clearVideoResults();
+                      resetUploadedUrl(null);
+                      setErrVideo(null);
+                      setViewState("input");
+                    }}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#000000] hover:border-[#7895B2] transition shadow-2xs"
                   >
                     <RotateCcw className="h-3.5 w-3.5 text-[#7895B2]" />
@@ -1016,7 +1111,12 @@ export function ContentRepurposer() {
                     return (
                       <div
                         key={clip.id}
-                        onClick={() => setActiveClipId(clip.id)}
+                        onClick={() => {
+                          setActiveClipId(clip.id);
+                          if (videoRef.current && uploadedVideoUrl) {
+                            videoRef.current.currentTime = clip.startSec;
+                          }
+                        }}
                         className={`group flex flex-col gap-2 rounded-2xl border p-4 cursor-pointer transition-all ${
                           isSelected
                             ? "border-[#000000] bg-[#FAF7F0] shadow-sm ring-1 ring-[#000000]"
@@ -1058,49 +1158,87 @@ export function ContentRepurposer() {
                       </span>
                     </div>
 
-                    {/* Simulated Player Viewport */}
+                    {/* Player Viewport: real uploaded <video> or submitted URL preview */}
                     <div className="relative mx-auto flex items-center justify-center overflow-hidden rounded-2xl bg-black border border-white/10">
-                      <video
-                        ref={videoRef}
-                        src="/samples/clip.webm"
-                        loop
-                        muted={isMuted}
-                        playsInline
-                        className={`w-full object-cover transition-all ${
-                          ASPECT_RATIOS.find((a) => a.id === activeAr)?.containerClass || "aspect-[9/16] max-w-[280px]"
-                        }`}
-                        onPlay={() => setIsPlaying(true)}
-                        onPause={() => setIsPlaying(false)}
-                      />
+                      {uploadedVideoUrl ? (
+                        <>
+                          <video
+                            ref={videoRef}
+                            src={uploadedVideoUrl}
+                            loop
+                            muted={isMuted}
+                            playsInline
+                            className={`w-full object-cover transition-all ${
+                              ASPECT_RATIOS.find((a) => a.id === activeAr)?.containerClass || "aspect-[9/16] max-w-[280px]"
+                            }`}
+                            onPlay={() => setIsPlaying(true)}
+                            onPause={() => setIsPlaying(false)}
+                          />
+
+                          {/* Video Micro Play/Pause Controls */}
+                          <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (videoRef.current) {
+                                  if (isPlaying) videoRef.current.pause();
+                                  else videoRef.current.play();
+                                }
+                              }}
+                              className="flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/90 transition cursor-pointer"
+                            >
+                              {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIsMuted(!isMuted)}
+                              className="flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/90 transition cursor-pointer"
+                            >
+                              {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div
+                          className={`relative w-full flex flex-col items-center justify-center bg-[#111110] p-4 text-center ${
+                            ASPECT_RATIOS.find((a) => a.id === activeAr)?.containerClass || "aspect-[9/16] max-w-[280px]"
+                          }`}
+                        >
+                          {videoSource.thumbnailDataUrl && (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={videoSource.thumbnailDataUrl}
+                              alt={videoSource.title}
+                              className="absolute inset-0 h-full w-full object-cover opacity-55"
+                            />
+                          )}
+                          <div className="relative z-10 flex flex-col items-center gap-2 rounded-xl bg-black/75 p-3 backdrop-blur-xs border border-white/15">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#AEBDCA]">
+                              {videoSource.platform} · {videoSource.videoId}
+                            </span>
+                            <p className="text-xs font-bold text-white line-clamp-2">
+                              {videoSource.title}
+                            </p>
+                            {videoSource.canonicalUrl && (
+                              <a
+                                href={buildTimestampedVideoUrl(videoSource, activeClip.startSec)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-black hover:bg-[#FAF7F0] transition"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                <span>Watch at {formatTime(activeClip.startSec)}</span>
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Animated Subtitle Caption Overlay */}
-                      <div className="pointer-events-none absolute inset-x-3 bottom-10 flex justify-center text-center">
+                      <div className="pointer-events-none absolute inset-x-3 bottom-3 flex justify-center text-center">
                         <span className="rounded-lg bg-black/75 px-3 py-1 font-black uppercase tracking-tight text-xs sm:text-sm text-[#FACC15] drop-shadow-md border border-yellow-400/40">
                           {activeClip.captions}
                         </span>
-                      </div>
-
-                      {/* Video Micro Play/Pause Controls */}
-                      <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (videoRef.current) {
-                              if (isPlaying) videoRef.current.pause();
-                              else videoRef.current.play();
-                            }
-                          }}
-                          className="flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/90 transition cursor-pointer"
-                        >
-                          {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setIsMuted(!isMuted)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/90 transition cursor-pointer"
-                        >
-                          {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-                        </button>
                       </div>
                     </div>
 
