@@ -832,7 +832,7 @@ export function VideoCompressor() {
               <div className="mt-1 text-xs text-[#4A4740]">
                 {isSmaller
                   ? `Space saved: ${fmtBytes(diffBytes)}`
-                  : `Additional size generated: ${fmtBytes(Math.abs(diffBytes))} — Your browser's MediaRecorder could not reduce this file further. Try a lower resolution or shorter clip.`}
+                  : `Additional size generated: ${fmtBytes(Math.abs(diffBytes))}. Your browser could not reduce this file further. Try a lower resolution or shorter clip.`}
               </div>
             </div>
             <ResultBox res={res} kind="video" />
