@@ -54,7 +54,7 @@ describe("GIF Compressor — Upload Limit & Memory Estimation", () => {
     expect(est.outputHeight).toBe(341);
     expect(est.exceedsBudget).toBe(false);
     expect(est.estimatedPeakMb).toBeLessThan(80);
-    expect(est.safeLimitMb).toBe(250);
+    expect(est.safeLimitMb).toBe(2048);
   });
 
   it("evaluates Reference Case 2 (70.70 MB, 960x540, 75%, keep all, 64 colors) safely under streaming decode", () => {
@@ -73,7 +73,7 @@ describe("GIF Compressor — Upload Limit & Memory Estimation", () => {
     expect(est.outputHeight).toBe(405);
     expect(est.exceedsBudget).toBe(false);
     expect(est.estimatedPeakMb).toBeLessThan(130);
-    expect(est.safeLimitMb).toBe(250);
+    expect(est.safeLimitMb).toBe(2048);
   });
 
   it("still blocks extreme 4K/high-frame GIFs that genuinely exceed 250 MB desktop or 150 MB mobile budget", () => {
@@ -81,26 +81,26 @@ describe("GIF Compressor — Upload Limit & Memory Estimation", () => {
       fileSizeBytes: 40 * 1024 * 1024,
       width: 3840,
       height: 2160,
-      frameCount: 120,
+      frameCount: 2000,
       scale: 100,
       skip: 1,
       colors: 256,
       isMobile: false,
     });
     expect(desktopOver.exceedsBudget).toBe(true);
-    expect(desktopOver.estimatedPeakMb).toBeGreaterThan(250);
+    expect(desktopOver.estimatedPeakMb).toBeGreaterThan(2048);
 
     const mobileOver = estimateGifProcessingMemory({
       fileSizeBytes: Math.round(70.70 * 1024 * 1024),
       width: 1280,
       height: 720,
-      frameCount: 500,
+      frameCount: 2500,
       scale: 100,
       skip: 1,
       colors: 256,
       isMobile: true,
     });
-    expect(mobileOver.safeLimitMb).toBe(150);
+    expect(mobileOver.safeLimitMb).toBe(1024);
     expect(mobileOver.exceedsBudget).toBe(true);
   });
 
@@ -109,7 +109,7 @@ describe("GIF Compressor — Upload Limit & Memory Estimation", () => {
       fileSizeBytes: 10 * 1024 * 1024,
       width: 1280,
       height: 720,
-      frameCount: 200,
+      frameCount: 2000,
       isMobile: false,
     };
 
