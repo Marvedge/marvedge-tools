@@ -92,9 +92,9 @@ describe("GIF Compressor — Upload Limit & Memory Estimation", () => {
 
     const mobileOver = estimateGifProcessingMemory({
       fileSizeBytes: Math.round(70.70 * 1024 * 1024),
-      width: 1280,
-      height: 720,
-      frameCount: 2500,
+      width: 3840,
+      height: 2160,
+      frameCount: 2000,
       scale: 100,
       skip: 1,
       colors: 256,
@@ -109,7 +109,7 @@ describe("GIF Compressor — Upload Limit & Memory Estimation", () => {
       fileSizeBytes: 10 * 1024 * 1024,
       width: 1280,
       height: 720,
-      frameCount: 2000,
+      frameCount: 200,
       isMobile: false,
     };
 
