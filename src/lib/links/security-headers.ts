@@ -34,6 +34,7 @@ export function buildAppCsp(nonce: string, isProd: boolean): string {
     `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
     "font-src 'self' data:",
     `connect-src ${connectSources.join(" ")}`,
     "object-src 'none'",

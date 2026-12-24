@@ -3,7 +3,7 @@
 const photoUrl = "/samples/photo.jpg";
 const portraitUrl = "/samples/portrait.jpg";
 const logoUrl = "/samples/logo.png";
-const clipUrl = "/samples/clip.webm";
+const clipUrl = "/samples/clip.mp4";
 const gifUrl = "/samples/animation.gif";
 const narrationUrl = "/samples/narration.mp3";
 const screen1 = "/samples/screen-1.png";
@@ -16,7 +16,7 @@ const ASSETS: Record<SampleKind, { url: string; name: string; type: string }> = 
   photo: { url: photoUrl, name: "product-photo.jpg", type: "image/jpeg" },
   portrait: { url: portraitUrl, name: "passport-photo.jpg", type: "image/jpeg" },
   logo: { url: logoUrl, name: "marvedge-logo.png", type: "image/png" },
-  clip: { url: clipUrl, name: "product-walkthrough.webm", type: "video/webm" },
+  clip: { url: clipUrl, name: "product-walkthrough.mp4", type: "video/mp4" },
   gif: { url: gifUrl, name: "loop.gif", type: "image/gif" },
   narration: { url: narrationUrl, name: "narration.mp3", type: "audio/mpeg" },
 };

@@ -1064,6 +1064,57 @@ export function VideoCompressor() {
   );
 }
 
+const PALETTE_STORAGE_KEY = "marvedge-video-custom-palettes";
+
+type SavedPalette = {
+  id: string;
+  name: string;
+  colors: string[];
+  gradientType: GradientType;
+  angle: number;
+};
+
+function loadSavedPalettes(): SavedPalette[] {
+  try {
+    const value = JSON.parse(
+      localStorage.getItem(PALETTE_STORAGE_KEY) || "[]"
+    );
+
+    if (!Array.isArray(value)) return [];
+
+    return value.filter(
+      (palette): palette is SavedPalette =>
+        typeof palette?.id === "string" &&
+        typeof palette?.name === "string" &&
+        Array.isArray(palette?.colors) &&
+        palette.colors.length >= 2 &&
+        palette.colors.length <= 8 &&
+        palette.colors.every(
+          (color: unknown) =>
+            typeof color === "string" &&
+            /^#[0-9a-fA-F]{6}$/.test(color)
+        ) &&
+        (palette.gradientType === "linear" ||
+          palette.gradientType === "radial") &&
+        typeof palette.angle === "number" &&
+        Number.isFinite(palette.angle)
+    );
+  } catch {
+    return [];
+  }
+}
+
+function savePalettes(palettes: SavedPalette[]) {
+  try {
+    localStorage.setItem(
+      PALETTE_STORAGE_KEY,
+      JSON.stringify(palettes)
+    );
+  } catch (error) {
+    console.error("Unable to save custom palettes:", error);
+  }
+}
+
 /* ---------- Aspect Ratio ---------- */
 export const ASPECT_RATIOS = {
   "16:9": [1280, 720],
@@ -1073,7 +1124,14 @@ export const ASPECT_RATIOS = {
 } as const;
 
 export type AspectRatioKey = keyof typeof ASPECT_RATIOS;
-export type AspectFillMode = "blur" | "pad" | "crop";
+export type AspectFillMode = "blur" | "pad" | "gradient" | "crop";
+export type GradientType = "linear" | "radial";
+
+export type AspectGradientConfig = {
+  colors: string[];
+  type: GradientType;
+  angle: number;
+};
 
 export function paintAspectFrame(
   ctx: CanvasRenderingContext2D,
@@ -1082,6 +1140,7 @@ export function paintAspectFrame(
   H: number,
   mode: AspectFillMode,
   color: string,
+  gradient?: AspectGradientConfig,
 ) {
   const vw = vid.videoWidth;
   const vh = vid.videoHeight;
@@ -1098,7 +1157,43 @@ export function paintAspectFrame(
     ctx.drawImage(vid, (W - vw * cover) / 2, (H - vh * cover) / 2, vw * cover, vh * cover);
     ctx.restore();
   } else {
-    ctx.fillStyle = color;
+    if (mode === "gradient" && gradient && gradient.colors.length >= 2) {
+      let canvasGradient: CanvasGradient;
+
+      if (gradient.type === "radial") {
+        canvasGradient = ctx.createRadialGradient(
+          W / 2,
+          H / 2,
+          0,
+          W / 2,
+          H / 2,
+          Math.max(W, H) / 2
+        );
+      } else {
+        const radians = (gradient.angle * Math.PI) / 180;
+        const dx = Math.cos(radians) * W / 2;
+        const dy = Math.sin(radians) * H / 2;
+
+        canvasGradient = ctx.createLinearGradient(
+          W / 2 - dx,
+          H / 2 - dy,
+          W / 2 + dx,
+          H / 2 + dy
+        );
+      }
+
+      gradient.colors.forEach((value, index) => {
+        canvasGradient.addColorStop(
+          index / (gradient.colors.length - 1),
+          value
+        );
+      });
+
+      ctx.fillStyle = canvasGradient;
+    } else {
+      ctx.fillStyle = color;
+    }
+
     ctx.fillRect(0, 0, W, H);
   }
   ctx.drawImage(vid, (W - vw * contain) / 2, (H - vh * contain) / 2, vw * contain, vh * contain);
@@ -1109,6 +1204,87 @@ export function AspectRatio() {
   const [ratio, setRatio] = useState<AspectRatioKey>("9:16");
   const [mode, setMode] = useState<AspectFillMode>("blur");
   const [color, setColor] = useState("#000000");
+  const [gradientColors, setGradientColors] = useState<string[]>([
+    "#FF512F",
+    "#DD2476",
+  ]);
+
+  const [gradientType, setGradientType] = useState<GradientType>("linear");
+  const [gradientAngle, setGradientAngle] = useState(45);
+
+  const [paletteName, setPaletteName] = useState("");
+  const [savedPalettes, setSavedPalettes] = useState<SavedPalette[]>([]);
+  const [selectedPaletteId, setSelectedPaletteId] = useState("");
+  const [palettesLoaded, setPalettesLoaded] = useState(false);
+
+  useEffect(() => {
+    setSavedPalettes(loadSavedPalettes());
+    setPalettesLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (palettesLoaded) {
+      savePalettes(savedPalettes);
+    }
+  }, [savedPalettes, palettesLoaded]);
+
+  const updateGradientColor = (index: number, value: string) => {
+    setGradientColors((current) =>
+      current.map((color, i) => (i === index ? value : color))
+    );
+  };
+
+  const addGradientColor = () => {
+    if (gradientColors.length >= 8) return;
+
+    setGradientColors((current) => [...current, "#7895B2"]);
+  };
+
+  const removeGradientColor = (index: number) => {
+    if (gradientColors.length <= 2) return;
+
+    setGradientColors((current) =>
+      current.filter((_, i) => i !== index)
+    );
+  };
+
+  const saveCurrentPalette = () => {
+    const name = paletteName.trim();
+    if (!name) return;
+
+    const palette: SavedPalette = {
+      id: crypto.randomUUID(),
+      name,
+      colors: [...gradientColors],
+      gradientType,
+      angle: gradientAngle,
+    };
+
+    setSavedPalettes((current) => [...current, palette]);
+    setSelectedPaletteId(palette.id);
+    setPaletteName("");
+  };
+
+  const applyPalette = (id: string) => {
+    const palette = savedPalettes.find((item) => item.id === id);
+    if (!palette) return;
+
+    setGradientColors([...palette.colors]);
+    setGradientType(palette.gradientType);
+    setGradientAngle(palette.angle);
+    setSelectedPaletteId(id);
+  };
+
+  const deletePalette = (id: string) => {
+    setSavedPalettes((current) =>
+      current.filter((palette) => palette.id !== id)
+    );
+
+    if (selectedPaletteId === id) {
+      setSelectedPaletteId("");
+    }
+  };
+
   const [p, setP] = useState(0);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Res | null>(null);
@@ -1210,7 +1386,11 @@ export function AspectRatio() {
     const renderFrame = () => {
       ctx.save();
       ctx.scale(0.25, 0.25);
-      paintAspectFrame(ctx, vid, W, H, mode, color);
+      paintAspectFrame(ctx, vid, W, H, mode, color, {
+        colors: gradientColors,
+        type: gradientType,
+        angle: gradientAngle,
+      });
       ctx.restore();
     };
     const loop = () => {
@@ -1223,7 +1403,16 @@ export function AspectRatio() {
       cancelAnimationFrame(raf);
       vid.removeEventListener("loadeddata", renderFrame);
     };
-  }, [v.url, ratio, mode, color, v.ref]);
+  }, [
+    v.url,
+    ratio,
+    mode,
+    color,
+    v.ref,
+    gradientColors,
+    gradientType,
+    gradientAngle,
+  ]);
 
   const run = async () => {
     const vid = v.ref.current;
@@ -1249,7 +1438,12 @@ export function AspectRatio() {
         W,
         H,
         4e6,
-        (ctx) => paintAspectFrame(ctx, vid, W, H, mode, color),
+        (ctx) =>
+          paintAspectFrame(ctx, vid, W, H, mode, color, {
+            colors: gradientColors,
+            type: gradientType,
+            angle: gradientAngle,
+          }),
         setP,
         controller.signal,
       );
@@ -1343,6 +1537,7 @@ export function AspectRatio() {
               >
                 <option value="blur">Blurred background</option>
                 <option value="pad">Solid color bars</option>
+                <option value="gradient">Custom Gradient</option>
                 <option value="crop">Crop to fill</option>
               </select>
             </Field>
@@ -1356,6 +1551,159 @@ export function AspectRatio() {
                   className="h-11 w-full cursor-pointer rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-1"
                 />
               </Field>
+            )}
+            {mode === "gradient" && (
+              <div className="space-y-4 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
+                <h3 className="text-sm font-semibold text-[#25231F]">
+                  Custom Gradient
+                </h3>
+
+                <Field label="Gradient type">
+                  <select
+                    className={inputCls}
+                    value={gradientType}
+                    onChange={(e) =>
+                      setGradientType(e.target.value as GradientType)
+                    }
+                  >
+                    <option value="linear">Linear</option>
+                    <option value="radial">Radial</option>
+                  </select>
+                </Field>
+
+                {gradientType === "linear" && (
+                  <Field label={`Gradient angle: ${gradientAngle}°`}>
+                    <input
+                      type="range"
+                      min="0"
+                      max="360"
+                      value={gradientAngle}
+                      onChange={(e) =>
+                        setGradientAngle(Number(e.target.value))
+                      }
+                      className="w-full"
+                    />
+                  </Field>
+                )}
+
+                <div className="space-y-3">
+                  <label className="text-sm font-medium text-[#25231F]">
+                    Gradient colors
+                  </label>
+
+                  {gradientColors.map((gradientColor, index) => (
+                    <div key={index} className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        aria-label={`Gradient color ${index + 1}`}
+                        value={gradientColor}
+                        onChange={(e) =>
+                          updateGradientColor(index, e.target.value)
+                        }
+                        className="h-10 w-12 cursor-pointer rounded-lg border border-[#D6CCB5] bg-white p-1"
+                      />
+
+                      <input
+                        type="text"
+                        aria-label={`Gradient color HEX ${index + 1}`}
+                        value={gradientColor}
+                        pattern="^#[0-9a-fA-F]{6}$"
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          if (/^#[0-9a-fA-F]{6}$/.test(value)) {
+                            updateGradientColor(index, value);
+                          }
+                        }}
+                        className={`${inputCls} min-w-0 flex-1`}
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => removeGradientColor(index)}
+                        disabled={gradientColors.length <= 2}
+                        className="rounded-lg border border-[#D6CCB5] px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+                        aria-label={`Remove gradient color ${index + 1}`}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={addGradientColor}
+                    disabled={gradientColors.length >= 8}
+                    className="rounded-lg border border-[#7895B2] px-4 py-2 text-sm font-medium text-[#25231F] disabled:opacity-40"
+                  >
+                    + Add color
+                  </button>
+                </div>
+
+                <div
+                  className="h-16 w-full rounded-xl border border-[#D6CCB5]"
+                  style={{
+                    background:
+                      gradientType === "linear"
+                        ? `linear-gradient(${gradientAngle}deg, ${gradientColors.join(", ")})`
+                        : `radial-gradient(circle, ${gradientColors.join(", ")})`,
+                  }}
+                  aria-label="Gradient preview"
+                  role="img"
+                />
+                <div className="space-y-3 border-t border-[#D6CCB5] pt-4">
+                  <h3 className="text-sm font-semibold text-[#25231F]">
+                    Saved palettes
+                  </h3>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={paletteName}
+                      onChange={(e) => setPaletteName(e.target.value)}
+                      placeholder="Enter palette name"
+                      maxLength={40}
+                      className={`${inputCls} min-w-0 flex-1`}
+                      aria-label="Palette name"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={saveCurrentPalette}
+                      disabled={!paletteName.trim()}
+                      className="rounded-lg bg-[#25231F] px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
+                    >
+                      Save
+                    </button>
+                  </div>
+
+                  {savedPalettes.length > 0 && (
+                    <div className="flex gap-2">
+                      <select
+                        className={`${inputCls} min-w-0 flex-1`}
+                        value={selectedPaletteId}
+                        onChange={(e) => applyPalette(e.target.value)}
+                        aria-label="Select saved palette"
+                      >
+                        <option value="">Select a saved palette</option>
+                        {savedPalettes.map((palette) => (
+                          <option key={palette.id} value={palette.id}>
+                            {palette.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() => deletePalette(selectedPaletteId)}
+                        disabled={!selectedPaletteId}
+                        className="rounded-lg border border-red-300 px-3 py-2 text-sm text-red-600 disabled:opacity-40"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
             <div className="flex gap-2">
               <Btn busy={busy} onClick={run}>
