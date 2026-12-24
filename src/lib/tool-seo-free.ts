@@ -571,99 +571,99 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
   "video-compressor": {
     seoTitle: "Free Online Video Compressor (360p-1080p) | Marvedge",
     metaDescription:
-      "Compress MP4, MOV, and WebM videos in your browser with resolution downscaling (360p-1080p) and 0.3-6 Mbps bitrate control. Private local processing.",
+      "Compress MP4, MOV, and WebM videos in your browser to a target size (25% to 75% of the original, or 25 MB / 50 MB) at 360p-1080p. Private local processing.",
     primaryKeyword: "video compressor",
     applicationCategory: "MultimediaApplication",
     definitionLead:
-      "Marvedge Video Compressor shrinks oversized video recordings right inside your browser using native Canvas and MediaRecorder re-encoding. Select target height from 360p to 1080p, adjust video bitrate between 0.3 and 6 Mbps with live file-size estimates, and save smaller MP4 or WebM videos with audio preserved.",
-    lastUpdated: "November 2026",
-    lastUpdatedIso: "2026-11-12",
+      "Marvedge Video Compressor shrinks oversized video recordings right inside your browser with the built-in WebCodecs video encoder. Pick a target size (75%, 50% or 25% of the original, or a 25 MB or 50 MB limit), a maximum resolution from 360p to 1080p and WebM or MP4 output, and save a smaller video with audio preserved.",
+    lastUpdated: "December 2026",
+    lastUpdatedIso: "2026-12-24",
     capabilities: [
       "360p / 480p / 720p / 1080p scaling",
-      "0.3 - 6 Mbps bitrate slider",
-      "Live estimated output size",
-      "Audio stream preserved cleanly",
+      "Target size presets (75%, 50%, 25%, 25 MB, 50 MB)",
+      "Checks the result and re-encodes if it misses the target",
+      "Audio track preserved",
     ],
     howItWorks: {
       heading: "How to compress large videos without server uploads",
       intro:
-        "Your browser decodes and re-records frames in real time at your exact target bitrate and resolution, keeping audio synchronized.",
+        "Your browser re-encodes the video with its built-in WebCodecs encoder, aiming for a file between 90% and 100% of your target size, with audio kept in sync.",
       steps: [
         {
           title: "Drop your recording or test the sample clip",
-          body: "Add an MP4, MOV, or WebM file to view its original file size and exact duration in seconds, or load the 5-second dummy recording to benchmark speed first.",
+          body: "Add an MP4, MOV, or WebM file up to 100 MB to view its original file size and duration, or load the 5-second sample to try it first.",
         },
         {
-          title: "Select resolution and bitrate target",
-          body: "Downscale 4K or 1080p captures to 720p or 480p and move the Mbps slider while watching the Estimated output readout update live.",
+          title: "Pick a target size and maximum resolution",
+          body: "Choose Light, Balanced or Strong (75%, 50% or 25% of the original), or a 25 MB or 50 MB limit, then a maximum resolution. The target size readout shows the size the tool aims for.",
         },
         {
-          title: "Keep the tab open during export and save",
-          body: "Click Compress video. Real-time browser MediaRecorder capture runs for the clip's duration, then displays the preview player and Download button.",
+          title: "Compress, preview and save",
+          body: "Click Compress video. Your browser encodes the clip, usually faster than it plays, checks the size, re-encodes if it missed the target, then shows the preview player and Download button.",
         },
       ],
     },
     environments: {
-      heading: "Works anywhere modern Web MediaRecorder runs",
+      heading: "Works in modern desktop and mobile browsers",
       intro:
         "Hardware-accelerated encoders built into desktop and mobile browsers handle re-compression with zero software installs.",
       cards: [
         {
           title: "macOS & Windows Desktop",
           steps: [
-            "Shrink 80 MB 4K screen recordings to under 8 MB before attaching to Linear, Jira, or Zendesk.",
-            "Keep the active browser tab focused so real-time 30 fps frame capture runs uninterrupted.",
-            "Automatic H.264 MP4 output where supported, falling back cleanly to VP9 WebM.",
+            "Shrink 80 MB 4K screen recordings to a fraction of their size before attaching to Linear, Jira, or Zendesk.",
+            "Pick the 25 MB preset to fit chat and email attachment limits.",
+            "WebM (VP9) gives the most accurate size. MP4 (H.264) plays everywhere when your browser offers it.",
           ],
         },
         {
           title: "Mobile Browsers",
           steps: [
-            "Drop heavy phone camera 4K clips right from iOS Photos or Android Gallery.",
-            "Step down to 720p at 1.5 Mbps for quick WhatsApp, Discord, or LMS uploads.",
+            "Drop heavy phone camera clips right from iOS Photos or Android Gallery.",
+            "Choose 720p and the Strong preset for quick WhatsApp, Discord, or LMS uploads.",
             "Download compressed footage without waiting on slow upstream upload speeds.",
           ],
         },
         {
-          title: "Unmuted voice capture",
+          title: "Audio kept",
           steps: [
-            "Audio tracks on your source video automatically pipe into the compressed recording.",
-            "Audio playback plays softly while capturing real-time frames; do not mute system tab mid-pass if capturing audio.",
+            "The audio track on your source video is re-encoded into the compressed file (Opus in WebM, AAC in MP4).",
+            "Part of the target size is set aside for audio, so speech stays clear.",
             "Odd widths automatically round to even numbers for codec stability.",
           ],
         },
       ],
-      note: "Why compression runs in real time (1x playback speed). Because the tool avoids heavy 30 MB external WebAssembly FFmpeg downloads and relies on your browser's hardware-accelerated MediaRecorder pipeline, a 20-second clip takes about 20 seconds to compress with zero server upload wait.",
+      note: "Why compression is fast without uploads. The tool avoids a heavy 30 MB WebAssembly FFmpeg download and uses your browser's built-in WebCodecs encoder, so a short clip usually finishes in a few seconds. In older browsers without WebCodecs video encoding, it falls back to real-time recording, which takes about as long as the clip plays.",
     },
     specs: {
-      heading: "Supported containers, resolutions, and bitrate math",
+      heading: "Supported containers, resolutions, and target sizes",
       intro:
-        "Size estimation follows true bitrate physics: bitrate (Mbps) multiplied by clip duration divided by 8.",
+        "The tool turns your target size into a video bitrate from the clip's duration, encodes, measures the file and re-encodes if needed.",
       items: [
         {
           label: "Resolution presets",
           value: "1080p - 360p",
-          detail: "Caps max output height while locking original aspect ratio (never upscales).",
+          detail: "Caps max output height while locking original aspect ratio (never upscales). Lowered further only if the target is too small for it.",
         },
         {
-          label: "Bitrate range",
-          value: "0.3 - 6.0 Mbps",
-          detail: "Step in 0.1 Mbps increments with real-time byte prediction before running.",
+          label: "Target size",
+          value: "75% / 50% / 25% / 25 MB / 50 MB",
+          detail: "The result is accepted when it lands between 90% and 100% of the target.",
         },
         {
-          label: "Capture frame rate",
-          value: "30 fps Canvas",
-          detail: "Even-rounded frame dimensions prevent H.264/VP9 chroma glitches.",
+          label: "Input size",
+          value: "Up to 100 MB",
+          detail: "MP4, MOV, and WebM files.",
         },
         {
           label: "Output codecs",
-          value: "H.264 MP4 / VP9 WebM",
-          detail: "Selects hardware-supported MP4 (avc1) first, otherwise high-efficiency WebM.",
+          value: "VP9 WebM / H.264 MP4",
+          detail: "WebM (VP9 + Opus) by default. MP4 (H.264 + AAC) when your browser can encode it.",
         },
         {
           label: "Audio preservation",
-          value: "Original tracks",
-          detail: "Copies live video audio streams straight into the final MediaRecorder mux.",
+          value: "Original track",
+          detail: "Re-encoded into the final file when the source video has audio.",
         },
         {
           label: "Upload transfer",
@@ -673,50 +673,50 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
       ],
       callouts: [
         {
-          title: "Quick bitrate cheat sheet by platform",
-          body: "For Discord (10 MB free tier) or email attachments under 25 MB, pick 720p and drag Mbps until Estimated output sits 15% below the platform cap to leave headroom for audio.",
+          title: "Quick target cheat sheet by platform",
+          body: "For email attachments or chat apps with a 25 MB cap, pick the Chat / Web (25 MB) preset. For smaller caps, use Strong (25% of original) with 720p or 480p.",
         },
         {
-          title: "Why 720p beats 1080p at low bitrates",
-          body: "Crushing 1080p down to 0.5 Mbps smears block artifacts everywhere. Reducing resolution to 720p or 480p first lets each remaining pixel keep sharp edges.",
+          title: "Why 720p beats 1080p at small sizes",
+          body: "Squeezing 1080p into a small file smears block artifacts everywhere. Reducing resolution to 720p or 480p first lets each remaining pixel keep sharp edges.",
         },
         {
-          title: "Real-time tab visibility tip",
-          body: "Modern browsers throttle background requestAnimationFrame loops. Keep the Marvedge tab active on screen until progress hits 100%.",
+          title: "Keep the tab open",
+          body: "Compression runs in this tab. Keep it open until progress hits 100%.",
         },
       ],
     },
     compatibility: {
       heading: "Browser codec support and input considerations",
       intro:
-        "Output container format depends on which hardware media encoders your browser exposes to MediaRecorder.",
+        "Available output formats depend on which video encoders your browser exposes through WebCodecs.",
       columns: ["Browser or workflow", "Supported", "Technical notes"],
       rows: [
         {
           target: "Chrome & Edge (Desktop)",
           status: "Yes",
-          detail: "Outputs H.264 MP4 when video/mp4;codecs=avc1 is enabled, or compact VP9 WebM.",
+          detail: "WebM (VP9) and, on most systems, MP4 (H.264) through WebCodecs.",
         },
         {
           target: "Safari (macOS & iOS)",
           status: "Yes",
-          detail: "Native H.264 MP4 export supported via Apple VideoToolbox hardware acceleration.",
+          detail: "Uses the encoders Safari exposes. MP4 (H.264) where available.",
         },
         {
           target: "Firefox (Desktop)",
           status: "Yes",
-          detail: "Re-encodes cleanly into WebM (VP8/VP9) with audio preserved.",
+          detail: "Re-encodes into WebM with audio preserved.",
         },
         {
-          target: "Multi-hour movies",
+          target: "Long videos",
           status: "Partial",
           detail:
-            "Works technically, but real-time 1x capture makes desktop FFmpeg faster for 30+ minute files.",
+            "Files are limited to 100 MB. For 30+ minute files, desktop FFmpeg is the better choice.",
         },
         {
           target: "DRM-protected streams",
           status: "No",
-          detail: "Browser Canvas security blocks captureStream() on DRM encrypted media.",
+          detail: "Browsers block reading frames from DRM encrypted media.",
         },
       ],
     },
@@ -726,26 +726,26 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
       items: [
         {
           issue: "Output file exported in .webm format",
-          fix: "Your browser version did not advertise H.264 MediaRecorder support, so Marvedge automatically used WebM (VP9/VP8). WebM plays natively in Chrome, Firefox, Edge, Slack, and Discord. For strict .mp4 requirements on iOS/macOS, run the same clip in Safari or recent Chrome.",
+          fix: "WebM (VP9) is the default because it lands closest to the target size. Choose MP4 (H.264) in Output format if your browser offers it. WebM plays natively in Chrome, Firefox, Edge, Slack, and Discord.",
         },
         {
           issue: "Progress stalled mid-export",
-          fix: "Switching to another browser tab or minimizing the window pauses requestAnimationFrame in Chrome/Safari. Keep this tab visible in the foreground until compression hits 100%.",
+          fix: "Keep this tab open and visible until compression hits 100%. Browsers can slow down work in background tabs, especially the real-time fallback used by older browsers.",
         },
         {
           issue: "Output clip has missing audio",
-          fix: "Verify that your input file contains an audio track (screen recordings without microphone input are silent), and check that browser captureStream() is not restricted by strict privacy extensions.",
+          fix: "Verify that your input file contains an audio track (screen recordings without microphone input are silent).",
         },
         {
-          issue: "Final file size differed slightly from estimate",
-          fix: "The estimate calculates target video bitrate + duration. Audio track overhead (~96-128 kbps) and VBR encoder bursts during rapid scene motion add minor variance.",
+          issue: "Final file size differed from the target",
+          fix: "The tool accepts results between 90% and 100% of the target and re-encodes when it misses. Very short clips or very small targets can still land outside that range, and the result card shows how close it got.",
         },
       ],
     },
     privacy: {
       heading: "Sensitive demos never touch external transcoders",
       paragraphs: [
-        "Canvas capture and MediaRecorder encoding run inside your device GPU/CPU directly. Shrink recorded user interviews, CRM screens, or internal security demos under strict company confidentiality rules.",
+        "Encoding runs on your own device with the browser's built-in encoder. Shrink recorded user interviews, CRM screens, or internal security demos under strict company confidentiality rules.",
         "Clean unwatermarked files retain exact visual framing with zero intro or outro cards.",
       ],
     },
