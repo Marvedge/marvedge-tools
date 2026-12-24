@@ -207,12 +207,12 @@ describe("Memory Guard — estimateMemoryBudget", () => {
       expect(VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB).toBe(250);
       expect(VIDEO_CONFIG.MOBILE_INPUT_MAX_MB).toBe(150);
       expect(VIDEO_CONFIG.LARGE_FILE_WARNING_MB).toBe(200);
-      expect(VIDEO_CONFIG.HARD_MEMORY_CEILING_MB).toBe(500);
-      expect(VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB).toBe(250);
-      expect(VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB).toBe(150);
+      expect(VIDEO_CONFIG.HARD_MEMORY_CEILING_MB).toBe(2048);
+      expect(VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB).toBe(2048);
+      expect(VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB).toBe(1024);
 
-      expect(DEFAULT_THRESHOLD_MB).toBe(250);
-      expect(MOBILE_SAFE_THRESHOLD_MB).toBe(150);
+      expect(DEFAULT_THRESHOLD_MB).toBe(2048);
+      expect(MOBILE_SAFE_THRESHOLD_MB).toBe(1024);
     });
 
     it("rejects 350 MB input video file upfront on desktop (300 MB limit)", async () => {
@@ -290,9 +290,9 @@ describe("Memory Guard — estimateMemoryBudget", () => {
         computeAdaptiveBatchSize,
       } = await import("@/lib/video-core/memory-guard");
 
-      expect(HARD_MEMORY_CEILING_MB).toBe(500);
-      expect(getAdaptiveMemoryBudget(true)).toBe(150);
-      expect(getAdaptiveMemoryBudget(false)).toBeLessThanOrEqual(500);
+      expect(HARD_MEMORY_CEILING_MB).toBe(2048);
+      expect(getAdaptiveMemoryBudget(true)).toBe(1024);
+      expect(getAdaptiveMemoryBudget(false)).toBeLessThanOrEqual(2048);
 
       const batch960 = computeAdaptiveBatchSize(960, 1707, 250);
       expect(batch960).toBeGreaterThanOrEqual(1);

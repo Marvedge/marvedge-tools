@@ -13,7 +13,7 @@ import type {
 } from "./types";
 import {
   estimateMemoryBudget,
-  computeAdaptiveBatchSize,
+  computeBatchSize,
   isMobileBrowser,
   DEFAULT_THRESHOLD_MB,
   MOBILE_SAFE_THRESHOLD_MB,
@@ -171,7 +171,7 @@ export async function encodeVideoToGif({
 
   const totalFrames = budget.totalFrames;
   const delayMs = Math.round(1000 / fps);
-  const batchSize = computeAdaptiveBatchSize(width, height, targetThreshold);
+  const batchSize = computeBatchSize(width, height, targetThreshold);
 
   // 4. Initialize Background Web Worker
   const worker = workerFactory();
@@ -352,7 +352,7 @@ export async function encodeVideoToGif({
       },
     });
 
-    // 6. Adaptive Bounded-Batch Frame Extraction & Backpressure Loop
+    // 6. Bounded-Batch Frame Extraction & Backpressure Loop
     (async () => {
       try {
         try {
@@ -368,7 +368,7 @@ export async function encodeVideoToGif({
             return;
           }
 
-          // Backpressure: pause extraction whenever in-flight frames reach the adaptive batch limit
+          // Backpressure: pause extraction whenever in-flight frames reach the batch limit
           while (!settled && !signal?.aborted && i - ackedFrames >= batchSize) {
             await waitForBatchSlot();
           }

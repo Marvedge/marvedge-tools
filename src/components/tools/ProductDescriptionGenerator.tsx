@@ -442,7 +442,7 @@ export function ProductDescriptionGenerator() {
                       </button>
                     </p>
                     <p className="mt-1 text-[11px] text-[#9E988D]">
-                      JPG, PNG, GIF files less than 10MB
+                      PNG, JPG or WebP, up to 2 MB
                     </p>
 
                     {/* Quick Sample Button */}

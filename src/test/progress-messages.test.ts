@@ -62,4 +62,58 @@ describe("Delightful Progress, Cancel, and Success Messages", () => {
     tracker.reset();
     expect(updates[updates.length - 1]).toBe(0);
   });
+
+  it("classifies all 27 (3x3x3) MP4-to-GIF slider combinations accurately", async () => {
+    const { classifyMp4ToGifQuality } = await import("@/lib/progress-messages");
+    const widths = [480, 640, 960];
+    const fpsList = [10, 15, 25];
+    const colorsList = [64, 128, 256];
+
+    const results = [];
+    for (const width of widths) {
+      for (const fps of fpsList) {
+        for (const colors of colorsList) {
+          const res = classifyMp4ToGifQuality({ width, fps, colors });
+          expect(res.score).toBeGreaterThanOrEqual(5);
+          expect(res.score).toBeLessThanOrEqual(15);
+          results.push(res);
+        }
+      }
+    }
+    expect(results).toHaveLength(27);
+    expect(classifyMp4ToGifQuality({ width: 480, fps: 10, colors: 64 }).qualityLabel).toBe("Low Quality");
+    expect(classifyMp4ToGifQuality({ width: 640, fps: 15, colors: 128 }).qualityLabel).toBe("Medium Quality");
+    expect(classifyMp4ToGifQuality({ width: 960, fps: 15, colors: 256 }).qualityLabel).toBe("High Quality");
+    expect(classifyMp4ToGifQuality({ width: 960, fps: 25, colors: 256 }).qualityLabel).toBe("Extreme Quality");
+  });
+
+  it("provides 30 unique decile progress messages (10 deciles x 3 tiers) for all 4 tools", async () => {
+    const { getDecileProgressMessage } = await import("@/lib/progress-messages");
+    const tools = ["mp4-to-gif", "gif-compressor", "video-compressor", "aspect-ratio"] as const;
+    const tiers = ["light", "balanced", "high"] as const;
+    const percents = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90];
+
+    for (const tool of tools) {
+      const seen = new Set<string>();
+      for (const tier of tiers) {
+        for (const pct of percents) {
+          seen.add(getDecileProgressMessage(tool, tier, pct));
+        }
+      }
+      expect(seen.size).toBe(30);
+    }
+  });
+
+  it("provides 50 unique decile progress messages (10 deciles x 5 presets) for Video Compressor", async () => {
+    const { getVideoCompressorPresetMessage } = await import("@/lib/progress-messages");
+    const presets = ["light", "balanced", "strong", "chat-web", "standard"] as const;
+    const percents = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90];
+    const seen = new Set<string>();
+    for (const preset of presets) {
+      for (const pct of percents) {
+        seen.add(getVideoCompressorPresetMessage(preset, pct));
+      }
+    }
+    expect(seen.size).toBe(50);
+  });
 });

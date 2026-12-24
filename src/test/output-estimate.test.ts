@@ -219,7 +219,7 @@ describe("Calibrated Live Output Size Estimators", () => {
       expect(mp4).toContain("<ProTip");
       expect(gif).toContain("<ProTip");
       expect(aspect).toContain("<ProTip");
-      expect(vc).toContain("<ProTip");
+      expect(vc).not.toContain("<ProTip");
       expect(qr).not.toContain("ProTip");
 
       expect(mp4).toContain("<EstimatedOutputSize");

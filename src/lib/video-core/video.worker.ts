@@ -23,6 +23,30 @@ let framesProcessed = 0;
 let isAborted = false;
 let isStreaming = false;
 let totalStreamedBytes = 0;
+let cachedPalette: number[][] | null = null;
+let prevSample: Uint8Array | null = null;
+const PALETTE_REUSE_INTERVAL = 6;
+const SCENE_CHANGE_THRESHOLD = 28;
+
+function hasSceneChanged(rgba: Uint8ClampedArray): boolean {
+  const len = rgba.length;
+  if (len === 0) return false;
+  const step = Math.max(4, Math.floor(len / 256) & ~3);
+  const sampleLen = Math.ceil(len / step);
+  if (!prevSample || prevSample.length !== sampleLen) {
+    prevSample = new Uint8Array(sampleLen);
+    for (let i = 0, j = 0; i < len; i += step, j++) {
+      prevSample[j] = rgba[i];
+    }
+    return true;
+  }
+  let diffSum = 0;
+  for (let i = 0, j = 0; i < len; i += step, j++) {
+    diffSum += Math.abs(rgba[i] - prevSample[j]);
+    prevSample[j] = rgba[i];
+  }
+  return diffSum / sampleLen > SCENE_CHANGE_THRESHOLD;
+}
 
 function post(msg: WorkerOutMessage, transfer?: Transferable[]) {
   if (transfer && transfer.length > 0) {
@@ -42,6 +66,8 @@ self.onmessage = (e: MessageEvent<WorkerInMessage>) => {
       isAborted = false;
       framesProcessed = 0;
       totalStreamedBytes = 0;
+      cachedPalette = null;
+      prevSample = null;
       currentWidth = msg.options.width;
       currentHeight = msg.options.height;
       currentColorDepth = msg.options.colors;
@@ -83,8 +109,11 @@ self.onmessage = (e: MessageEvent<WorkerInMessage>) => {
         // Wrap the transferred buffer into a typed array
         const rgbaClamped = new Uint8ClampedArray(rgbaBuffer);
 
-        // 1. Quantize 32-bit RGBA to optimal color palette
-        const palette = quantize(rgbaClamped, currentColorDepth);
+        // 1. Quantize 32-bit RGBA to optimal color palette (refresh on scene change or every 6 frames)
+        if (!cachedPalette || frameIndex % PALETTE_REUSE_INTERVAL === 0 || hasSceneChanged(rgbaClamped)) {
+          cachedPalette = quantize(rgbaClamped, currentColorDepth);
+        }
+        const palette = cachedPalette;
 
         // 2. Map pixel colors to palette indices
         const index = applyPalette(rgbaClamped, palette);
