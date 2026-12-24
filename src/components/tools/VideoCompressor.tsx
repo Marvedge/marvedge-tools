@@ -30,7 +30,8 @@ const extOf = (b: Blob) => (b.type.includes("mp4") ? "mp4" : "webm");
 import { loadSample } from "@/lib/samples";
 import {
   classifyVideoCompressorWorkload,
-  getProgressMessage,
+  getVideoCompressorPresetMessage,
+  type VideoCompressorPresetKey,
   getSuccessMessage,
   POSITIVE_CANCEL_MESSAGE,
 } from "@/lib/progress-messages";
@@ -674,7 +675,7 @@ export function VideoCompressor() {
             <p className="text-sm tabular-nums text-[#000000]">
               Original: <b>{fmtBytes(v.file!.size)}</b> · {v.dur.toFixed(1)}s
             </p>
-            <Field label="Target preset">
+            <Field label="PRESETS">
               <div className="flex flex-wrap gap-2">
                 {COMPRESS_PRESETS.map((preset) => {
                   const usable = isCompressionPresetUsable(preset, fileSizeBytes);
@@ -738,7 +739,6 @@ export function VideoCompressor() {
                 </select>
               </Field>
             )}
-            <ProTip tips={VIDEO_COMPRESSOR_TIPS} />
             <div className="flex gap-2">
               <Btn busy={busy} onClick={run}>
                 <span className="tabular-nums">{busy ? `Compressing… ${p}%` : "Compress video"}</span>
@@ -765,12 +765,10 @@ export function VideoCompressor() {
                 <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
                   <span className="flex items-center gap-2 text-[#4A4740]">
                     <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#000000]" />
-                    {getProgressMessage(
-                      "video-compressor",
-                      classifyVideoCompressorWorkload({
-                        fileSizeBytes: v.file?.size ?? 0,
-                        resolution,
-                      }),
+                    {getVideoCompressorPresetMessage(
+                      (["light", "balanced", "strong", "chat-web", "standard"].includes(activePreset.id)
+                        ? activePreset.id
+                        : "balanced") as VideoCompressorPresetKey,
                       p,
                     )}
                   </span>
