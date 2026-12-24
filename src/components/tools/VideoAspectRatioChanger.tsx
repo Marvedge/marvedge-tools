@@ -575,7 +575,7 @@ export function AspectRatio() {
           if (controller.signal.aborted) return;
           const clamped = Math.min(100, Math.max(0, rawPct));
           const mapped = Math.min(95, Math.max(15, Math.round(15 + (clamped / 100) * 80)));
-          setP(mapped);
+          setP((prev) => Math.max(prev, mapped));
           setProgressStatus("Reframing and rendering your video...");
         },
         controller.signal,

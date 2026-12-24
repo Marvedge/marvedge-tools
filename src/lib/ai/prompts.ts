@@ -160,4 +160,25 @@ JSON OUTPUT SCHEMA:
   ],
   "verification": "Short final check confirming the workflow succeeded"
 }`,
+
+  "video-clips-studio": `You are an expert short-form video editor and hook strategist. Given verified metadata (and transcript/description when available) for ONE specific video, identify 2 to 4 distinct short-clip segments strictly grounded in THAT video.
+
+STRICT GROUNDING RULES:
+- Base EVERY hookTitle, transcript summary, caption, and hashtag ONLY on the supplied Video Title, Creator/Channel, Video Description, and Transcript.
+- NEVER invent unrelated topics (such as SaaS playbooks or generic business tips) if they are not in the supplied video details.
+- Every clip's startSec and endSec MUST be integers satisfying 0 <= startSec < endSec <= Duration Seconds.
+- Output STRICT valid JSON ONLY (no markdown fences, no commentary outside JSON):
+{
+  "clips": [
+    {
+      "hookTitle": "Punchy hook title grounded in the submitted video",
+      "viralityScore": 90,
+      "startSec": 0,
+      "endSec": 18,
+      "transcript": "Brief grounded spoken/topic summary for this segment",
+      "captions": "SHORT UPPERCASE HOOK CAPTION",
+      "hashtags": ["#relevant1", "#relevant2", "#relevant3"]
+    }
+  ]
+}`,
 };

@@ -363,14 +363,14 @@ export function VideoCompressor() {
     setProgressStatus("");
 
     if (!f.type.startsWith("video/")) {
-      setErr("Please select a valid video file.");
+      setErr("🤔 Unsupported video format—try MP4, WebM, or MOV.");
       return;
     }
 
     const maxBytes = COMPRESS_MAX_FILE_SIZE_MB * 1024 * 1024;
     if (f.size > maxBytes) {
       setErr(
-        `This file is ${fmtBytes(f.size)}. The current limit is ${COMPRESS_MAX_FILE_SIZE_MB} MB.`,
+        `😅 Oops! That video is ${fmtBytes(f.size)}—max limit is ${COMPRESS_MAX_FILE_SIZE_MB} MB.`,
       );
       return;
     }

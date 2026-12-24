@@ -145,6 +145,22 @@ export async function createOutputStorage(
           writable = await fileHandle.createWritable();
           let bytesWritten = 0;
           let closed = false;
+          const OPFS_FLUSH_THRESHOLD = 512 * 1024; // 512 KB coalesced write buffer
+          let pendingChunks: Uint8Array[] = [];
+          let pendingBytes = 0;
+
+          const flushPending = async () => {
+            if (pendingBytes === 0 || !writable) return;
+            const merged = new Uint8Array(pendingBytes);
+            let offset = 0;
+            for (const c of pendingChunks) {
+              merged.set(c, offset);
+              offset += c.byteLength;
+            }
+            pendingChunks = [];
+            pendingBytes = 0;
+            await writable.write(merged);
+          };
 
           const removeTempFile = async () => {
             try {
@@ -169,11 +185,16 @@ export async function createOutputStorage(
               if (view.byteLength === 0) return;
               const copy = new Uint8Array(view.byteLength);
               copy.set(view);
-              await writable.write(copy);
-              bytesWritten += view.byteLength;
+              pendingChunks.push(copy);
+              pendingBytes += copy.byteLength;
+              bytesWritten += copy.byteLength;
+              if (pendingBytes >= OPFS_FLUSH_THRESHOLD) {
+                await flushPending();
+              }
             },
             async finalize() {
               if (!closed && writable) {
+                await flushPending();
                 closed = true;
                 await writable.close();
               }

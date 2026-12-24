@@ -29,20 +29,21 @@ export function validateFaviconFile(file: {
   name?: string;
 }): { valid: boolean; error?: string } {
   if (!file || typeof file.size !== "number") {
-    return { valid: false, error: "Please select a valid image file." };
+    return { valid: false, error: "🤔 Please choose a valid image file." };
   }
 
   if (file.size === 0) {
     return {
       valid: false,
-      error: "The selected file is empty (0 bytes). Please upload a valid image.",
+      error: "😕 Couldn't read this image—it appears to be empty.",
     };
   }
 
   if (file.size > MAX_FAVICON_FILE_BYTES) {
+    const sizeMb = Math.round((file.size / (1024 * 1024)) * 10) / 10;
     return {
       valid: false,
-      error: "This image is larger than 25MB. Please upload a smaller image file.",
+      error: `😅 Oops! That image is ${sizeMb} MB—max limit is 25 MB.`,
     };
   }
 
@@ -63,14 +64,14 @@ export function validateFaviconFile(file: {
   if (type && !isImageMime && !isImageExt) {
     return {
       valid: false,
-      error: "Unsupported file format. Please upload a PNG, JPG, WebP, or SVG image.",
+      error: "🤔 Unsupported image—try PNG, JPG, SVG, or WebP.",
     };
   }
 
   if (!type && !isImageExt) {
     return {
       valid: false,
-      error: "Unsupported file format. Please upload a PNG, JPG, WebP, or SVG image.",
+      error: "🤔 Unsupported image—try PNG, JPG, SVG, or WebP.",
     };
   }
 

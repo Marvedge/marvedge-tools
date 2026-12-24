@@ -47,6 +47,14 @@ import {
   type ProductDescriptionInput,
   type ProductDescriptionVariant,
 } from "./ai/product-description";
+import {
+  buildVideoClipsPromptInput,
+  parseVideoClipUrl,
+  parseVideoClipsAiOutput,
+  type ClipItem,
+  type VideoClipSourceMetadata,
+} from "./ai/video-clips";
+import { fetchVideoClipSourceMetadata } from "./ai/video-clips.server";
 
 async function persistIssuedVisitorCookie(
   issuedCookieHeader?: string,
@@ -389,4 +397,133 @@ export async function generateProductDescriptionSafe({
           : "Failed to generate product description. Please check your AI configuration.",
     };
   }
+}
+
+export async function runVideoClipsScan({
+  data,
+}: {
+  data: {
+    url?: string;
+    uploadedVideo?: {
+      title: string;
+      durationSec: number;
+      transcript?: string;
+    };
+    botToken?: string;
+    honeypot?: string;
+  };
+}): Promise<
+  AiGatewayResult<{
+    source: VideoClipSourceMetadata;
+    clips: ClipItem[];
+  }>
+> {
+  const requestId = randomUUID();
+  const rawData = data as unknown;
+  if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) {
+    return serverActionValidationError("Video scan payload must be a JSON object.", requestId);
+  }
+
+  const rawRecord = rawData as Record<string, unknown>;
+  const disallowedFields = DISALLOWED_PUBLIC_TEXT_FIELDS.filter((field) =>
+    Object.prototype.hasOwnProperty.call(rawRecord, field),
+  );
+  if (disallowedFields.length > 0) {
+    return serverActionValidationError(
+      `Client-supplied text parameters are not allowed: ${disallowedFields.join(", ")}.`,
+      requestId,
+    );
+  }
+
+  let source: VideoClipSourceMetadata;
+
+  if (data.uploadedVideo) {
+    const cleanTitle =
+      typeof data.uploadedVideo.title === "string" && data.uploadedVideo.title.trim()
+        ? data.uploadedVideo.title.trim().slice(0, 200)
+        : "Uploaded Video";
+    const dur = Number(data.uploadedVideo.durationSec);
+    if (!Number.isFinite(dur) || dur <= 0) {
+      return serverActionValidationError(
+        "Uploaded video duration could not be determined. Try another MP4, WebM, or MOV file.",
+        requestId,
+      );
+    }
+    const transcript =
+      typeof data.uploadedVideo.transcript === "string" && data.uploadedVideo.transcript.trim()
+        ? data.uploadedVideo.transcript.trim().slice(0, 28_000)
+        : undefined;
+
+    source = {
+      platform: "upload",
+      videoId: cleanTitle,
+      canonicalUrl: "",
+      title: cleanTitle,
+      durationSec: Math.max(5, Math.round(dur)),
+      transcript,
+      hasTranscript: Boolean(transcript),
+      isShort: false,
+    };
+  } else {
+    const parsedUrl = parseVideoClipUrl(typeof data.url === "string" ? data.url : "");
+    if (!parsedUrl.ok) {
+      return serverActionValidationError(parsedUrl.error, requestId);
+    }
+
+    try {
+      source = await fetchVideoClipSourceMetadata(parsedUrl);
+    } catch (err) {
+      if (err instanceof AiGatewayError) {
+        return {
+          ok: false,
+          error: toAiErrorPayload(err, requestId),
+        };
+      }
+      return {
+        ok: false,
+        error: toAiErrorPayload(
+          new AiGatewayError(
+            "provider_error",
+            "Unable to fetch metadata for the submitted video URL. Please try again.",
+          ),
+          requestId,
+        ),
+      };
+    }
+  }
+
+  const promptInput = buildVideoClipsPromptInput(source);
+  const { response, issuedCookieHeader } = await executeAiText({
+    tool: "video-clips-studio",
+    input: promptInput,
+    temperature: 0.3,
+    maxTokens: 2000,
+    ...(typeof data.botToken === "string" && data.botToken ? { botToken: data.botToken } : {}),
+    ...(typeof data.honeypot === "string" && data.honeypot ? { honeypot: data.honeypot } : {}),
+  });
+  await persistIssuedVisitorCookie(issuedCookieHeader);
+
+  if (!response.ok) {
+    return response;
+  }
+
+  const parsedClips = parseVideoClipsAiOutput(response.data.text, source.durationSec);
+  if (!parsedClips.ok) {
+    return {
+      ok: false,
+      error: toAiErrorPayload(
+        new AiGatewayError("provider_error", parsedClips.error),
+        response.meta.requestId,
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      source,
+      clips: parsedClips.clips,
+    },
+    meta: response.meta,
+  };
 }

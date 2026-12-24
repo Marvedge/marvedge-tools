@@ -67,6 +67,7 @@ export const SUPPORTED_TEXT_TOOLS = [
   "video-summarizer",
   "product-description-generator",
   "demo-script-generator",
+  "video-clips-studio",
 ] as const;
 
 export const ALLOWED_SPEECH_VOICES = [

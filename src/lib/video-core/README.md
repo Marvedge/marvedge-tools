@@ -1,7 +1,7 @@
 # VidCore & Marvedge Client-Side Media Suite — Engineering Documentation
 
 > **Repository:** `Marvedge/marvedge-tools`  
-> **Last Updated:** 22 December 2026 — 11:32 PM IST (Asia/Kolkata)
+> **Last Updated:** 23 December 2026 — 08:00 PM IST (Asia/Kolkata)
 
 ---
 
@@ -70,6 +70,18 @@ This document brings together the complete technical architecture, user-experien
   - **Favicon Generator (`FaviconGenerator.tsx`, `src/lib/favicon.ts`):** Added monochrome `safari-pinned-tab.svg` generation (`<link rel="mask-icon">`) supporting both dark and transparent/white logos, plus `"purpose": "any"` in `site.webmanifest`.
   - **UI & Terminology Polish (`ui.tsx`, `output-estimate.ts`, `progress-messages.ts`):** Added compact 5.5s rotating `ProTip` with wheel/swipe/key navigation, workload-aware progress & positive cancel notes, calibrated `Estimated Download Size` (fixing a ~3× overestimate on large GIFs via LZW area scaling) → `Actual Download Size` replacement on completion, and concise `VideoCompressor` copy.
 - **Status:** Verified via TypeScript (`0` errors), Vitest (`63/63` UI/estimator/tool tests + `15/15` memory-guard + `14/14` video-core + `12/12` favicon), `pnpm build` (`39` pages), and Chromium browser QA; physical Apple hardware & live 30s 960×1707 MP4 browser encode remain **UNVERIFIED**.
+
+### 23 December 2026 — Five-Tool Limitations Audit, Single-Line Subtitles & Friendly Dynamic Error Messages
+- **What changed:**
+  - **Codebase-Wide Limitations Audit:** Audited all constants, validators, VidCore guards, and browser APIs across MP4 to GIF (`250 MB` desktop / `150 MB` mobile, `60s` engine cap, `500 MB` hard RAM ceiling), GIF Compressor (`100 MB` input, `250 MB`/`150 MB` RAM), Video Aspect Ratio Changer (`250 MB`/`150 MB`, `4 Mbps` export), Video Compressor (`100 MB` input, `128 kbps` audio), and Favicon Generator (`25 MB` image, `16–512 px` + `180×180` Apple Touch Icon + `safari-pinned-tab.svg`).
+  - **Single-Line Tool Subtitles (`src/lib/tools.ts`):** Updated each tool's `tagline` below its heading to a crisp, single-line summary surfacing exact upload/duration limits:
+    - **MP4 to GIF:** `🎞️ Turn videos up to 250 MB (150 MB mobile) into crisp 60s GIFs.`
+    - **GIF Compressor:** `🚀 Shrink GIFs up to 100 MB in seconds—lightweight and crisp.`
+    - **Video Aspect Ratio Changer:** `✨ Frame videos up to 250 MB (150 MB mobile) for every screen.`
+    - **Video Compressor:** `⚡ Slim down videos up to 100 MB into fast, share-ready clips.`
+    - **Favicon Generator:** `💎 Craft pixel-perfect website icons from images up to 25 MB.`
+  - **Friendly, Metadata-Aware Error Messages (`src/lib/gif-memory.ts`, `src/lib/favicon.ts`, `src/components/tools/VideoCompressor.tsx`, `src/lib/video-core/memory-guard.ts`):** Replaced robotic limit/format errors with short, dynamic messages that read the selected file's actual size and metadata (e.g., `😅 Oops! That GIF is ${sizeMb} MB—max limit is 100 MB.`, `😅 Oops! That image is ${sizeMb} MB—max limit is 25 MB.`, `😅 Oops! That video is ${fmtBytes(f.size)}—max limit is 100 MB.`, `🧠 Needs ~${roundedEst} MB RAM (safe limit: ${roundedLimit} MB) for ${width}×${height} at ${fps} fps (${duration}s). Lower width, FPS, or duration.`).
+- **Status:** Verified via TypeScript (`0` errors), Vitest (`76/76` across 6 suites), and `pnpm build` (`39/39` static pages).
 
 ---
 
