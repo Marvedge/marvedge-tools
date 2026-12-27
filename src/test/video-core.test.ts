@@ -149,14 +149,14 @@ describe("Video Core — encodeVideoToGif Orchestration", () => {
         filename: "test.mp4",
         options: {
           startTime: 0,
-          endTime: 30, // 30s at 1080p will exceed default threshold
+          endTime: 50, // 50s at 1080p (~2425 MB) exceeds 2048 MB desktop budget
           width: 1920,
           height: 1080,
           fps: 30,
           colors: 128,
         },
       }),
-    ).rejects.toThrow(/safe limit: 250 MB/i);
+    ).rejects.toThrow(/safe limit: 2048 MB/i);
   });
 
   it("successfully streams frames to worker, reports progress, and returns result", async () => {

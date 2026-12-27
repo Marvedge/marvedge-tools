@@ -64,14 +64,14 @@ describe("VIDEO_CONFIG & validateVideoFile — Upload Limits & Memory Safeguards
   });
 
   it("preserves 250 MB desktop and 150 MB mobile working-memory budgets", () => {
-    expect(DEFAULT_THRESHOLD_MB).toBe(250);
-    expect(MOBILE_SAFE_THRESHOLD_MB).toBe(150);
-    expect(VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB).toBe(250);
-    expect(VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB).toBe(150);
+    expect(DEFAULT_THRESHOLD_MB).toBe(2048);
+    expect(MOBILE_SAFE_THRESHOLD_MB).toBe(1024);
+    expect(VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB).toBe(2048);
+    expect(VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB).toBe(1024);
 
     const budget = estimateMemoryBudget({ width: 640, height: 360, fps: 15, duration: 5 });
     expect(budget.isSafe).toBe(true);
-    expect(budget.thresholdMegabytes).toBe(250);
+    expect(budget.thresholdMegabytes).toBe(2048);
   });
 
   it("detects mobile vs desktop user agents accurately", () => {

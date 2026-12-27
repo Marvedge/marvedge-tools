@@ -136,15 +136,15 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
   "video-compressor": [
     {
       q: "How does in-browser video compression work without servers?",
-      a: "The tool uses your browser's hardware-accelerated MediaRecorder and HTML5 Canvas pipeline. It re-encodes the video frames locally to lower bitrates or target resolutions without downloading heavy external libraries or uploading files to a server.",
+      a: "The tool uses your browser's built-in WebCodecs video encoder. It re-encodes the video locally to a smaller target size and resolution without downloading heavy external libraries or uploading files to a server. Older browsers without WebCodecs video encoding fall back to real-time recording.",
     },
     {
       q: "What is target-size guidance?",
-      a: "Target-size guidance calculates the exact video bitrate needed to land under strict platform upload caps (such as Discord's 8MB limit or Slack's 25MB ceiling) based on the duration of your video.",
+      a: "You pick a target (75%, 50% or 25% of the original, or 25 MB or 50 MB). The tool works out the video bitrate from your clip's duration, encodes, measures the result and re-encodes up to 4 times until the file lands between 90% and 100% of the target.",
     },
     {
       q: "Will compressing a video make it look blurry or washed out?",
-      a: "Not when configured properly. Our engine uses two-pass rate control logic to allocate higher bitrates to complex scenes and lower bitrates to static frames, keeping UI text crisp while slashing file weight.",
+      a: "Not when configured sensibly. If the target is too small for the chosen resolution, the tool lowers the resolution instead of starving every frame, which keeps UI text crisp. For very small targets, pick 720p or 480p yourself.",
     },
     {
       q: "Can I downscale video resolution (e.g., 4K or 1080p to 720p)?",
@@ -152,11 +152,11 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Does compressing video alter or desync the audio track?",
-      a: "No. The audio stream is either passed through directly or re-encoded with high-efficiency AAC at 128kbps, maintaining sample-level synchronization with the video stream.",
+      a: "No. The audio track is re-encoded alongside the video (Opus in WebM, AAC in MP4) and stays in sync. Part of the target size is set aside for audio.",
     },
     {
       q: "Which video containers are supported?",
-      a: "You can compress standard MP4, WebM, and MOV containers. Output is delivered in universally compatible MP4 (H.264) format.",
+      a: "You can compress standard MP4, WebM, and MOV files up to 100 MB. Output is WebM (VP9) by default, or MP4 (H.264) when your browser can encode it.",
     },
     {
       q: "Why does compressing large videos take several seconds?",

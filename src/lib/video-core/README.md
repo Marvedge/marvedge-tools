@@ -1,7 +1,10 @@
 # VidCore & Marvedge Client-Side Media Suite — Engineering Documentation
 
-> **Repository:** `Marvedge/marvedge-tools`  
-> **Last Updated:** 23 December 2026 — 08:00 PM IST (Asia/Kolkata)
+**Repository:** Marvedge/marvedge-tools
+
+**Last Updated:** 25 December 2026 — 12:18 AM IST
+
+**Updated By:** Jitendra Kumar Verma
 
 ---
 
@@ -82,6 +85,30 @@ This document brings together the complete technical architecture, user-experien
     - **Favicon Generator:** `💎 Craft pixel-perfect website icons from images up to 25 MB.`
   - **Friendly, Metadata-Aware Error Messages (`src/lib/gif-memory.ts`, `src/lib/favicon.ts`, `src/components/tools/VideoCompressor.tsx`, `src/lib/video-core/memory-guard.ts`):** Replaced robotic limit/format errors with short, dynamic messages that read the selected file's actual size and metadata (e.g., `😅 Oops! That GIF is ${sizeMb} MB—max limit is 100 MB.`, `😅 Oops! That image is ${sizeMb} MB—max limit is 25 MB.`, `😅 Oops! That video is ${fmtBytes(f.size)}—max limit is 100 MB.`, `🧠 Needs ~${roundedEst} MB RAM (safe limit: ${roundedLimit} MB) for ${width}×${height} at ${fps} fps (${duration}s). Lower width, FPS, or duration.`).
 - **Status:** Verified via TypeScript (`0` errors), Vitest (`76/76` across 6 suites), and `pnpm build` (`39/39` static pages).
+
+### 24 December 2026 — VidCore Fixed Memory & Performance Restoration
+
+| Time (IST) | Area | Issue | Change | Verification Status |
+| :--- | :--- | :--- | :--- | :--- |
+| 10:31 PM | `memory-guard.ts` | `navigator.deviceMemory` scaling (`250–400 MB` desktop / `150 MB` mobile) caused inconsistent, conservative budgets. | Replaced `getAdaptiveMemoryBudget()` with fixed `getFixedMemoryBudget()` (superseded `500 MB` / `300 MB` later upgraded to `2048 MB` / `1024 MB`). | **Superseded** |
+| 10:31 PM | `memory-guard.ts`, `controller.ts` | `computeAdaptiveBatchSize()` capped batches at `32` frames (`0.35` budget share), increasing worker round-trips and backpressure waits. | Replaced with predictable `computeBatchSize()` (`0.5` budget share, up to `64` frames/batch) + OPFS chunked streaming. | **Implemented & Verified** (`video-core.test.ts` 14/14) |
+| 10:42 PM | `memory-guard.ts`, tests | 40s `960×1707 @ 25 FPS` MP4-to-GIF job (~1275 MB estimate) was rejected by the `500 MB` ceiling. | Upgraded fixed budgets to **2048 MB (2 GB)** desktop and **1024 MB (1 GB)** mobile (`HARD_MEMORY_CEILING_MB = 2048`). | **Implemented & Verified** (`78/78` across 6 suites) |
+| 10:59 PM | `Mp4ToGif.tsx` | Users needed quick recommended settings for speed vs. quality. | Added optional **Fast** (`480px/10fps/64`), **Balanced** (`640px/15fps/128`), and **High Quality** (`960px/25fps/256`) presets while keeping all manual controls. | **Implemented & Verified** (`46/46` across 3 suites, `pnpm build` `39/39`) |
+| 11:10 PM | `video.worker.ts`, `Mp4ToGif.tsx` | Per-frame `quantize()` overhead; `End (s)` defaulted to full `duration`. | Added `hasSceneChanged()` + 6-frame palette reuse in `video.worker.ts`; set `End (s)` default/max to `Math.max(0, Math.floor(duration) - 1)` via `computeDefaultEndSeconds()`. | **Implemented & Verified** (`18/18` in `mp4-to-gif.test.ts`, `pnpm build` `39/39`) |
+
+### 25 December 2026 — Smart Presets, Custom Selection UI & 110 Unique Progress Messages
+- **MP4 to GIF (`Mp4ToGif.tsx`, `progress-messages.ts`):**
+  - Integrated `classifyMp4ToGifQuality({ width, fps, colors })` (all 27 `3×3×3` combinations) with automatic preset highlighting (`Fast`, `Balanced`, `High Quality`), `CUSTOM` badge + `Custom settings applied` secondary line, and `30` unique decile progress messages (`getDecileProgressMessage`).
+- **GIF Compressor (`GifCompressor.tsx`, `progress-messages.ts`):**
+  - Integrated `classifyGifCompressorQuality({ scale, skip, colors })` (`Fast`, `Balanced`, `High Quality`), `CUSTOM` badge + `Custom settings applied` secondary line, and `30` unique GIF-specific decile progress messages (`getDecileProgressMessage`).
+- **Video Compressor (`VideoCompressor.tsx`, `progress-messages.ts`):**
+  - Preserved all 5 presets (`Light` 75%, `Balanced` 50%, `Strong` 25%, `Chat / Web` 25 MB, `Standard` 50 MB), WebM (VP9) / MP4 (H.264) options, and left/right two-column layout; updated heading to `PRESETS`, removed `<ProTip />`, and wired `50` unique preset decile messages (`getVideoCompressorPresetMessage` with canonical `"chat-web"` key).
+- **Verification:** `tsc --noEmit` (`0` errors), Vitest (`progress-messages.test.ts` 6/6, `gif-compressor.test.ts` 9/9, `video-compressor-regression.test.ts` 10/10, `mp4-to-gif.test.ts` 18/18), and `pnpm build` (`39/39` static pages). Real-browser hardware benchmarks remain pending.
+
+#### Why Adaptive Processing Slowed Down & How Fixed Budgets Resolve It
+- **What was slow:** Dynamic `navigator.deviceMemory` scaling and the `32`-frame batch ceiling (`0.35` budget multiplier) forced smaller batches and more frequent worker synchronization/backpressure waits during frame extraction and GIF encoding.
+- **What changed:** Restored predictable fixed budgets (**2048 MB** desktop, **1024 MB** mobile) and increased the batch ceiling to `64` frames (`0.5` budget multiplier) while preserving OPFS streaming, `HARD_MEMORY_CEILING_MB = 500`, buffer cleanup, and cancellation.
+- **Verification note:** All `78/78` Vitest tests, `tsc --noEmit` (`0` errors), and `pnpm build` (`39/39` static pages) passed in jsdom/mocked environments; live real-hardware browser benchmarks remain unexecuted.
 
 ---
 

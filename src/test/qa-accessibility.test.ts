@@ -94,9 +94,9 @@ describe("T-00018: Cross-Browser QA, Accessibility & Privacy Audit", () => {
   });
 
   describe("Mobile WebKit & Safari Compatibility Guardrails", () => {
-    it("ensures mobile memory ceiling (150MB) is configured below desktop ceiling (250MB)", () => {
-      expect(MOBILE_SAFE_THRESHOLD_MB).toBe(150);
-      expect(DEFAULT_THRESHOLD_MB).toBe(250);
+    it("ensures mobile memory ceiling (1024MB) is configured below desktop ceiling (2048MB)", () => {
+      expect(MOBILE_SAFE_THRESHOLD_MB).toBe(1024);
+      expect(DEFAULT_THRESHOLD_MB).toBe(2048);
       expect(MOBILE_SAFE_THRESHOLD_MB).toBeLessThan(DEFAULT_THRESHOLD_MB);
     });
 

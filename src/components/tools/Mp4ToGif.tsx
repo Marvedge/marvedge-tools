@@ -50,8 +50,9 @@ import {
 } from "./ui";
 import { estimateMp4ToGifSize } from "@/lib/output-estimate";
 import {
+  classifyMp4ToGifQuality,
   classifyMp4ToGifWorkload,
-  getProgressMessage,
+  getDecileProgressMessage,
   getSuccessMessage,
   POSITIVE_CANCEL_MESSAGE,
 } from "@/lib/progress-messages";
@@ -215,6 +216,11 @@ const MP4_TO_GIF_TIPS: readonly ProTipItem[] = [
 ];
 
 /* ---------- MP4 → GIF ---------- */
+export function computeDefaultEndSeconds(duration: number): number {
+  if (!Number.isFinite(duration) || duration <= 0) return 0;
+  return Math.max(0, Math.floor(duration) - 1);
+}
+
 export function Mp4ToGif() {
   const v = useVideo();
   const [startStr, setStartStr] = useState("0");
@@ -641,7 +647,8 @@ export function Mp4ToGif() {
                 const vw = e.currentTarget.videoWidth;
                 const vh = e.currentTarget.videoHeight;
                 setVideoDims(vw > 0 && vh > 0 ? { w: vw, h: vh } : null);
-                setEndStr(Number(d.toFixed(1)).toString());
+                setStartStr("0");
+                setEndStr(String(computeDefaultEndSeconds(d)));
                 setErr(null);
               }}
               onError={() => {
@@ -712,8 +719,11 @@ export function Mp4ToGif() {
                   onChange={handleEndChange}
                   onFocus={(e) => e.target.select()}
                   onBlur={() => {
+                    const maxEnd = computeDefaultEndSeconds(v.dur);
                     if (endStr.trim() === "") {
-                      setEndStr(v.dur > 0 ? v.dur.toFixed(1) : "3");
+                      setEndStr(String(maxEnd));
+                    } else if (v.dur > 0 && Number(endStr) > maxEnd) {
+                      setEndStr(String(maxEnd));
                     }
                   }}
                   placeholder="3"
@@ -721,6 +731,63 @@ export function Mp4ToGif() {
               </Field>
             </div>
             <ProTip tips={MP4_TO_GIF_TIPS} />
+            {(() => {
+              const detected = classifyMp4ToGifQuality({ width, fps, colors });
+              const detectedPreset =
+                detected.presetLabel === "Fast"
+                  ? "Fast"
+                  : detected.presetLabel === "Balanced"
+                    ? "Balanced"
+                    : "High Quality";
+              const matchesPreset =
+                (width === 480 && fps === 10 && colors === 64) ||
+                (width === 640 && fps === 15 && colors === 128) ||
+                (width === 960 && fps === 25 && colors === 256);
+              return (
+                <div className="grid gap-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#000000]">PRESETS</span>
+                      {(
+                        [
+                          { label: "Fast", w: 480, f: 10, c: 64 },
+                          { label: "Balanced", w: 640, f: 15, c: 128 },
+                          { label: "High Quality", w: 960, f: 25, c: 256 },
+                        ] as const
+                      ).map((preset) => {
+                        const active = detectedPreset === preset.label;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              setWidth(preset.w);
+                              setFps(preset.f);
+                              setColors(preset.c);
+                            }}
+                            className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                              active
+                                ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                                : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000] hover:border-[#000000]"
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {!matchesPreset && (
+                      <span className="rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4A4740]">
+                        CUSTOM
+                      </span>
+                    )}
+                  </div>
+                  {!matchesPreset && (
+                    <p className="text-[11px] text-[#4A4740]">Custom settings applied</p>
+                  )}
+                </div>
+              );
+            })()}
             <Field label={`Width ${width}px`}>
               <input
                 type="range"
@@ -797,13 +864,9 @@ export function Mp4ToGif() {
                 <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
                   <span className="flex items-center gap-2 text-[#4A4740]">
                     <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#000000]" />
-                    {getProgressMessage(
+                    {getDecileProgressMessage(
                       "mp4-to-gif",
-                      classifyMp4ToGifWorkload({
-                        width,
-                        fps,
-                        durationSec: Number.isFinite(end - start) && end > start ? end - start : v.dur || 5,
-                      }),
+                      classifyMp4ToGifQuality({ width, fps, colors }).workload,
                       progress,
                     )}
                   </span>

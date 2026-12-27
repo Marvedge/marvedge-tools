@@ -495,7 +495,7 @@ export function HomeClient({ voiceoverEnabled = false }: { voiceoverEnabled?: bo
 
                   <div className="flex items-center justify-between text-[10px] font-mono text-white/50">
                     <span>1080p · 60fps</span>
-                    <span>Wasm · 0ms delay</span>
+                    <span>In-browser · No upload</span>
                   </div>
                 </div>
               </div>

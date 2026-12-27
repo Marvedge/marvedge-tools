@@ -52,8 +52,9 @@ import {
 } from "./ui";
 import { estimateGifCompressorSize } from "@/lib/output-estimate";
 import {
+  classifyGifCompressorQuality,
   classifyGifCompressorWorkload,
-  getProgressMessage,
+  getDecileProgressMessage,
   getSuccessMessage,
   POSITIVE_CANCEL_MESSAGE,
 } from "@/lib/progress-messages";
@@ -607,6 +608,57 @@ export function GifCompressor() {
 
           {/* Right column: Compression controls, progress, and actions */}
           <div className="grid content-start gap-4">
+            {(() => {
+              const detected = classifyGifCompressorQuality({ scale, skip, colors });
+              const matchesPreset =
+                (scale === 50 && skip === 3 && colors === 64) ||
+                (scale === 75 && skip === 2 && colors === 128) ||
+                (scale === 100 && skip === 1 && colors === 256);
+              return (
+                <div className="grid gap-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#000000]">PRESETS</span>
+                      {(
+                        [
+                          { label: "Fast", s: 50, k: 3, c: 64 },
+                          { label: "Balanced", s: 75, k: 2, c: 128 },
+                          { label: "High Quality", s: 100, k: 1, c: 256 },
+                        ] as const
+                      ).map((preset) => {
+                        const active = detected.presetLabel === preset.label;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              setScale(preset.s);
+                              setSkip(preset.k);
+                              setColors(preset.c);
+                            }}
+                            className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                              active
+                                ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                                : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000] hover:border-[#000000]"
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {!matchesPreset && (
+                      <span className="rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4A4740]">
+                        CUSTOM
+                      </span>
+                    )}
+                  </div>
+                  {!matchesPreset && (
+                    <p className="text-[11px] text-[#4A4740]">Custom settings applied</p>
+                  )}
+                </div>
+              );
+            })()}
             <Field label={`Size ${scale}%`}>
               <input
                 type="range"
@@ -685,13 +737,9 @@ export function GifCompressor() {
                 <div className="flex items-center justify-between text-xs font-semibold text-[#000000]">
                   <span className="flex items-center gap-2 text-[#4A4740]">
                     <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#000000]" />
-                    {getProgressMessage(
+                    {getDecileProgressMessage(
                       "gif-compressor",
-                      classifyGifCompressorWorkload({
-                        fileSizeBytes: file?.size ?? 0,
-                        scalePct: scale,
-                        colors,
-                      }),
+                      classifyGifCompressorQuality({ scale, skip, colors }).workload,
                       progress,
                     )}
                   </span>

@@ -26,11 +26,11 @@ export const VIDEO_CONFIG = {
   LARGE_FILE_WARNING_MB: 200,
 
   /** Hard safety ceiling in Megabytes for VidCore-controlled processing allocations */
-  HARD_MEMORY_CEILING_MB: 500,
-  /** Desktop baseline working-memory budget in Megabytes */
-  DESKTOP_MEMORY_BUDGET_MB: 250,
-  /** Mobile working-memory budget in Megabytes for constrained WebKit/Blink runtimes */
-  MOBILE_MEMORY_BUDGET_MB: 150,
+  HARD_MEMORY_CEILING_MB: 2048,
+  /** Desktop fixed working-memory budget in Megabytes (2 GB) */
+  DESKTOP_MEMORY_BUDGET_MB: 2048,
+  /** Mobile fixed working-memory budget in Megabytes (1 GB) */
+  MOBILE_MEMORY_BUDGET_MB: 1024,
 } as const;
 
 /** Input file size limits in bytes derived from central configuration */
@@ -42,9 +42,9 @@ export const LARGE_INPUT_FILE_WARNING_BYTES =
   VIDEO_CONFIG.LARGE_FILE_WARNING_MB * 1024 * 1024; // 200 MB
 
 /** Hard safety ceiling and working memory budget thresholds in Megabytes */
-export const HARD_MEMORY_CEILING_MB = VIDEO_CONFIG.HARD_MEMORY_CEILING_MB; // 500 MB
-export const DEFAULT_THRESHOLD_MB = VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB; // 250 MB
-export const MOBILE_SAFE_THRESHOLD_MB = VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB; // 150 MB
+export const HARD_MEMORY_CEILING_MB = VIDEO_CONFIG.HARD_MEMORY_CEILING_MB; // 2048 MB
+export const DEFAULT_THRESHOLD_MB = VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB; // 2048 MB
+export const MOBILE_SAFE_THRESHOLD_MB = VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB; // 1024 MB
 export const ORIGINAL_SPEC_THRESHOLD_MB = VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB;
 
 /**
@@ -136,34 +136,33 @@ export const TRANSIENT_FRAME_BUFFER_MULTIPLIER = 4;
  * @returns MemoryBudgetEstimate with safety decision, byte calculations, and clear reasons.
  */
 /**
- * Computes an adaptive working-memory budget (in MB) strictly below the 500 MB
- * hard safety ceiling. Uses conservative fallbacks when deviceMemory is unavailable.
+ * Returns the fixed VidCore-controlled processing memory budget (in MB):
+ * 2048 MB (2 GB) for desktop, 1024 MB (1 GB) for mobile.
  */
-export function getAdaptiveMemoryBudget(isMobile = isMobileBrowser()): number {
-  if (isMobile) {
-    return MOBILE_SAFE_THRESHOLD_MB; // 150 MB
-  }
-  const nav = typeof navigator !== "undefined" ? (navigator as Navigator & { deviceMemory?: number }) : undefined;
-  const deviceMemGb = typeof nav?.deviceMemory === "number" && Number.isFinite(nav.deviceMemory) ? nav.deviceMemory : 4;
-  // Scale conservatively on high-RAM desktops while staying well below the 500 MB hard ceiling
-  const adaptive = deviceMemGb >= 8 ? 400 : DEFAULT_THRESHOLD_MB;
-  return Math.min(adaptive, VIDEO_CONFIG.HARD_MEMORY_CEILING_MB);
+export function getFixedMemoryBudget(isMobile = isMobileBrowser()): number {
+  return isMobile ? MOBILE_SAFE_THRESHOLD_MB : DEFAULT_THRESHOLD_MB;
 }
 
+/** @deprecated Use getFixedMemoryBudget() instead. */
+export const getAdaptiveMemoryBudget = getFixedMemoryBudget;
+
 /**
- * Computes a bounded batch size (in frames) for streaming decode -> encode
- * so transient frame buffers stay within the working-memory budget.
+ * Computes a predictable batch size (in frames) for streaming decode -> encode
+ * within the fixed processing memory budget.
  */
-export function computeAdaptiveBatchSize(
+export function computeBatchSize(
   width: number,
   height: number,
-  budgetMb: number = getAdaptiveMemoryBudget(),
+  budgetMb: number = getFixedMemoryBudget(),
 ): number {
   const frameBytes = Math.max(1, Math.round(width) * Math.round(height) * 4);
-  const transientBudgetBytes = Math.max(1, budgetMb * 1024 * 1024 * 0.35);
+  const transientBudgetBytes = Math.max(1, budgetMb * 1024 * 1024 * 0.5);
   const rawBatch = Math.floor(transientBudgetBytes / (frameBytes * TRANSIENT_FRAME_BUFFER_MULTIPLIER));
-  return Math.max(1, Math.min(32, rawBatch));
+  return Math.max(1, Math.min(64, rawBatch));
 }
+
+/** @deprecated Use computeBatchSize() instead. */
+export const computeAdaptiveBatchSize = computeBatchSize;
 
 export function estimateMemoryBudget(options: MemoryBudgetOptions): MemoryBudgetEstimate {
   const threshold = options.thresholdMegabytes ?? DEFAULT_THRESHOLD_MB;
