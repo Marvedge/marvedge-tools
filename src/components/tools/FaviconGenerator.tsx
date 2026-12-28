@@ -1,10 +1,10 @@
 "use client";
 
+
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import JSZip from "jszip";
 import { AlertTriangle, ArrowRight, Check, Crop, Download, Globe, IdCard, Info, Layers, LayoutGrid, Loader2, Mail, Phone, Printer, ShieldCheck, Type, Upload, Wifi, X } from "lucide-react";
-import { loadSample } from "@/lib/samples";
 import { trackQrEvent } from "@/lib/analytics";
 import { PresetPicker } from "@/components/tools/PresetPicker";
 import { type Preset } from "@/lib/presets";
@@ -32,6 +32,7 @@ import {
   CopyBtn,
   Dropzone,
   DownloadBtn,
+  SuccessMessage,
   ErrorNote,
   Field,
   Panel,
@@ -43,6 +44,7 @@ import {
   inputCls,
   loadImage,
   rangeCls,
+  useScrollToResult,
 } from "./ui";
 import {
   createIco,
@@ -150,6 +152,7 @@ export function FaviconGenerator() {
   const [progressStatus, setProgressStatus] = useState("");
   const [sampling, setSampling] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const resultRef = useScrollToResult(icons[0]?.url);
 
   const cleanupUrls = (list: { url: string }[]) => {
     list.forEach((i) => {
@@ -356,24 +359,10 @@ export function FaviconGenerator() {
     <Panel>
       <Dropzone
         accept="image/*"
-        label="Drop your logo (square works best)"
+        label="Give your brand a signature icon."
+        hint="PNG, JPG, WebP, SVG, GIF, ICO, or BMP · Up to 50 MB"
+        maxBytes={50 * 1024 * 1024}
         onFiles={([f]) => handleFile(f)}
-        sample={{
-          label: "Try a sample logo",
-          busy: sampling,
-          onPick: async () => {
-            setSampling(true);
-            setErr(null);
-            try {
-              const f = await loadSample("logo");
-              await handleFile(f);
-            } catch {
-              setErr("Could not load sample logo.");
-            } finally {
-              setSampling(false);
-            }
-          },
-        }}
       />
       <ErrorNote msg={err} />
       {icons.length > 0 && (
@@ -459,9 +448,14 @@ export function FaviconGenerator() {
                 aria-label={`Corner rounding: ${radius}%`}
               />
             </Field>
-            <DownloadBtn onClick={zip}>
-              {busy ? "Packaging icon pack…" : "Download icon pack (with .ICO)"}
-            </DownloadBtn>
+            <div ref={resultRef} className="grid gap-2">
+              {icons.length > 0 && (
+                <SuccessMessage message="Your favicon files are ready. Preview and download them below." />
+              )}
+              <DownloadBtn onClick={zip}>
+                {busy ? "Packaging icon pack…" : "Download icon pack (with .ICO)"}
+              </DownloadBtn>
+            </div>
           </div>
         </>
       )}

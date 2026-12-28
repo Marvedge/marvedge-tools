@@ -406,16 +406,6 @@ export function ImageCompressor() {
         multiple
         label="Drop JPG, PNG or WebP images"
         onFiles={handleFiles}
-        sample={{
-          label: "Try a sample photo",
-          busy: sampling,
-          onPick: async () => {
-            setSampling(true);
-            const f = await loadSample("photo");
-            handleFiles([f]);
-            setSampling(false);
-          },
-        }}
       />
 
       {fileItems.length > 0 && (
@@ -1659,20 +1649,6 @@ export function ImageResizer() {
               onFiles={async ([f]) => {
                 if (f) await pickSingle(f);
               }}
-              sample={{
-                label: "Try a sample passport photo",
-                busy: sampling,
-                onPick: async () => {
-                  setSampling(true);
-                  try {
-                    await pickSingle(await loadSample("portrait"));
-                  } catch (err) {
-                    setSingleError(err instanceof Error ? err.message : "Failed to load sample image.");
-                  } finally {
-                    setSampling(false);
-                  }
-                },
-              }}
             />
           ) : (
             <div className="grid gap-6">
@@ -2026,20 +2002,6 @@ export function ImageResizer() {
               onFiles={async ([f]) => {
                 if (f) await pickSingle(f);
               }}
-              sample={{
-                label: "Try a sample portrait photo",
-                busy: sampling,
-                onPick: async () => {
-                  setSampling(true);
-                  try {
-                    await pickSingle(await loadSample("portrait"));
-                  } catch (err) {
-                    setSingleError(err instanceof Error ? err.message : "Failed to load sample image.");
-                  } finally {
-                    setSampling(false);
-                  }
-                },
-              }}
             />
           ) : (
             <div className="grid gap-6 lg:grid-cols-[1.2fr_340px]">
@@ -2237,21 +2199,6 @@ export function ImageResizer() {
             multiple
             label="Drop multiple images to batch resize"
             onFiles={handleBatchFiles}
-            sample={{
-              label: "Try a sample portrait photo",
-              busy: sampling,
-              onPick: async () => {
-                setSampling(true);
-                try {
-                  const s = await loadSample("portrait");
-                  handleBatchFiles([s]);
-                } catch (err) {
-                  setBatchZipError(err instanceof Error ? err.message : "Failed to load sample image.");
-                } finally {
-                  setSampling(false);
-                }
-              },
-            }}
           />
 
           {batchResults.length > 0 && (
@@ -2619,22 +2566,6 @@ export function FormatConverter() {
         multiple
         label="Drop JPG, PNG, WebP, AVIF or BMP images to convert"
         onFiles={handleFiles}
-        sample={{
-          label: "Try sample images",
-          busy: sampling,
-          onPick: async () => {
-            setSampling(true);
-            setBatchError(null);
-            try {
-              const [a, b] = await Promise.all([loadSample("photo"), loadSample("logo")]);
-              handleFiles([a, b]);
-            } catch (err) {
-              setBatchError(err instanceof Error ? err.message : "Could not load sample images.");
-            } finally {
-              setSampling(false);
-            }
-          },
-        }}
       />
 
       {items.length > 0 && (

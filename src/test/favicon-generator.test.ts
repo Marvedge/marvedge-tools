@@ -44,7 +44,7 @@ describe("T-00017: Favicon Generator & ICO Packaging", () => {
       const largeFile = { size: MAX_FAVICON_FILE_BYTES + 1, type: "image/png", name: "giant.png" };
       const res = validateFaviconFile(largeFile);
       expect(res.valid).toBe(false);
-      expect(res.error).toBe("😅 Oops! That image is 25 MB—max limit is 25 MB.");
+      expect(res.error).toBe("😅 Oops! That image is 50 MB—max limit is 50 MB.");
     });
 
     it("rejects non-image MIME types and unsupported formats", () => {

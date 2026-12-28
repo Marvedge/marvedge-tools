@@ -10,7 +10,7 @@ export type FaviconSize = (typeof FAVICON_SIZES)[number];
 
 export const ICO_CONTAINED_SIZES = [16, 32, 48] as const;
 
-export const MAX_FAVICON_FILE_BYTES = 25 * 1024 * 1024; // 25 MB safety limit
+export const MAX_FAVICON_FILE_BYTES = 50 * 1024 * 1024; // 25 MB safety limit
 
 export interface IcoImageEntry {
   width: number;
@@ -43,7 +43,7 @@ export function validateFaviconFile(file: {
     const sizeMb = Math.round((file.size / (1024 * 1024)) * 10) / 10;
     return {
       valid: false,
-      error: `😅 Oops! That image is ${sizeMb} MB—max limit is 25 MB.`,
+      error: `😅 Oops! That image is ${sizeMb} MB—max limit is 50 MB.`,
     };
   }
 
