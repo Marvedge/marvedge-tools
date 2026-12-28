@@ -7,8 +7,12 @@ export function useCreatorLinks() {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setLinks(loadStoredLinks());
-    setMounted(true);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setLinks(loadStoredLinks());
+      setMounted(true);
+    });
 
     const onStorage = (e: StorageEvent) => {
       if (e.key === "mrv_creator_links") {
@@ -16,7 +20,10 @@ export function useCreatorLinks() {
       }
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   const addLink = useCallback((newLink: StoredCreatorLink) => {

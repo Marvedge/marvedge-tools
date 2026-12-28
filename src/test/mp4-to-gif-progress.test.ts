@@ -109,30 +109,32 @@ describe("Live Conversion Progress Bar — MP4 to GIF", () => {
         percent: 0,
         currentFrame: 0,
         stage: "preparing",
-        statusText: "Preparing video...",
+        statusText: "Queuing up your clip...",
       }),
     );
 
     // 2. Extraction stage must be reached
     const extractingReport = progressHistory.find((p) => p.stage === "extracting");
     expect(extractingReport).toBeDefined();
-    expect(extractingReport?.percent).toBe(2);
-    expect(extractingReport?.statusText).toBe("Extracting frames...");
+    expect(extractingReport?.percent).toBe(20);
+    expect(extractingReport?.statusText).toBe("Capturing the best frames...");
 
-    // 3. Encoding stage must report frame-by-frame progress smoothly between 5% and 94%
+    // 3. Encoding stage must report frame-by-frame progress smoothly between 35% and 90%
     const encodingReports = progressHistory.filter((p) => p.stage === "encoding");
     expect(encodingReports.length).toBeGreaterThanOrEqual(1);
     for (const report of encodingReports) {
-      expect(report.percent).toBeGreaterThanOrEqual(5);
-      expect(report.percent).toBeLessThanOrEqual(94);
-      expect(report.statusText).toMatch(/^Encoding GIF\.\.\. \(frame \d+ of \d+\)$/);
+      expect(report.percent).toBeGreaterThanOrEqual(35);
+      expect(report.percent).toBeLessThanOrEqual(90);
+      expect(report.statusText).toMatch(
+        /^(Crafting crisp motion\.\.\.|Bringing your GIF to life\.\.\.)$/,
+      );
     }
 
     // 4. Finalizing stage must be reported at 95% before worker produces final blob
     const finalizingReport = progressHistory.find((p) => p.stage === "finalizing");
     expect(finalizingReport).toBeDefined();
     expect(finalizingReport?.percent).toBe(95);
-    expect(finalizingReport?.statusText).toBe("Finalizing GIF...");
+    expect(finalizingReport?.statusText).toBe("Rendering the final reel...");
 
     // 5. Final complete stage must strictly be 100% on SUCCESS
     const finalReport = progressHistory[progressHistory.length - 1];
@@ -140,7 +142,7 @@ describe("Live Conversion Progress Bar — MP4 to GIF", () => {
       expect.objectContaining({
         percent: 100,
         stage: "complete",
-        statusText: "Complete!",
+        statusText: "Your GIF is ready to download!",
       }),
     );
 

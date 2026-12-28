@@ -2,14 +2,34 @@
 
 import Link from "next/link";
 import { ArrowLeft, ArrowUpRight, Check, ShieldCheck } from "lucide-react";
-import { getTool, MARVEDGE_URL, type Tool } from "@/lib/tools";
+import { getTool, isToolPubliclyEnabled, MARVEDGE_URL, type Tool } from "@/lib/tools";
 import { getToolSeo } from "@/lib/tool-seo";
 import { ToolWorkspace } from "@/components/tools/registry";
 import { ToolEditorialSections } from "./ToolSections";
 import { ToolFaqSection } from "./ToolFaq";
 
-export function ToolPage({ tool }: { tool: Tool }) {
+/**
+ * Returns an accurate data-handling badge label for the tool's execution model.
+ */
+function getToolPrivacyBadge(tool: Tool): { label: string; isLocal: boolean } {
+  if (tool.category === "AI tool") {
+    return { label: "Processed via server AI gateway", isLocal: false };
+  }
+  if (tool.slug === "link-shortener") {
+    return { label: "Server-stored short links", isLocal: false };
+  }
+  return { label: "In-browser · No server upload", isLocal: true };
+}
+
+export function ToolPage({
+  tool,
+  voiceoverEnabled = false,
+}: {
+  tool: Tool;
+  voiceoverEnabled?: boolean;
+}) {
   const seo = getToolSeo(tool.slug);
+  const privacyBadge = getToolPrivacyBadge(tool);
 
   return (
     <div className="min-h-screen bg-[#E8DFCA] text-[#000000]">
@@ -58,8 +78,11 @@ export function ToolPage({ tool }: { tool: Tool }) {
               </span>
             ))}
             <span className="inline-flex items-center gap-2 rounded-full border border-[#D6CCB5]/80 bg-[#FAF7F0] px-3.5 py-1.5 text-xs font-semibold text-[#000000] shadow-2xs">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-              In-browser · No server upload
+              <ShieldCheck
+                className={`h-3.5 w-3.5 ${privacyBadge.isLocal ? "text-emerald-600" : "text-[#537190]"}`}
+                aria-hidden="true"
+              />
+              {privacyBadge.label}
             </span>
           </div>
         </div>
@@ -106,8 +129,10 @@ export function ToolPage({ tool }: { tool: Tool }) {
             Related tools
           </h2>
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            {tool.related.map((slug) => {
-              const r = getTool(slug);
+            {tool.related
+              .filter((slug) => isToolPubliclyEnabled(slug, voiceoverEnabled))
+              .map((slug) => {
+                const r = getTool(slug);
               return (
                 <Link
                   key={slug}

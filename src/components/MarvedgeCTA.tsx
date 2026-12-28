@@ -15,7 +15,7 @@ import {
   Sparkle,
   X,
 } from "lucide-react";
-import { MARVEDGE_URL, tools } from "@/lib/tools";
+import { getPublicTools, MARVEDGE_URL } from "@/lib/tools";
 
 export function MarvedgeCTA({ context }: { context?: string }) {
   return (
@@ -113,11 +113,12 @@ export function MarvedgeCTA({ context }: { context?: string }) {
   );
 }
 
-export function SiteFooter() {
+export function SiteFooter({ voiceoverEnabled = false }: { voiceoverEnabled?: boolean }) {
   const [legalModal, setLegalModal] = useState<"privacy" | "terms" | "security" | null>(null);
 
-  const freeUtilities = tools.filter((t) => t.category === "Free utility");
-  const aiTools = tools.filter((t) => t.category === "AI tool");
+  const visibleTools = getPublicTools(voiceoverEnabled);
+  const freeUtilities = visibleTools.filter((t) => t.category === "Free utility");
+  const aiTools = visibleTools.filter((t) => t.category === "AI tool");
 
   const scrollToTop = () => {
     if (typeof window !== "undefined") {
@@ -144,18 +145,18 @@ export function SiteFooter() {
                 </Link>
 
                 <p className="mt-4 max-w-sm text-sm leading-relaxed text-[#000000]/75">
-                  Nineteen focused media utilities running client-side in your browser. Fast,
+                  {visibleTools.length} focused media and AI utilities built for creators and product teams. Fast,
                   private, and free.
                 </p>
 
                 <div className="mt-5 flex flex-wrap gap-2">
                   <div className="inline-flex items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-white px-3 py-1 text-[11px] font-semibold text-black shadow-xs">
                     <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                    <span>WebAssembly in-browser</span>
+                    <span>Free tools run in your browser</span>
                   </div>
                   <div className="inline-flex items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-white px-3 py-1 text-[11px] font-semibold text-black shadow-xs">
                     <ShieldCheck className="h-3.5 w-3.5 text-[#7895B2]" />
-                    <span>Zero server storage</span>
+                    <span>No upload for free tools</span>
                   </div>
                 </div>
               </div>
@@ -255,7 +256,7 @@ export function SiteFooter() {
                   <span className="text-black/50">WebCodecs Hardware Sync</span>
                 </li>
                 <li>
-                  <span className="text-black/50">FFmpeg WebAssembly</span>
+                  <span className="text-black/50">Web Workers</span>
                 </li>
                 <li>
                   <span className="text-black/50">In-Browser Canvas API</span>
@@ -320,9 +321,9 @@ export function SiteFooter() {
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
               </span>
-              <span className="font-semibold text-black">19 Tools Operational</span>
+              <span className="font-semibold text-black">{visibleTools.length} Tools Operational</span>
               <span className="text-black/30">·</span>
-              <span>Client-Side Wasm Sandbox</span>
+              <span>Client-Side Browser Sandbox</span>
             </div>
 
             <button
@@ -338,8 +339,8 @@ export function SiteFooter() {
           <div className="mt-6 flex flex-col items-center justify-between gap-4 border-t border-[#D6CCB5]/40 pt-6 text-xs text-black/50 md:flex-row">
             <p>© 2026 Marvedge Inc. All rights reserved.</p>
             <p className="text-center font-mono text-[11px] md:text-right">
-              Media files are processed locally in your browser memory and never uploaded to any
-              server.
+              Free tools process media in your browser. AI tools and the Link Shortener use our
+              servers.
             </p>
           </div>
         </div>

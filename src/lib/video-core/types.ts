@@ -89,6 +89,8 @@ export interface MemoryBudgetOptions {
   thresholdMegabytes?: number;
   /** Optional source file size on disk in bytes for comprehensive pre-flight verification */
   fileSizeBytes?: number;
+  /** Whether encoded output chunks are streamed incrementally to disk-backed storage (e.g. OPFS) */
+  streamingToDisk?: boolean;
 }
 
 /**
@@ -146,6 +148,8 @@ export type WorkerInMessage =
         height: number;
         colors: number;
         totalFrames: number;
+        /** When true, worker emits per-frame CHUNK buffers and resets its internal stream */
+        streaming?: boolean;
       };
     }
   | {
@@ -177,11 +181,19 @@ export type WorkerOutMessage =
       totalFrames: number;
     }
   | {
+      type: "CHUNK";
+      /** Encoded incremental GIF bytes (transferred zero-copy from worker) */
+      chunkBuffer: ArrayBuffer;
+      frameIndex: number;
+      totalFrames: number;
+    }
+  | {
       type: "SUCCESS";
-      /** Encoded GIF binary buffer */
+      /** Encoded GIF binary buffer (empty when streamed incrementally via CHUNK) */
       gifBuffer: ArrayBuffer;
       totalFrames: number;
       byteLength: number;
+      streamed?: boolean;
     }
   | {
       type: "ERROR";
@@ -208,6 +220,8 @@ export interface VideoProcessResult {
   filename: string;
   /** Output file size in bytes */
   sizeBytes: number;
+  /** Storage backend used for output assembly */
+  storageMode?: "opfs" | "fsa" | "memory";
 }
 
 /**

@@ -6,7 +6,7 @@ describe("ratelimit.server: rateLimit & LIMITS", () => {
     expect(LIMITS.createHour).toEqual({ windowSeconds: 3600, limit: 10 });
     expect(LIMITS.createMinute).toEqual({ windowSeconds: 60, limit: 5 });
     expect(LIMITS.resolve).toEqual({ windowSeconds: 60, limit: 120 });
-    expect(LIMITS.password).toEqual({ windowSeconds: 900, limit: 5 });
+    expect(LIMITS.password).toEqual({ windowSeconds: 900, limit: 3 });
     expect(LIMITS.report).toEqual({ windowSeconds: 3600, limit: 5 });
     expect(LIMITS.reportSession).toEqual({ windowSeconds: 3600, limit: 2 });
     expect(LIMITS.creatorManage).toEqual({ windowSeconds: 60, limit: 60 });

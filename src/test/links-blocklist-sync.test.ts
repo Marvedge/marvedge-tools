@@ -13,7 +13,14 @@ function createSyncMockDb(initialEntries: any[] = []) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const entries = new Map<string, any>();
   for (const e of initialEntries) {
-    entries.set(`${e.entry_type}:${e.value_normalized}:${e.source}`, { ...e });
+    const entryType = e.entryType ?? e.entry_type;
+    const valueNormalized = e.valueNormalized ?? e.value_normalized;
+    entries.set(`${entryType}:${valueNormalized}:${e.source}`, {
+      ...e,
+      entryType,
+      valueNormalized,
+      valueHash: e.valueHash ?? e.value_hash,
+    });
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const syncRuns: any[] = [];
@@ -22,92 +29,101 @@ function createSyncMockDb(initialEntries: any[] = []) {
   const db = {
     _entries: entries,
     _syncRuns: syncRuns,
-    from: (table: string) => {
-      if (table === "blocklist_sync_runs") {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const state: any = {};
-        const query = {
-          select: () => query,
-          eq: (col: string, val: string) => {
-            state[col] = val;
-            return query;
-          },
-          in: () => query,
-          order: () => query,
-          limit: () => query,
-          maybeSingle: async () => {
-            const match = [...syncRuns]
-              .reverse()
-              .find(
-                (r) =>
-                  r.source === state.source &&
-                  (r.status === "success" || r.status === "not_modified"),
-              );
-            return { data: match ?? null, error: null };
-          },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          insert: (row: any) => {
-            runSeq += 1;
-            const created = { id: `run-${runSeq}`, ...row };
-            syncRuns.push(created);
-            return {
-              select: () => ({
-                single: async () => ({ data: created, error: null }),
-              }),
-            };
-          },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          update: (patch: any) => ({
-            eq: async (_col: string, id: string) => {
-              const target = syncRuns.find((r) => r.id === id);
-              if (target) Object.assign(target, patch);
-              return { error: null };
-            },
-          }),
-        };
-        return query;
+    blocklistSyncRun: {
+      findFirst: async ({
+        where,
+      }: {
+        where: { source?: string; status?: { in?: string[] } };
+      }) => {
+        const match = [...syncRuns]
+          .reverse()
+          .find(
+            (r) =>
+              r.source === where.source &&
+              (where.status?.in ? where.status.in.includes(r.status) : true),
+          );
+        return match ?? null;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      create: async ({ data }: { data: any }) => {
+        runSeq += 1;
+        const created = { id: `run-${runSeq}`, ...data };
+        syncRuns.push(created);
+        return created;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+        const target = syncRuns.find((r) => r.id === where.id);
+        if (target) Object.assign(target, data);
+        return target ?? null;
+      },
+    },
+    blocklistEntry: {
+      findMany: async ({
+        where,
+        skip = 0,
+        take = 1000,
+      }: {
+        where: { source?: string; active?: boolean };
+        skip?: number;
+        take?: number;
+      }) =>
+        Array.from(entries.values())
+          .filter(
+            (e) =>
+              (where.source === undefined || e.source === where.source) &&
+              (where.active === undefined || e.active === where.active),
+          )
+          .slice(skip, skip + take),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      updateMany: async ({ where, data }: { where: { id?: { in?: string[] } }; data: any }) => {
+        const ids = where.id?.in ?? [];
+        let count = 0;
+        for (const e of entries.values()) {
+          if (ids.includes(e.id)) {
+            Object.assign(e, data);
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    },
+    $executeRaw: async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+      const [
+        entryTypes = [],
+        valuesNormalized = [],
+        valueHashes = [],
+        sources = [],
+        categories = [],
+        severities = [],
+        actives = [],
+      ] = values as [
+        string[],
+        string[],
+        string[],
+        string[],
+        string[],
+        string[],
+        boolean[],
+      ];
+      for (let i = 0; i < entryTypes.length; i++) {
+        const entryType = entryTypes[i]!;
+        const valueNormalized = valuesNormalized[i]!;
+        const source = sources[i]!;
+        const k = `${entryType}:${valueNormalized}:${source}`;
+        const existing = entries.get(k);
+        entries.set(k, {
+          id: existing?.id ?? `ent-${entries.size + 1}`,
+          entryType,
+          valueNormalized,
+          valueHash: valueHashes[i],
+          source,
+          category: categories[i],
+          severity: severities[i],
+          active: actives[i],
+        });
       }
-
-      if (table === "blocklist_entries") {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const filters: Record<string, any> = {};
-        const query = {
-          select: () => query,
-          eq: (col: string, val: unknown) => {
-            filters[col] = val;
-            return query;
-          },
-          then: (resolve: (val: unknown) => void) => {
-            const list = Array.from(entries.values()).filter(
-              (e) =>
-                (filters.source === undefined || e.source === filters.source) &&
-                (filters.active === undefined || e.active === filters.active),
-            );
-            resolve({ data: list, error: null });
-          },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          upsert: async (rows: any[]) => {
-            for (const row of rows) {
-              const k = `${row.entry_type}:${row.value_normalized}:${row.source}`;
-              const existing = entries.get(k);
-              entries.set(k, { id: existing?.id ?? `ent-${entries.size + 1}`, ...row });
-            }
-            return { error: null };
-          },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          update: (patch: any) => ({
-            in: async (_col: string, ids: string[]) => {
-              for (const e of entries.values()) {
-                if (ids.includes(e.id)) Object.assign(e, patch);
-              }
-              return { error: null };
-            },
-          }),
-        };
-        return query;
-      }
-
-      throw new Error(`Unexpected table: ${table}`);
+      return entryTypes.length;
     },
   };
 

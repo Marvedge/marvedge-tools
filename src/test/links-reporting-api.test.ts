@@ -5,72 +5,58 @@ import { GET as reportGet } from "../../app/api/links/report/route";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function createReportMockDb(initialLinks: Record<string, any> = {}) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const shortLinks = new Map<string, any>(Object.entries(initialLinks));
+  const shortLinks = new Map<string, any>(
+    Object.entries(initialLinks).map(([k, v]) => [
+      k,
+      {
+        ...v,
+        reportCount: v.reportCount ?? v.report_count ?? 0,
+      },
+    ]),
+  );
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const abuseReports: any[] = [];
 
   return {
     _shortLinks: shortLinks,
     _abuseReports: abuseReports,
-    from: (table: string) => {
-      if (table === "short_links") {
-        let codeFilter = "";
-        const query = {
-          select: () => query,
-          eq: (_col: string, val: string) => {
-            codeFilter = val;
-            return query;
-          },
-          maybeSingle: async () => ({
-            data: shortLinks.has(codeFilter) ? { ...shortLinks.get(codeFilter) } : null,
-            error: null,
-          }),
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          update: (patch: any) => ({
-            eq: async (_col: string, val: string) => {
-              if (shortLinks.has(val)) {
-                shortLinks.set(val, { ...shortLinks.get(val), ...patch });
-              }
-              return { error: null };
-            },
-          }),
-        };
-        return query;
-      }
-
-      if (table === "abuse_reports") {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const filters: Record<string, any> = {};
-        const query = {
-          select: () => query,
-          eq: (col: string, val: unknown) => {
-            filters[col] = val;
-            return query;
-          },
-          then: (resolve: (val: unknown) => void) => {
-            const list = abuseReports.filter(
-              (r) =>
-                (filters.link_id === undefined || r.link_id === filters.link_id) &&
-                (filters.status === undefined || r.status === filters.status),
-            );
-            resolve({ data: list, error: null });
-          },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          insert: async (row: any) => {
-            const dup = abuseReports.some(
-              (r) => r.link_id === row.link_id && r.reporter_ip_hash === row.reporter_ip_hash,
-            );
-            if (dup) {
-              return { error: { code: "23505", message: "unique_violation" } };
-            }
-            abuseReports.push({ id: `rep-${abuseReports.length + 1}`, ...row });
-            return { error: null };
-          },
-        };
-        return query;
-      }
-
-      throw new Error(`Unexpected table: ${table}`);
+    shortLink: {
+      findUnique: async ({ where }: { where: { code: string } }) =>
+        shortLinks.has(where.code) ? { ...shortLinks.get(where.code) } : null,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      update: async ({ where, data }: { where: { code: string }; data: any }) => {
+        if (shortLinks.has(where.code)) {
+          shortLinks.set(where.code, { ...shortLinks.get(where.code), ...data });
+        }
+        return shortLinks.get(where.code);
+      },
+    },
+    abuseReport: {
+      findMany: async ({
+        where,
+      }: {
+        where: { linkId?: string; status?: string };
+      }) =>
+        abuseReports.filter(
+          (r) =>
+            (where.linkId === undefined || r.linkId === where.linkId) &&
+            (where.status === undefined || r.status === where.status),
+        ),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      create: async ({ data }: { data: any }) => {
+        const dup = abuseReports.some(
+          (r) => r.linkId === data.linkId && r.reporterIpHash === data.reporterIpHash,
+        );
+        if (dup) {
+          throw Object.assign(new Error("unique_violation"), { code: "P2002" });
+        }
+        const created = { id: `rep-${abuseReports.length + 1}`, ...data };
+        abuseReports.push(created);
+        return created;
+      },
+    },
+    auditLog: {
+      create: async () => ({}),
     },
   };
 }

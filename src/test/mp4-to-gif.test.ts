@@ -388,4 +388,16 @@ describe("MP4 to GIF Tool — Business Logic & Validation Checks", () => {
       ).rejects.toThrow("Encoding aborted by user");
     });
   });
+
+  describe("computeDefaultEndSeconds — End (s) default & max calculation", () => {
+    it("returns Math.max(0, Math.floor(duration) - 1) for 60s, 120s, 40s, 10s, and sub-second videos", async () => {
+      const { computeDefaultEndSeconds } = await import("@/components/tools/Mp4ToGif");
+      expect(computeDefaultEndSeconds(60)).toBe(59);
+      expect(computeDefaultEndSeconds(120)).toBe(119);
+      expect(computeDefaultEndSeconds(40)).toBe(39);
+      expect(computeDefaultEndSeconds(10)).toBe(9);
+      expect(computeDefaultEndSeconds(0.6)).toBe(0);
+      expect(computeDefaultEndSeconds(0)).toBe(0);
+    });
+  });
 });

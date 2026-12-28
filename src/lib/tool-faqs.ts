@@ -136,15 +136,15 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
   "video-compressor": [
     {
       q: "How does in-browser video compression work without servers?",
-      a: "The tool uses your browser's hardware-accelerated MediaRecorder and HTML5 Canvas pipeline. It re-encodes the video frames locally to lower bitrates or target resolutions without downloading heavy external libraries or uploading files to a server.",
+      a: "The tool uses your browser's built-in WebCodecs video encoder. It re-encodes the video locally to a smaller target size and resolution without downloading heavy external libraries or uploading files to a server. Older browsers without WebCodecs video encoding fall back to real-time recording.",
     },
     {
       q: "What is target-size guidance?",
-      a: "Target-size guidance calculates the exact video bitrate needed to land under strict platform upload caps (such as Discord's 8MB limit or Slack's 25MB ceiling) based on the duration of your video.",
+      a: "You pick a target (75%, 50% or 25% of the original, or 25 MB or 50 MB). The tool works out the video bitrate from your clip's duration, encodes, measures the result and re-encodes up to 4 times until the file lands between 90% and 100% of the target.",
     },
     {
       q: "Will compressing a video make it look blurry or washed out?",
-      a: "Not when configured properly. Our engine uses two-pass rate control logic to allocate higher bitrates to complex scenes and lower bitrates to static frames, keeping UI text crisp while slashing file weight.",
+      a: "Not when configured sensibly. If the target is too small for the chosen resolution, the tool lowers the resolution instead of starving every frame, which keeps UI text crisp. For very small targets, pick 720p or 480p yourself.",
     },
     {
       q: "Can I downscale video resolution (e.g., 4K or 1080p to 720p)?",
@@ -152,11 +152,11 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Does compressing video alter or desync the audio track?",
-      a: "No. The audio stream is either passed through directly or re-encoded with high-efficiency AAC at 128kbps, maintaining sample-level synchronization with the video stream.",
+      a: "No. The audio track is re-encoded alongside the video (Opus in WebM, AAC in MP4) and stays in sync. Part of the target size is set aside for audio.",
     },
     {
       q: "Which video containers are supported?",
-      a: "You can compress standard MP4, WebM, and MOV containers. Output is delivered in universally compatible MP4 (H.264) format.",
+      a: "You can compress standard MP4, WebM, and MOV files up to 100 MB. Output is WebM (VP9) by default, or MP4 (H.264) when your browser can encode it.",
     },
     {
       q: "Why does compressing large videos take several seconds?",
@@ -480,43 +480,43 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
   "video-summarizer": [
     {
       q: "How does the AI Video and Media Summarizer work?",
-      a: "Our neural model analyzes video and media audio, transcripts, or spoken dialogue, isolates primary thesis arguments, filters out conversational filler, and formats key takeaways into structured, scannable bullet points.",
+      a: "Paste a video transcript, import a .txt/.srt/.vtt/.md file, or upload an audio/video recording (up to 24 MiB direct, or up to 250 MiB with optional in-browser 16 kHz mono WAV extraction). The server AI gateway extracts a two-sentence TL;DR, 5–8 key points, grounded chapters when timestamps exist, and action items when present.",
     },
     {
       q: "Can I paste a transcript from YouTube, Zoom, or Google Meet?",
-      a: "Yes. You can paste raw transcripts with or without timestamps from YouTube, Loom, Zoom cloud recordings, Otter.ai, or Microsoft Teams.",
+      a: "Yes. You can paste raw transcripts with or without timestamps from YouTube's Show transcript panel, Zoom, Loom, Google Meet, or Microsoft Teams, or import .srt and .vtt subtitle files directly.",
     },
     {
       q: "How does chapter and timestamp generation work?",
-      a: "The AI detects semantic shifts in the subject matter and generates clean timestamped chapters (e.g. `02:15 - Pricing Architecture`) ready to copy directly into YouTube descriptions or meeting notes.",
+      a: "Chapters are strictly anchored to verified timestamps present in your pasted/imported transcript or returned as provider segments (such as OpenAI Whisper verbose_json). When timestamps are absent or a transcription provider returns untimed text, Marvedge omits the Chapters section rather than inventing times.",
     },
     {
       q: "What languages can the summarizer process?",
-      a: "The AI natively processes over 40 languages, including English, Spanish, German, French, Japanese, Mandarin, and Hindi, with automatic language detection.",
+      a: "Multilingual transcripts and audio supported by your configured AI gateway provider (such as OpenAI or Gemini) can be transcribed and summarized in their source language.",
     },
     {
       q: "Does it identify actionable decisions and tasks?",
-      a: "Yes. The summary includes a dedicated 'Action Items & Decisions' section highlighting who committed to what during the session.",
+      a: "Yes. When decisions, owners, or follow-up tasks appear in the transcript (especially in Meeting Action Items mode), the summary includes a dedicated Action Items & Decisions list.",
     },
     {
-      q: "Can I choose between an executive brief and detailed notes?",
-      a: "Yes. Pick Short, Medium, or Detailed summary length, plus a Chapters breakdown whenever timestamps appear in your source transcript.",
+      q: "What output formats and presets are available?",
+      a: "Choose among General Summary, Executive Brief, Lecture Notes, Meeting Action Items, or Clips & Show Notes, plus an optional Separate Speaker attribution toggle.",
     },
     {
-      q: "Is my transcript data used to train public AI models?",
-      a: "No. All API calls use private zero-retention enterprise inference endpoints. Your internal company transcripts are never stored or used for model training.",
+      q: "How is transcript and media privacy handled?",
+      a: "Media validation and optional WAV extraction happen in your browser, while transcription and summarization run server-side through the Marvedge AI Gateway without storing transcript text or audio inside gateway usage logs. Data handling by the upstream model depends on the configured provider (OpenAI, Gemini, or Lovable Gateway).",
     },
     {
       q: "What is the maximum transcript length supported?",
-      a: "The engine easily processes long-form content up to 100,000 tokens (approximately 2.5 hours of continuous spoken conversation) in a single request.",
+      a: "Up to 120,000 characters total. Transcripts up to 36,000 characters summarize in a single pass; transcripts from 36,001 to 120,000 characters are split cleanly on line/sentence boundaries and processed via sequential map-reduce (up to 4 chunks plus 1 consolidation call) with partial-failure retry recovery.",
     },
     {
-      q: "Can I copy the summary directly to Notion or Slack?",
-      a: "Yes. Output is formatted with clean GitHub-flavored Markdown headers, bold highlights, and bullet lists ready for instant copy-pasting.",
+      q: "Can I copy the summary directly to Notion or export Markdown?",
+      a: "Yes. Copy formatted Markdown with one click or download a ready-to-share `video-summary.md` file.",
     },
     {
-      q: "How does this compare to watching the full recording?",
-      a: "Users report saving 80% to 90% of their time by skimming the structured AI takeaways before deciding if a specific video timestamp warrants full playback.",
+      q: "Does this tool accept raw audio or video files directly?",
+      a: "Yes. Switch to the Audio / Video Upload tab to transcribe MP3, WAV, OGG, FLAC, AAC, M4A, MP4, WebM, or MOV recordings (up to 24 MiB direct upload, or up to 250 MiB with browser audio extraction into a <= 24 MiB WAV), edit the transcript if needed, and summarize through the same shared pipeline.",
     },
   ],
 
@@ -699,27 +699,27 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Can I add brief notes to guide the AI?",
-      a: "Yes. Adding quick 3-word notes (e.g. 'Click export button' or 'Select 9:16 ratio') gives the model precise context to craft professional tutorial text.",
+      a: "Yes. Each uploaded screenshot has an optional context note field (up to 200 characters) so you can steer the AI on specific clicks, tabs, or state transitions.",
     },
     {
       q: "What export formats are available for the completed guide?",
-      a: "You can export your completed SOP or user guide as clean GitHub Markdown (ready for Notion, GitHub, or GitBook), formatted HTML, or a clean printable PDF.",
+      a: "You can export both Standard Operating Procedures (SOP) and step-by-step Tutorials as Markdown (copy or download `.md`, including screenshot references and hotspot coordinates/settings), Rich Text (with screenshot references and hotspot details), standalone HTML (`.html`, with embedded screenshots and responsively positioned hotspot annotations), or printable PDF.",
     },
     {
       q: "Can I rearrange the order of screenshot steps?",
-      a: "Yes. Drag and drop the thumbnail cards to reorder workflow steps before generating the final guide.",
+      a: "Yes. Drag and drop the thumbnail cards or use the Left/Right arrow buttons to reorder screenshots before generating your guide; steps follow your exact sequence.",
     },
     {
       q: "Is this suitable for Standard Operating Procedures (SOPs) and employee onboarding?",
-      a: "Yes. Operations, IT, and customer support teams use this tool daily to document internal tools, CRM processes, and product workflows in minutes.",
+      a: "Yes. Operations, IT, and customer support teams use this tool to draft both structured SOP documentation and customer-facing Tutorials in minutes.",
     },
     {
-      q: "Does it highlight or blur sensitive information in the screenshots?",
-      a: "You can use the built-in blur tool to redact sensitive user data, API keys, or private emails prior to generating and sharing the guide.",
+      q: "Are my screenshots stored, and what if they contain private data?",
+      a: "Marvedge does not persistently store your screenshots. Images are resized locally in your browser (max 1280px edge) and sent temporarily for AI analysis, so blur or redact API keys, emails, or PII on your device before uploading.",
     },
     {
       q: "How many screenshots can I include in a single guide?",
-      a: "You can upload between 2 and 20 screenshots per tutorial walkthrough.",
+      a: "You can upload 1 to 10 PNG, JPG, or WebP screenshots per guide.",
     },
     {
       q: "Does it support mobile and tablet screenshots?",
@@ -727,11 +727,11 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Can I customize the heading and introductory overview?",
-      a: "Yes. The generated title, summary overview, prerequisites, and individual step descriptions are fully editable in the browser canvas.",
+      a: "Yes. The guide title, summary overview, optional prerequisites (add, edit, or remove), individual step headings, instructions, optional step tips, interactive hotspot pins/styles, and the verification check are all editable in the browser canvas.",
     },
     {
       q: "How does this compare to traditional manual documentation?",
-      a: "Manual screenshot cropping, typing, and formatting takes 45–60 minutes per workflow. Screenshot-to-Guide reduces that time to under 3 minutes.",
+      a: "Manual screenshot cropping, typing, and formatting often takes 45 to 60 minutes per workflow. Screenshot-to-Guide drafts the ordered steps and annotations in minutes.",
     },
   ],
 
@@ -742,23 +742,23 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "What voice personas and regional accents are available?",
-      a: "Six distinct voices are available: Kore (Firm & clear), Puck (Upbeat), Charon (Informative), Aoede (Breezy), Fenrir (Excitable), and Leda (Youthful), built on Gemini neural speech synthesis.",
+      a: "Six US English voices are available: Clara (Firm & clear, female), Mason (Bright & engaging; human listening QA approved, MODEL_CARD gender unspecified), Graham (Informative, male), Hannah (Warm & natural, female), Grant (Crisp & resonant; human listening QA approved, MODEL_CARD gender unspecified), and Natalie (Articulate & clear; human listening QA approved, MODEL_CARD gender unspecified). Regional accent filters are not included in this English-first MVP.",
     },
     {
-      q: "Can I preview voiceover audio instantly before downloading?",
-      a: "Yes. The integrated HTML5 audio player lets you preview your script with zero latency and test different voice personas with one click.",
+      q: "Can I preview voiceover audio before downloading?",
+      a: "Yes. After clicking Generate voiceover, the server-side gateway returns a 24 kHz 16-bit mono WAV file that loads into the inline HTML5 audio player so you can preview playback at 0.75x, 1x, 1.25x, or 1.5x before downloading.",
     },
     {
       q: "In what audio formats can I download my voiceover?",
-      a: "You can download your generated voiceover as a clean, uncompressed `.wav` audio file ready to import into Premiere, CapCut, DaVinci Resolve, or presentation decks.",
+      a: "You can download your generated voiceover exclusively as an uncompressed 24 kHz, 16-bit mono `.wav` audio file (`voiceover-<voice>.wav`) ready for Premiere, CapCut, DaVinci Resolve, or slide decks. MP3 export is not offered.",
     },
     {
-      q: "Can I adjust speech pacing, speed, and pauses?",
-      a: "Yes. You can guide tone and tempo using the optional Delivery field (for example, 'warmly, steady pace' or 'energetic product intro') and use commas, periods, and ellipses to shape pauses and cadence.",
+      q: "Can I adjust speech pacing, delivery tone, and pauses?",
+      a: "Yes. Choose among four server-applied delivery tone presets (Natural, Energetic, Calm, and Dramatic), use commas, periods, and line breaks for natural pauses, and adjust the client-side Playback speed control (0.75x to 1.5x) for browser preview only without altering synthesis speed.",
     },
     {
       q: "Can I use generated voiceovers for commercial advertising and YouTube monetization?",
-      a: "Yes. All generated audio is 100% royalty-free and cleared for commercial use in product videos, YouTube channels, client demos, and paid ads.",
+      a: "This feature is currently in internal/staging preview pending final legal approval. Individual voice models use Public Domain, CC0, or CC BY 4.0 datasets (Natalie / en_US-kathleen-medium derives from the Hi-Fi Multi-Speaker English TTS Dataset, Reader 92 Cori Samuel, NVIDIA Corporation, OpenSLR 109, Bakhturina et al. Interspeech 2021 arXiv:2104.01497, CC BY 4.0) and are isolated cleanly behind our server gateway.",
     },
     {
       q: "How does the voice engine pronounce technical terms and brand acronyms?",
@@ -766,7 +766,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Is there a script length limit per generation?",
-      a: "You can enter scripts up to 4,000 characters (approximately 4 to 5 minutes of speech) per generation, with a live character counter visible as you type.",
+      a: "The maximum script length is 1,000 characters per generation (scripts over 500 characters are automatically split along word boundaries, with a 500-character code-point-safe fallback for unbroken tokens, and stitched into one continuous 24 kHz WAV within our 25s per-take / 55s total server timeout budget).",
     },
     {
       q: "Can I pair this voiceover with the Marvedge Demo Script Generator?",
@@ -774,7 +774,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Is my script text stored or shared?",
-      a: "No. Your script is sent securely to the speech provider solely to synthesize audio. It is processed ephemerally and never stored or used to train models.",
+      a: "Marvedge does not store your script text or generated WAV audio in its application databases, and synthesis responses are served with Cache-Control: no-store. For abuse prevention, PostgreSQL records only salted IP hash rate-limit counters (bucket key, window timestamp, and request count). Scripts are transmitted over HTTPS to /api/voiceover/generate for transient synthesis on the configured speech worker (the default isolated Piper CPU worker synthesizes audio in memory or short-lived temporary files deleted immediately after synthesis, and Marvedge does not use submitted scripts to train models). Standard hosting-platform ingress logs and any optional external speech provider integrations remain governed by their respective infrastructure and API retention policies.",
     },
   ],
 

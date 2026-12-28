@@ -128,6 +128,63 @@ describe("admin-auth: requireAdminAuth", () => {
       expect(res.ipHash).toBeDefined();
     }
   });
+  it("uses trusted Vercel production IP for admin_failed rate limiting and blocks spoofed x-nf-client-connection-ip rotation", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("IP_HASH_SALT", "test_ip_hash_salt_32_characters_long_min");
+
+    try {
+      const counts = new Map<string, number>();
+      const fakeRl = async (key: string, _win: number, limit: number) => {
+        const next = (counts.get(key) ?? 0) + 1;
+        counts.set(key, next);
+        return {
+          allowed: next <= limit,
+          remaining: Math.max(0, limit - next),
+          retryAfter: next <= limit ? 0 : 900,
+        };
+      };
+
+      for (let i = 1; i <= 10; i++) {
+        const req = new Request("https://tools.marvedge.com/api/admin/links/reports", {
+          headers: {
+            "x-admin-api-key": "wrong-key",
+            "x-vercel-forwarded-for": "198.51.100.90",
+            "x-nf-client-connection-ip": `203.0.113.${i}`,
+          },
+        });
+        const res = await requireAdminAuth(req, {
+          adminApiKey: TEST_KEY,
+          rateLimitFn: fakeRl,
+        });
+        expect(res.ok).toBe(false);
+        if (!res.ok) expect(res.response.status).toBe(401);
+      }
+
+      // 11th failed attempt even with a new rotated x-nf-client-connection-ip must be rate-limited (429)
+      const blockedReq = new Request("https://tools.marvedge.com/api/admin/links/reports", {
+        headers: {
+          "x-admin-api-key": "wrong-key",
+          "x-vercel-forwarded-for": "198.51.100.90",
+          "x-nf-client-connection-ip": "203.0.113.99",
+        },
+      });
+      const blockedRes = await requireAdminAuth(blockedReq, {
+        adminApiKey: TEST_KEY,
+        rateLimitFn: fakeRl,
+      });
+      expect(blockedRes.ok).toBe(false);
+      if (!blockedRes.ok) {
+        expect(blockedRes.response.status).toBe(429);
+      }
+
+      // Only one single hashed key should have been incremented under admin_failed:*
+      expect(counts.size).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("admin service: reports moderation", () => {
@@ -135,48 +192,42 @@ describe("admin service: reports moderation", () => {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const createMockDb = (initialReports: any[] = []) => {
-    const reports = [...initialReports];
+    const reports = initialReports.map((r) => ({
+      ...r,
+      linkId: r.linkId ?? r.code,
+      reporterIpHash: r.reporterIpHash ?? r.reporterHash ?? r.reporter_hash ?? "hash",
+      createdAt: r.createdAt ?? r.created_at ?? new Date().toISOString(),
+    }));
     const db = {
       _reports: reports,
-      from: (table: string) => {
-        if (table === "link_reports") {
-          let statusFilter: string | null = null;
-          let rangeStart = 0;
-          let rangeEnd = 100;
-          let updatePatch: Record<string, unknown> | null = null;
-
-          const query = {
-            select: () => query,
-            order: () => query,
-            range: (from: number, to: number) => {
-              rangeStart = from;
-              rangeEnd = to;
-              return query;
-            },
-            eq: (col: string, val: string) => {
-              if (col === "status") statusFilter = val;
-              if (col === "id" && updatePatch) {
-                const item = reports.find((r) => r.id === val);
-                if (item) Object.assign(item, updatePatch);
-              }
-              return query;
-            },
-            update: (patch: Record<string, unknown>) => {
-              updatePatch = patch;
-              return query;
-            },
-            then: (resolve: (res: { data: unknown[]; count: number; error: null }) => void) => {
-              let filtered = reports;
-              if (statusFilter) {
-                filtered = filtered.filter((r) => r.status === statusFilter);
-              }
-              const slice = filtered.slice(rangeStart, rangeEnd + 1);
-              resolve({ data: slice, count: filtered.length, error: null });
-            },
-          };
-          return query;
-        }
-        throw new Error(`Unexpected table ${table}`);
+      abuseReport: {
+        findMany: async ({
+          where,
+          skip = 0,
+          take = 100,
+        }: {
+          where?: { status?: string };
+          skip?: number;
+          take?: number;
+        }) => {
+          let filtered = reports;
+          if (where?.status) {
+            filtered = filtered.filter((r) => r.status === where.status);
+          }
+          return filtered.slice(skip, skip + take);
+        },
+        count: async ({ where }: { where?: { status?: string } }) => {
+          if (where?.status) {
+            return reports.filter((r) => r.status === where.status).length;
+          }
+          return reports.length;
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        update: async ({ where, data }: { where: { id: string }; data: any }) => {
+          const item = reports.find((r) => r.id === where.id);
+          if (item) Object.assign(item, data);
+          return item ?? null;
+        },
       },
     };
     return db;
@@ -295,7 +346,15 @@ describe("admin service: link status moderation & restore", () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const createMockDb = (linksMap: Record<string, any> = {}) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const links = new Map<string, any>(Object.entries(linksMap));
+    const links = new Map<string, any>(
+      Object.entries(linksMap).map(([k, v]) => [
+        k,
+        {
+          ...v,
+          targetHost: v.targetHost ?? v.target_host ?? null,
+        },
+      ]),
+    );
     const blockedDomains: string[] = [];
     const restoredCodes: string[] = [];
 
@@ -303,58 +362,36 @@ describe("admin service: link status moderation & restore", () => {
       _links: links,
       _blockedDomains: blockedDomains,
       _restoredCodes: restoredCodes,
-      from: (table: string) => {
-        if (table === "short_links") {
-          let filterCode: string | null = null;
-          const query = {
-            select: () => query,
-            eq: (_col: string, val: string) => {
-              filterCode = val;
-              return query;
-            },
-            maybeSingle: async () => {
-              if (!filterCode || !links.has(filterCode)) return { data: null, error: null };
-              return { data: { ...links.get(filterCode) }, error: null };
-            },
-            update: (patch: Record<string, unknown>) => ({
-              eq: async (_col: string, val: string) => {
-                if (links.has(val)) {
-                  links.set(val, { ...links.get(val), ...patch });
-                }
-                return { error: null };
-              },
-            }),
-          };
-          return query;
-        }
-        if (table === "blocked_domains") {
-          return {
-            insert: async (row: { domain: string; source: string }) => {
-              blockedDomains.push(row.domain);
-              return { error: null };
-            },
-          };
-        }
-        if (table === "link_reports") {
-          return {
-            update: () => ({
-              eq: () => ({
-                eq: async () => ({ error: null }),
-              }),
-            }),
-          };
-        }
-        throw new Error(`Unexpected table ${table}`);
-      },
-      rpc: async (fn: string, args: { p_code: string }) => {
-        if (fn === "admin_restore_link") {
-          restoredCodes.push(args.p_code);
-          if (links.has(args.p_code)) {
-            links.set(args.p_code, { ...links.get(args.p_code), status: "active" });
+      shortLink: {
+        findUnique: async ({ where }: { where: { code: string } }) =>
+          links.has(where.code) ? { ...links.get(where.code) } : null,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        update: async ({ where, data }: { where: { code: string }; data: any }) => {
+          if (links.has(where.code)) {
+            links.set(where.code, { ...links.get(where.code), ...data });
           }
-          return { data: null, error: null };
+          return links.get(where.code);
+        },
+      },
+      blockedDomain: {
+        create: async ({ data }: { data: { domain: string; source: string } }) => {
+          blockedDomains.push(data.domain);
+          return data;
+        },
+      },
+      abuseReport: {
+        updateMany: async () => ({ count: 0 }),
+      },
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join(" ");
+        if (sql.includes("admin_restore_link")) {
+          const code = String(values[0]);
+          restoredCodes.push(code);
+          if (links.has(code)) {
+            links.set(code, { ...links.get(code), status: "active" });
+          }
         }
-        return { data: null, error: null };
+        return 1;
       },
     };
     return db;
@@ -471,35 +508,30 @@ describe("admin service: blocked domains management", () => {
   const TEST_KEY = "valid-admin-secret-key";
 
   const createMockDb = (initialDomains: { domain: string; source: string }[] = []) => {
-    const domains = [...initialDomains];
+    const domains = initialDomains.map((d) => ({
+      ...d,
+      addedAt: new Date().toISOString(),
+    }));
     const db = {
       _domains: domains,
-      from: (table: string) => {
-        if (table === "blocked_domains") {
-          const query = {
-            select: () => query,
-            order: () => query,
-            insert: async (row: { domain: string; source: string }) => {
-              if (domains.some((d) => d.domain === row.domain)) {
-                return { error: { code: "23505" } };
-              }
-              domains.push(row);
-              return { error: null };
-            },
-            delete: () => ({
-              eq: async (_col: string, val: string) => {
-                const idx = domains.findIndex((d) => d.domain === val);
-                if (idx !== -1) domains.splice(idx, 1);
-                return { error: null };
-              },
-            }),
-            then: (resolve: (res: { data: unknown[]; error: null }) => void) => {
-              resolve({ data: domains, error: null });
-            },
-          };
-          return query;
-        }
-        throw new Error(`Unexpected table ${table}`);
+      blockedDomain: {
+        create: async ({ data }: { data: { domain: string; source: string } }) => {
+          if (domains.some((d) => d.domain === data.domain)) {
+            throw Object.assign(new Error("unique violation"), { code: "P2002" });
+          }
+          const row = { ...data, addedAt: new Date().toISOString() };
+          domains.push(row);
+          return row;
+        },
+        deleteMany: async ({ where }: { where: { domain: string } }) => {
+          const idx = domains.findIndex((d) => d.domain === where.domain);
+          if (idx !== -1) {
+            domains.splice(idx, 1);
+            return { count: 1 };
+          }
+          return { count: 0 };
+        },
+        findMany: async () => domains,
       },
     };
     return db;
@@ -594,5 +626,43 @@ describe("admin routes: server handlers wiring", () => {
     expect(getRes.status).toBe(500); // Unset env key
     expect(postRes.status).toBe(500); // Unset env key
     expect(deleteRes.status).toBe(500); // Unset env key
+  });
+
+  it("returns JSON 500 server_misconfigured when IP_HASH_SALT is missing in production (B0028)", async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSalt = process.env.IP_HASH_SALT;
+    const prevKey = process.env.ADMIN_API_KEY;
+    const prevVercel = process.env.VERCEL;
+    const envMut = process.env as Record<string, string | undefined>;
+    envMut.NODE_ENV = "production";
+    envMut.VERCEL = "1";
+    delete envMut.IP_HASH_SALT;
+    delete envMut.ADMIN_API_KEY;
+
+    try {
+      const reqNoKey = new Request("http://localhost/api/admin/links/reports", {
+        headers: { "x-vercel-forwarded-for": "203.0.113.42" },
+      });
+      const resNoKey = await getReports(reqNoKey);
+      expect(resNoKey.status).toBe(500);
+      expect(resNoKey.headers.get("content-type")).toContain("application/json");
+      const bodyNoKey = (await resNoKey.json()) as { error?: { code?: string } };
+      expect(bodyNoKey.error?.code).toBe("server_misconfigured");
+
+      envMut.ADMIN_API_KEY = "some-configured-key";
+      const resMissingSalt = await getReports(reqNoKey);
+      expect(resMissingSalt.status).toBe(500);
+      expect(resMissingSalt.headers.get("content-type")).toContain("application/json");
+      const bodyMissingSalt = (await resMissingSalt.json()) as { error?: { code?: string } };
+      expect(bodyMissingSalt.error?.code).toBe("server_misconfigured");
+    } finally {
+      envMut.NODE_ENV = prevNodeEnv;
+      if (prevSalt !== undefined) envMut.IP_HASH_SALT = prevSalt;
+      else delete envMut.IP_HASH_SALT;
+      if (prevKey !== undefined) envMut.ADMIN_API_KEY = prevKey;
+      else delete envMut.ADMIN_API_KEY;
+      if (prevVercel !== undefined) envMut.VERCEL = prevVercel;
+      else delete envMut.VERCEL;
+    }
   });
 });

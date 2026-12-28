@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 
 import {
   CalendarClock,
@@ -18,6 +19,7 @@ import { formatSafeCreateError } from "./link-shortener/links-ui-helpers";
 import { useCreatorLinks } from "./link-shortener/useCreatorLinks";
 import { CreatorTokenNotice } from "./link-shortener/CreatorTokenNotice";
 import { CreatorLinkManager } from "./link-shortener/CreatorLinkManager";
+import { MIN_LINK_PASSWORD_LENGTH, PasswordInput, PasswordStrengthBar } from "./link-shortener/PasswordStrengthBar";
 
 const EXPIRY = [
   { label: "1 hour", h: 1 },
@@ -56,18 +58,25 @@ export function LinkShortener() {
   const { links, addLink, removeLink, updateStoredLink } = useCreatorLinks();
 
   useEffect(() => {
-    if (!out || !on.qr) {
-      setQr("");
-      return;
-    }
+    if (!out || !on.qr) return;
+    let cancelled = false;
     QRCode.toDataURL(out.link, {
       width: 320,
       margin: 1,
       color: { dark: "#000000", light: "#FFFFFF" },
     })
-      .then(setQr)
-      .catch(() => setQr(""));
+      .then((dataUrl) => {
+        if (!cancelled) setQr(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setQr("");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [out, on.qr]);
+
+  const displayedQr = out && on.qr ? qr : "";
 
   const paste = async () => {
     try {
@@ -93,6 +102,9 @@ export function LinkShortener() {
       }
     }
     const password = on.password && pw ? pw : undefined;
+    if (on.password && password && password.length < MIN_LINK_PASSWORD_LENGTH) {
+      return setErr(`Password must be at least ${MIN_LINK_PASSWORD_LENGTH} characters.`);
+    }
     setBusy(true);
     try {
       const r = await createShortLink({
@@ -131,12 +143,12 @@ export function LinkShortener() {
 
   return (
     <Panel>
-      <div className="flex flex-col gap-3 md:flex-row">
-        <div className="flex flex-1 items-center gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-2 pl-4 transition-colors focus-within:border-[#000000] focus-within:bg-[#FFFFFF] focus-within:ring-2 focus-within:ring-[#7895B2]/40">
+      <div className="flex min-w-0 flex-col gap-3 md:flex-row">
+        <div className="flex w-full min-w-0 flex-1 items-center gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-1.5 pl-3 transition-colors focus-within:border-[#000000] focus-within:bg-[#FFFFFF] focus-within:ring-2 focus-within:ring-[#7895B2]/40 sm:p-2 sm:pl-4">
           <input
             type="url"
             aria-label="Destination URL"
-            className="min-w-0 flex-1 bg-transparent py-2 text-sm text-[#000000] placeholder:text-[#4A4740]/60 focus:outline-none"
+            className="w-full min-w-0 flex-1 bg-transparent py-2 text-sm text-[#000000] placeholder:text-[#4A4740]/60 focus:outline-none"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && url && go()}
@@ -155,7 +167,7 @@ export function LinkShortener() {
           type="button"
           onClick={go}
           disabled={!url || busy}
-          className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#000000] px-7 py-3.5 text-sm font-semibold text-[#FFFFFF] shadow-sm transition-[background-color,transform] duration-150 hover:bg-[#1A1A1A] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
+          className="inline-flex w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#000000] px-5 py-3.5 text-sm font-semibold text-[#FFFFFF] shadow-sm transition-[background-color,transform] duration-150 hover:bg-[#1A1A1A] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 sm:px-7 md:w-auto"
         >
           {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
           {busy ? "Shortening…" : "Shorten Now"}
@@ -164,24 +176,24 @@ export function LinkShortener() {
 
       <p className="text-xs text-[#4A4740]">
         By shortening a link, you agree to our{" "}
-        <a href="/terms" className="underline hover:text-[#000000]">
+        <Link href="/terms" className="underline hover:text-[#000000]">
           Terms of Service
-        </a>{" "}
+        </Link>{" "}
         and{" "}
-        <a href="/abuse-policy" className="underline hover:text-[#000000]">
+        <Link href="/abuse-policy" className="underline hover:text-[#000000]">
           Abuse Policy
-        </a>
+        </Link>
         .
       </p>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4">
         {OPTS.map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
             aria-pressed={on[id]}
             onClick={() => setOn((s) => ({ ...s, [id]: !s[id] }))}
-            className={`flex cursor-pointer flex-col items-center gap-2.5 rounded-2xl border p-4 text-center text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] sm:p-5 sm:text-sm ${
+            className={`flex cursor-pointer flex-col items-center gap-2.5 rounded-2xl border p-3.5 text-center text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] sm:p-5 sm:text-sm ${
               on[id]
                 ? "border-[#000000] bg-[#E8DFCA]/55 text-[#000000]"
                 : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
@@ -217,13 +229,12 @@ export function LinkShortener() {
           )}
           {on.password && (
             <Field label="Password">
-              <input
-                type="password"
-                className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
+              <PasswordInput
                 value={pw}
-                onChange={(e) => setPw(e.target.value)}
-                placeholder="At least 4 characters"
+                onChange={setPw}
+                className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
               />
+              <PasswordStrengthBar password={pw} />
             </Field>
           )}
           {on.expiry && (
@@ -277,15 +288,15 @@ export function LinkShortener() {
             </div>
             <p className="mt-1.5 text-sm tabular-nums text-[#4A4740]">{out.note}</p>
           </div>
-          {qr && (
+          {displayedQr && (
             <a
-              href={qr}
+              href={displayedQr}
               download="qr-code.png"
               title="Download QR code"
               className="shrink-0 rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-3 text-center transition-colors hover:border-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={qr} alt={`QR code for ${out.link}`} width={112} height={112} className="h-28 w-28 rounded-lg" />
+              <img src={displayedQr} alt={`QR code for ${out.link}`} width={112} height={112} className="h-28 w-28 rounded-lg" />
               <span className="mt-1.5 block text-[11px] font-semibold text-[#4A4740]">
                 Download PNG
               </span>
@@ -309,18 +320,18 @@ export function LinkShortener() {
         onUpdateStored={updateStoredLink}
       />
 
-      <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[#D6CCB5]/70 pt-4 text-xs text-[#4A4740]">
+      <footer className="mt-6 flex flex-col gap-2 border-t border-[#D6CCB5]/70 pt-4 text-xs text-[#4A4740] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <span>Short links are subject to automated safety and abuse checks.</span>
-        <div className="flex items-center gap-4">
-          <a href="/report" className="underline hover:text-[#000000]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <Link href="/report" className="underline hover:text-[#000000]">
             Report Abuse
-          </a>
-          <a href="/abuse-policy" className="underline hover:text-[#000000]">
+          </Link>
+          <Link href="/abuse-policy" className="underline hover:text-[#000000]">
             Abuse Policy
-          </a>
-          <a href="/terms" className="underline hover:text-[#000000]">
+          </Link>
+          <Link href="/terms" className="underline hover:text-[#000000]">
             Terms
-          </a>
+          </Link>
         </div>
       </footer>
     </Panel>

@@ -38,6 +38,9 @@ export {
   DEFAULT_THRESHOLD_MB,
   ORIGINAL_SPEC_THRESHOLD_MB,
   MOBILE_SAFE_THRESHOLD_MB,
+  HARD_MEMORY_CEILING_MB,
+  getAdaptiveMemoryBudget,
+  computeAdaptiveBatchSize,
   MAX_DESKTOP_INPUT_FILE_SIZE_BYTES,
   MAX_MOBILE_INPUT_FILE_SIZE_BYTES,
   LARGE_INPUT_FILE_WARNING_BYTES,
@@ -48,12 +51,21 @@ export {
 } from "./memory-guard";
 
 export {
-  encodeVideoToGif,
   seekVideo,
   createVideoWorker,
   SEEK_TIMEOUT_MS,
+  encodeVideoToGif,
   type EncodeGifParams,
 } from "./controller";
+export {
+  createOutputStorage,
+  isOpfsSupported,
+  isFileSystemAccessSupported,
+  hasStorageQuotaHeadroom,
+  type OutputStorageWriter,
+  type OutputStorageMode,
+  type OutputStorageOptions,
+} from "./output-storage";
 
 export {
   VIDEO_CONFIG,

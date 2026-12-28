@@ -137,7 +137,6 @@ export function normalizeAndValidateUrl(
   }
 
   // 2. Reject control codes, whitespace, null bytes, and backslashes (URL parser confusion)
-  // eslint-disable-next-line no-control-regex
   if (/[\x00-\x20\x7F\\]/.test(input)) {
     return {
       allowed: false,

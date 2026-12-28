@@ -69,6 +69,17 @@ describe("T-00009 Smoke Test — All 19 Tools Mount & Core Action", () => {
       const h1 = container.querySelector("h1");
       expect(h1?.textContent).toContain(tool.name);
 
+      // Verify accurate privacy badge per execution model (B0021)
+      if (tool.category === "AI tool") {
+        expect(container.textContent).toContain("Processed via server AI gateway");
+        expect(container.textContent).not.toContain("In-browser · No server upload");
+      } else if (tool.slug === "link-shortener") {
+        expect(container.textContent).toContain("Server-stored short links");
+        expect(container.textContent).not.toContain("In-browser · No server upload");
+      } else {
+        expect(container.textContent).toContain("In-browser · No server upload");
+      }
+
       // Verify related tool links exist
       const relatedLinks = Array.from(container.querySelectorAll("a")).filter((a) =>
         tool.related.some((rel) => a.getAttribute("href") === `/${rel}`),

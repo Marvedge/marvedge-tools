@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   decideRedirect,
   validatePostOrigin,
@@ -169,60 +169,63 @@ describe("redirect-decision: validatePostOrigin (Amendment A5)", () => {
     const req = new Request("https://marvedge.com/go/abc");
     expect(validatePostOrigin(req)).toBe(false);
   });
+
+  it("handles Origin: null safely using Sec-Fetch-Site: same-origin", () => {
+    const reqSame = new Request("http://localhost:3000/go/abc", {
+      headers: { origin: "null", "sec-fetch-site": "same-origin" },
+    });
+    expect(validatePostOrigin(reqSame)).toBe(true);
+
+    const reqCross = new Request("http://localhost:3000/go/abc", {
+      headers: { origin: "null", "sec-fetch-site": "cross-site" },
+    });
+    expect(validatePostOrigin(reqCross)).toBe(false);
+  });
 });
 
 describe("handleGoPostService (Native POST handler on /go/:code)", () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const createMockDb = (initialLinks: Record<string, any> = {}) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const links = new Map<string, any>(Object.entries(initialLinks));
+    const links = new Map<string, any>(
+      Object.entries(initialLinks).map(([k, v]) => [
+        k,
+        {
+          ...v,
+          targetHost: v.targetHost ?? v.target_host ?? null,
+          expiresAt: v.expiresAt ?? v.expires_at ?? null,
+          passwordHash: v.passwordHash ?? v.password_hash ?? null,
+          creatorTokenHash: v.creatorTokenHash ?? v.creator_token_hash ?? null,
+        },
+      ]),
+    );
     const clicks: string[] = [];
 
     const db = {
       clicks,
-      from: (table: string) => {
-        if (table === "short_links") {
-          let filterCode: string | null = null;
-          const query = {
-            select: () => query,
-            eq: (_col: string, val: string) => {
-              filterCode = val;
-              return query;
-            },
-            maybeSingle: async () => {
-              if (!filterCode || !links.has(filterCode)) {
-                return { data: null, error: null };
-              }
-              return { data: { ...links.get(filterCode) }, error: null };
-            },
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            update: (patch: any) => ({
-              eq: async (_col: string, val: string) => {
-                if (links.has(val)) {
-                  links.set(val, { ...links.get(val), ...patch });
-                }
-                return { error: null };
-              },
-            }),
-          };
-          return query;
-        }
-        if (table === "blocked_domains") {
-          return {
-            select: () => ({
-              data: [{ domain: "malware.com" }],
-              error: null,
-            }),
-          };
-        }
-        throw new Error(`Unexpected table ${table}`);
+      shortLink: {
+        findUnique: async ({ where }: { where: { code: string } }) =>
+          links.has(where.code) ? { ...links.get(where.code) } : null,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        update: async ({ where, data }: { where: { code: string }; data: any }) => {
+          if (links.has(where.code)) {
+            links.set(where.code, { ...links.get(where.code), ...data });
+          }
+          return links.get(where.code);
+        },
       },
-      rpc: async (fn: string, args: { p_code: string }) => {
-        if (fn === "register_click") {
-          clicks.push(args.p_code);
-          return { data: null, error: null };
+      blockedDomain: {
+        findMany: async () => [{ domain: "malware.com" }],
+      },
+      auditLog: {
+        create: async () => ({}),
+      },
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join(" ");
+        if (sql.includes("register_click")) {
+          clicks.push(String(values[0]));
         }
-        return { data: null, error: null };
+        return 1;
       },
     };
     return db;
@@ -445,18 +448,43 @@ describe("handleGoPostService (Native POST handler on /go/:code)", () => {
     });
     const failingDb = {
       ...db,
-      from: (table: string) => {
-        if (table === "blocked_domains") {
-          return {
-            select: async () => ({ data: null, error: { message: "db_error" } }),
-          };
-        }
-        return db.from(table);
+      blockedDomain: {
+        findMany: async () => {
+          throw new Error("db_error");
+        },
       },
     };
 
     const res = await resolveShortLinkService({ code: "ok-link" }, { db: failingDb });
     expect(res.status).toBe("blocked");
     expect(db.clicks).toHaveLength(0);
+  });
+
+  it("returns branded 503 HTML page on GET /go/[code] when DB/salt throws (B0027)", async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSalt = process.env.IP_HASH_SALT;
+    const envMut = process.env as Record<string, string | undefined>;
+    envMut.NODE_ENV = "production";
+    delete envMut.IP_HASH_SALT;
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const { GET } = await import("../../app/go/[code]/route");
+      const req = new Request("https://marvedge.com/go/abc123zz", {
+        headers: { "x-vercel-forwarded-for": "203.0.113.55" },
+      });
+      const res = await GET(req, { params: Promise.resolve({ code: "abc123zz" }) });
+      expect(res.status).toBe(503);
+      expect(res.headers.get("content-type")).toContain("text/html");
+      expect(res.headers.get("Retry-After")).toBe("60");
+      const html = await res.text();
+      expect(html).toContain("Service Temporarily Unavailable");
+      expect(html).toContain("Marvedge");
+    } finally {
+      errSpy.mockRestore();
+      envMut.NODE_ENV = prevNodeEnv;
+      if (prevSalt !== undefined) envMut.IP_HASH_SALT = prevSalt;
+      else delete envMut.IP_HASH_SALT;
+    }
   });
 });

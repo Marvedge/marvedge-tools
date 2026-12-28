@@ -1,4 +1,4 @@
-import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { getPrismaClient } from "@/lib/db/prisma.server";
 import { recordAuditEvent, verifyCronAuth } from "@/lib/links/audit-log.server";
 
 export interface RateLimitCleanupResult {
@@ -17,7 +17,7 @@ export async function runRateLimitCleanupService(opts?: {
   maxBatches?: number;
   maxRuntimeMs?: number;
 }): Promise<RateLimitCleanupResult> {
-  const db = opts?.db ?? getSupabaseAdmin();
+  const db = opts?.db ?? getPrismaClient();
   const batchSize = opts?.batchSize ?? 1000;
   const retentionHours = opts?.retentionHours ?? 2;
   const maxBatches = opts?.maxBatches ?? 20;
@@ -34,12 +34,13 @@ export async function runRateLimitCleanupService(opts?: {
       break;
     }
 
-    const { data, error } = await db.rpc("cleanup_rate_limits_batch", {
-      p_batch_size: batchSize,
-      p_retention_hours: retentionHours,
-    });
-
-    if (error) {
+    let deleted = 0;
+    try {
+      const rows = (await db.$queryRaw`
+        SELECT public.cleanup_rate_limits_batch(${batchSize}::int, ${retentionHours}::int) AS deleted
+      `) as Array<{ deleted: number | bigint }> | undefined;
+      deleted = Number(rows?.[0]?.deleted ?? 0);
+    } catch {
       await recordAuditEvent(
         {
           actorType: "cron",
@@ -58,7 +59,6 @@ export async function runRateLimitCleanupService(opts?: {
       };
     }
 
-    const deleted = typeof data === "number" ? data : 0;
     batches += 1;
     totalDeleted += deleted;
 

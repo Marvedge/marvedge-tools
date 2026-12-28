@@ -13,6 +13,26 @@ export function generateCspNonce(): string {
   return btoa(binary);
 }
 
+function isTurnstileCspNeeded(): boolean {
+  if (process.env["ENABLE_TURNSTILE_REPORTING"] === "true") {
+    return true;
+  }
+
+  const mode = process.env["AI_BOT_PROTECTION_MODE"]?.trim().toLowerCase();
+  if (mode === "disabled" || mode === "origin_only") {
+    return false;
+  }
+  if (mode === "turnstile") {
+    return true;
+  }
+
+  return Boolean(
+    process.env["TURNSTILE_SECRET_KEY"]?.trim() ||
+      process.env["NEXT_PUBLIC_TURNSTILE_SITE_KEY"]?.trim() ||
+      process.env["TURNSTILE_SITE_KEY"]?.trim(),
+  );
+}
+
 /**
  * Builds strict Content-Security-Policy for main Next.js App Router pages.
  * - Uses per-request nonce + 'strict-dynamic' for scripts (no 'unsafe-inline'/'unsafe-eval' in prod)
@@ -24,9 +44,12 @@ export function buildAppCsp(nonce: string, isProd: boolean): string {
     ? `'self' 'nonce-${nonce}' 'strict-dynamic'`
     : `'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval'`;
 
-  const connectSources = ["'self'", "https://*.supabase.co"];
-  if (process.env["ENABLE_TURNSTILE_REPORTING"] === "true") {
+  const turnstileNeeded = isTurnstileCspNeeded();
+  const connectSources = ["'self'"];
+  const frameSources = ["'self'"];
+  if (turnstileNeeded) {
     connectSources.push("https://challenges.cloudflare.com");
+    frameSources.push("https://challenges.cloudflare.com");
   }
 
   const directives = [
@@ -35,8 +58,10 @@ export function buildAppCsp(nonce: string, isProd: boolean): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "media-src 'self' blob:",
+    "worker-src 'self' blob:",
     "font-src 'self' data:",
     `connect-src ${connectSources.join(" ")}`,
+    `frame-src ${frameSources.join(" ")}`,
     "object-src 'none'",
     "base-uri 'self'",
     "frame-ancestors 'none'",
@@ -62,7 +87,8 @@ export function buildGoHtmlCsp(nonce: string, isProd: boolean): string {
     "object-src 'none'",
     "base-uri 'none'",
     "frame-ancestors 'none'",
-    "form-action 'self'",
+    // Allow 302 form-submission redirects from /go/[code] to validated http/https destinations in Chromium
+    "form-action 'self' https: http:",
     ...(isProd ? ["upgrade-insecure-requests"] : []),
     "report-uri /api/security/csp-report",
   ];

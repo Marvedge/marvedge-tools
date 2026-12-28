@@ -204,21 +204,36 @@ export async function GET(
 
   const responseHeaders = new Headers();
 
-  const result = await resolveShortLinkService(
-    { code },
-    {
-      req: request,
-      responseHeaders,
-      setResponseStatus: () => {},
-    },
-  );
+  let result;
+  try {
+    result = await resolveShortLinkService(
+      { code },
+      {
+        req: request,
+        responseHeaders,
+        setResponseStatus: () => {},
+      },
+    );
+  } catch (err) {
+    console.error("[go:GET] resolveShortLinkService failed:", err instanceof Error ? err.message : "unknown");
+    return new Response(
+      errorPage(
+        "Service Temporarily Unavailable",
+        "We're having trouble reaching the link service right now. Please try again later.",
+        nonce,
+      ),
+      {
+        status: 503,
+        headers: buildGoHtmlHeaders(nonce, { "Retry-After": "60" }),
+      },
+    );
+  }
 
   const setCookie = responseHeaders.get("Set-Cookie");
   const cookieHeader: Record<string, string> = setCookie ? { "Set-Cookie": setCookie } : {};
 
   switch (result.status) {
     case "ok": {
-      // eslint-disable-next-line no-control-regex
       if (/[\r\n\x00-\x1F\x7F]/.test(result.url)) {
         return new Response(
           errorPage(
@@ -260,8 +275,8 @@ export async function GET(
     case "rate_limited":
       return new Response(
         errorPage(
-          "Too Many Requests",
-          "You have made too many requests. Please try again later.",
+          "Too Many Attempts",
+          "You have made too many wrong password attempts. Please try again later.",
           nonce,
         ),
         {
@@ -309,7 +324,24 @@ export async function POST(
   { params }: { params: Promise<{ code: string }> },
 ): Promise<Response> {
   const { code } = await params;
-  const response = await handleGoPostService(request, code);
+  let response: Response;
+  try {
+    response = await handleGoPostService(request, code);
+  } catch (err) {
+    console.error("[go:POST] handleGoPostService failed:", err instanceof Error ? err.message : "unknown");
+    const nonce = generateCspNonce();
+    return new Response(
+      errorPage(
+        "Service Temporarily Unavailable",
+        "We're having trouble reaching the link service right now. Please try again later.",
+        nonce,
+      ),
+      {
+        status: 503,
+        headers: buildGoHtmlHeaders(nonce, { "Retry-After": "60" }),
+      },
+    );
+  }
 
   if (response.status === 401) {
     const nonce = generateCspNonce();
@@ -317,6 +349,37 @@ export async function POST(
       passwordForm(code, nonce, "Incorrect password. Please check your password and try again."),
       {
         status: 401,
+        headers: buildGoHtmlHeaders(nonce),
+      },
+    );
+  }
+
+  if (response.status === 429) {
+    const nonce = generateCspNonce();
+    const retryAfter = response.headers.get("Retry-After");
+    return new Response(
+      errorPage(
+        "Too Many Attempts",
+        "You have made too many wrong password attempts. Please try again later.",
+        nonce,
+      ),
+      {
+        status: 429,
+        headers: buildGoHtmlHeaders(nonce, retryAfter ? { "Retry-After": retryAfter } : undefined),
+      },
+    );
+  }
+
+  if (response.status === 410) {
+    const nonce = generateCspNonce();
+    return new Response(
+      errorPage(
+        "Link Unavailable",
+        "This link has been disabled after too many failed attempts or by its creator.",
+        nonce,
+      ),
+      {
+        status: 410,
         headers: buildGoHtmlHeaders(nonce),
       },
     );

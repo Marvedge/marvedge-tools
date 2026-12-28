@@ -27,11 +27,40 @@ describe("security headers, CSP nonces, and rate-limit cleanup (T-00040)", () =>
     expect(n1.length).toBeGreaterThanOrEqual(20);
   });
 
+  it("allows Cloudflare Turnstile connect/frame sources only when Turnstile is active", () => {
+    vi.stubEnv("ENABLE_TURNSTILE_REPORTING", "");
+    vi.stubEnv("AI_BOT_PROTECTION_MODE", "");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "");
+    vi.stubEnv("NEXT_PUBLIC_TURNSTILE_SITE_KEY", "");
+    vi.stubEnv("TURNSTILE_SITE_KEY", "");
+
+    const strictDefault = buildAppCsp("n1", true);
+    expect(strictDefault).toContain("connect-src 'self';");
+    expect(strictDefault).toContain("frame-src 'self';");
+    expect(strictDefault).not.toContain("challenges.cloudflare.com");
+
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "ts-secret");
+    const withAiTurnstile = buildAppCsp("n2", true);
+    expect(withAiTurnstile).toContain("connect-src 'self' https://challenges.cloudflare.com");
+    expect(withAiTurnstile).toContain("frame-src 'self' https://challenges.cloudflare.com");
+
+    vi.stubEnv("AI_BOT_PROTECTION_MODE", "origin_only");
+    const withOriginOnlyOverride = buildAppCsp("n3", true);
+    expect(withOriginOnlyOverride).not.toContain("challenges.cloudflare.com");
+
+    vi.stubEnv("ENABLE_TURNSTILE_REPORTING", "true");
+    const withReporting = buildAppCsp("n4", true);
+    expect(withReporting).toContain("connect-src 'self' https://challenges.cloudflare.com");
+    expect(withReporting).toContain("frame-src 'self' https://challenges.cloudflare.com");
+  });
+
   it("builds strict production App CSP without unsafe-inline or unsafe-eval in script-src", () => {
     const csp = buildAppCsp("abc-nonce", true);
     expect(csp).toContain("script-src 'self' 'nonce-abc-nonce' 'strict-dynamic'");
     expect(csp).not.toContain("'unsafe-eval'");
     expect(csp).toContain("img-src 'self' data: blob:");
+    expect(csp).toContain("media-src 'self' blob:");
+    expect(csp).toContain("worker-src 'self' blob:");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("upgrade-insecure-requests");
@@ -118,12 +147,12 @@ describe("security headers, CSP nonces, and rate-limit cleanup (T-00040)", () =>
 
     let calls = 0;
     const mockDb = {
-      rpc: async () => {
+      $queryRaw: async () => {
         calls += 1;
         // First 2 batches return full batchSize=100, 3rd returns 25 -> stops cleanly
-        return { data: calls < 3 ? 100 : 25, error: null };
+        return [{ deleted: calls < 3 ? 100 : 25 }];
       },
-      from: () => ({ insert: async () => ({ error: null }) }),
+      auditLog: { create: async () => ({}) },
     };
 
     const res = await runRateLimitCleanupService({ db: mockDb, batchSize: 100, maxBatches: 10 });

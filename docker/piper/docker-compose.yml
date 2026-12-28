@@ -1,0 +1,56 @@
+# Hardened Piper CPU sidecar topology for internal/staging evaluation.
+# Note: INTERNAL / STAGING ONLY — contains GPL-3.0-or-later components (piper-tts + espeak-ng).
+# Do not publish port 5050 to 0.0.0.0 or expose this sidecar publicly.
+
+services:
+  marvedge-piper:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: marvedge-piper-tts:pinned-1.9.0
+    container_name: marvedge-piper
+    restart: unless-stopped
+    cpus: "4.0"
+    mem_limit: "3072m"
+    memswap_limit: "3072m"
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    expose:
+      - "5050"
+    networks:
+      - piper_internal
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5050/health', timeout=3).status == 200 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  # Example wiring for containerized Next.js app container:
+  # marvedge-app:
+  #   environment:
+  #     - VOICEOVER_PROVIDER=piper
+  #     - VOICEOVER_PIPER_URL=http://marvedge-piper:5050
+  #   networks:
+  #     - default
+  #     - piper_internal
+  #   depends_on:
+  #     marvedge-piper:
+  #       condition: service_healthy
+
+networks:
+  piper_internal:
+    driver: bridge
+    internal: true

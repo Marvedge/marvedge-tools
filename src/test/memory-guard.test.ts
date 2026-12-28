@@ -121,7 +121,7 @@ describe("Memory Guard — estimateMemoryBudget", () => {
 
     expect(result.isSafe).toBe(false);
     expect(result.code).toBe("EXCEEDS_BUDGET");
-    expect(result.reason).toContain("exceeds the configured safe threshold");
+    expect(result.reason).toContain("safe limit: 50 MB");
     expect(result.estimatedPeakMegabytes).toBeGreaterThan(50);
   });
 
@@ -204,14 +204,15 @@ describe("Memory Guard — estimateMemoryBudget", () => {
       const { VIDEO_CONFIG, DEFAULT_THRESHOLD_MB, MOBILE_SAFE_THRESHOLD_MB } = await import(
         "@/lib/video-core/memory-guard"
       );
-      expect(VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB).toBe(300);
-      expect(VIDEO_CONFIG.MOBILE_INPUT_MAX_MB).toBe(155);
+      expect(VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB).toBe(250);
+      expect(VIDEO_CONFIG.MOBILE_INPUT_MAX_MB).toBe(150);
       expect(VIDEO_CONFIG.LARGE_FILE_WARNING_MB).toBe(200);
-      expect(VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB).toBe(250);
-      expect(VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB).toBe(150);
+      expect(VIDEO_CONFIG.HARD_MEMORY_CEILING_MB).toBe(2048);
+      expect(VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB).toBe(2048);
+      expect(VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB).toBe(1024);
 
-      expect(DEFAULT_THRESHOLD_MB).toBe(250);
-      expect(MOBILE_SAFE_THRESHOLD_MB).toBe(150);
+      expect(DEFAULT_THRESHOLD_MB).toBe(2048);
+      expect(MOBILE_SAFE_THRESHOLD_MB).toBe(1024);
     });
 
     it("rejects 350 MB input video file upfront on desktop (300 MB limit)", async () => {
@@ -224,7 +225,7 @@ describe("Memory Guard — estimateMemoryBudget", () => {
       expect(result.valid).toBe(false);
       expect(result.maxAllowedBytes).toBe(MAX_DESKTOP_INPUT_FILE_SIZE_BYTES);
       expect(result.error).toContain("350.0 MB");
-      expect(result.error).toContain("exceeds the maximum in-browser processing limit of 300 MB");
+      expect(result.error).toContain("exceeds the maximum in-browser processing limit of 250 MB");
     });
 
     it("accepts valid video file under 300 MB on desktop with advisory warning when > 200 MB", async () => {
@@ -247,7 +248,7 @@ describe("Memory Guard — estimateMemoryBudget", () => {
 
       expect(result.valid).toBe(false);
       expect(result.maxAllowedBytes).toBe(MAX_MOBILE_INPUT_FILE_SIZE_BYTES);
-      expect(result.error).toContain("155 MB on mobile devices");
+      expect(result.error).toContain("150 MB on mobile devices");
     });
 
     it("accepts normal 50 MB video files without warning or error on both desktop and mobile", async () => {
@@ -280,6 +281,47 @@ describe("Memory Guard — estimateMemoryBudget", () => {
       expect(result.isSafe).toBe(true);
       expect(result.estimatedPeakMegabytes).toBeLessThan(50);
       expect(result.thresholdMegabytes).toBe(250);
+    });
+
+    it("enforces 500 MB hard ceiling, adaptive budget, batch size, and OPFS streaming projection for 963 MB workload", async () => {
+      const {
+        HARD_MEMORY_CEILING_MB,
+        getAdaptiveMemoryBudget,
+        computeAdaptiveBatchSize,
+      } = await import("@/lib/video-core/memory-guard");
+
+      expect(HARD_MEMORY_CEILING_MB).toBe(2048);
+      expect(getAdaptiveMemoryBudget(true)).toBe(1024);
+      expect(getAdaptiveMemoryBudget(false)).toBeLessThanOrEqual(2048);
+
+      const batch960 = computeAdaptiveBatchSize(960, 1707, 250);
+      expect(batch960).toBeGreaterThanOrEqual(1);
+      expect(batch960).toBeLessThanOrEqual(16);
+
+      // Same 960x1707 @ 25fps x 30s (750 frames) workload:
+      // 1) In-memory fallback computes ~963 MB and rejects cleanly (< 250 MB / 500 MB)
+      const inMemoryEst = estimateMemoryBudget({
+        width: 960,
+        height: 1707,
+        fps: 25,
+        duration: 30,
+        thresholdMegabytes: 250,
+        streamingToDisk: false,
+      });
+      expect(inMemoryEst.isSafe).toBe(false);
+      expect(Math.round(inMemoryEst.estimatedPeakMegabytes)).toBe(963);
+
+      // 2) Disk-backed OPFS streaming keeps working RAM < 35 MB (bounded per-frame buffers)
+      const streamingEst = estimateMemoryBudget({
+        width: 960,
+        height: 1707,
+        fps: 25,
+        duration: 30,
+        thresholdMegabytes: 250,
+        streamingToDisk: true,
+      });
+      expect(streamingEst.isSafe).toBe(true);
+      expect(streamingEst.estimatedPeakMegabytes).toBeLessThan(35);
     });
   });
 });

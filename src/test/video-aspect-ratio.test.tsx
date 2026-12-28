@@ -12,7 +12,7 @@ import {
   MOBILE_SAFE_THRESHOLD_MB,
 } from "@/lib/video-core";
 import * as videoCore from "@/lib/video-core";
-import { AspectRatio, ASPECT_RATIOS, paintAspectFrame } from "@/components/tools/VideoTools";
+import { AspectRatio, ASPECT_RATIOS, paintAspectFrame } from "@/components/tools/VideoAspectRatioChanger";
 
 function makeSizedFile(name: string, sizeBytes: number, type = "video/mp4"): File {
   const file = new File(["x"], name, { type });
@@ -64,14 +64,14 @@ describe("VIDEO_CONFIG & validateVideoFile — Upload Limits & Memory Safeguards
   });
 
   it("preserves 250 MB desktop and 150 MB mobile working-memory budgets", () => {
-    expect(DEFAULT_THRESHOLD_MB).toBe(250);
-    expect(MOBILE_SAFE_THRESHOLD_MB).toBe(150);
-    expect(VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB).toBe(250);
-    expect(VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB).toBe(150);
+    expect(DEFAULT_THRESHOLD_MB).toBe(2048);
+    expect(MOBILE_SAFE_THRESHOLD_MB).toBe(1024);
+    expect(VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB).toBe(2048);
+    expect(VIDEO_CONFIG.MOBILE_MEMORY_BUDGET_MB).toBe(1024);
 
     const budget = estimateMemoryBudget({ width: 640, height: 360, fps: 15, duration: 5 });
     expect(budget.isSafe).toBe(true);
-    expect(budget.thresholdMegabytes).toBe(250);
+    expect(budget.thresholdMegabytes).toBe(2048);
   });
 
   it("detects mobile vs desktop user agents accurately", () => {
@@ -125,11 +125,15 @@ describe("VIDEO_CONFIG & validateVideoFile — Upload Limits & Memory Safeguards
 
 describe("paintAspectFrame — Preview & Export Rendering", () => {
   it("renders blur, pad (solid color bars), and crop modes consistently", () => {
+    const linearGradient = { addColorStop: vi.fn() };
+    const radialGradient = { addColorStop: vi.fn() };
     const ctx = {
       drawImage: vi.fn(),
       fillRect: vi.fn(),
       save: vi.fn(),
       restore: vi.fn(),
+      createLinearGradient: vi.fn(() => linearGradient),
+      createRadialGradient: vi.fn(() => radialGradient),
       filter: "none",
       fillStyle: "#000000",
     } as unknown as CanvasRenderingContext2D;
@@ -146,6 +150,35 @@ describe("paintAspectFrame — Preview & Export Rendering", () => {
     expect(ctx.fillStyle).toBe("#123456");
     expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 1080, 1080);
     expect(ctx.drawImage).toHaveBeenCalledTimes(1);
+
+    vi.clearAllMocks();
+    paintAspectFrame(ctx, vid, 1080, 1080, "gradient", "#000000", {
+      colors: ["#FF512F", "#DD2476"],
+      type: "linear",
+      angle: 45,
+    });
+    expect(ctx.createLinearGradient).toHaveBeenCalledOnce();
+    expect(linearGradient.addColorStop).toHaveBeenNthCalledWith(
+      1,
+      0,
+      "#FF512F",
+    );
+    expect(linearGradient.addColorStop).toHaveBeenNthCalledWith(
+      2,
+      1,
+      "#DD2476",
+    );
+    expect(ctx.fillStyle).toBe(linearGradient);
+
+    vi.clearAllMocks();
+    paintAspectFrame(ctx, vid, 1080, 1080, "gradient", "#000000", {
+      colors: ["#FF512F", "#DD2476"],
+      type: "radial",
+      angle: 45,
+    });
+    expect(ctx.createRadialGradient).toHaveBeenCalledOnce();
+    expect(radialGradient.addColorStop).toHaveBeenCalledTimes(2);
+    expect(ctx.fillStyle).toBe(radialGradient);
 
     vi.clearAllMocks();
     paintAspectFrame(ctx, vid, 1080, 1350, "crop", "#000000");

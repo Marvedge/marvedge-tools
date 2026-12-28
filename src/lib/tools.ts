@@ -1,3 +1,5 @@
+import { isPublicVoiceoverEnabled } from "./voiceover/config";
+
 export const MARVEDGE_URL = "https://marvedge.com/";
 
 export type Tool = {
@@ -17,7 +19,7 @@ export type Tool = {
 const t = (x: Omit<Tool, "path">): Tool => ({ ...x, path: `/${x.slug}` });
 
 export const tools: Tool[] = [
-  t({ slug: "mp4-to-gif", name: "MP4 to GIF", category: "Free utility", tagline: "Convert video clips into looping GIFs.",
+  t({ slug: "mp4-to-gif", name: "MP4 to GIF", category: "Free utility", tagline: "🎞️ Turn videos up to 250 MB (150 MB mobile) into crisp 60s GIFs.",
     headline: ["Trim clips into", "clean looping GIFs."], sub: "Set trim points, width, and frame rate, then save a GIF ready for docs and tickets.",
     story: ["Small clips explain bugs and features better than text.", "Select the exact timestamp, adjust size, and preview the loop in memory.", "Export a lightweight GIF that plays everywhere."],
     features: ["Trim start and end", "Width and FPS controls", "Live preview", "Quality slider"], audience: "Creators, marketers, support teams", related: ["gif-compressor", "video-compressor"] }),
@@ -29,11 +31,11 @@ export const tools: Tool[] = [
     headline: ["Create custom QR codes", "and print ready sheets."], sub: "Generate QR codes for links, text, or Wi-Fi. Export PNG or SVG, or format multi-up print sheets for A4 and Letter.",
     story: ["Share links and networks on printed signs, menus, and packages.", "Choose custom colors, add center labels, and set exact millimetre print sizing.", "Export vector SVG or single-page print sheets."],
     features: ["URL, text, and Wi-Fi", "Custom colors and frames", "PNG and SVG export", "Print layouts: A4 and Letter"], audience: "Small businesses, organizers, restaurants", related: ["favicon-generator", "link-shortener"] }),
-  t({ slug: "video-compressor", name: "Video Compressor", category: "Free utility", tagline: "Reduce MP4 video file sizes in memory.",
+  t({ slug: "video-compressor", name: "Video Compressor", category: "Free utility", tagline: "⚡ Slim down videos up to 100 MB into fast, share-ready clips.",
     headline: ["Compress video files", "to target size limits."], sub: "Lower bitrate and resolution with preset target limits for Slack, email, and web.",
     story: ["Chat apps and email servers reject screen recordings over 25 MB.", "Choose a target size or resolution and preview the compressed output.", "Files encode locally in memory without uploading to a third party."],
     features: ["MP4 video input", "Target size presets", "Bitrate and resolution", "Output preview"], audience: "Product teams, video creators", related: ["mp4-to-gif", "video-aspect-ratio"] }),
-  t({ slug: "gif-compressor", name: "GIF Compressor", category: "Free utility", tagline: "Reduce GIF file size and drop frames.",
+  t({ slug: "gif-compressor", name: "GIF Compressor", category: "Free utility", tagline: "🚀 Shrink GIFs up to 100 MB in seconds—lightweight and crisp.",
     headline: ["Compress animated GIFs", "by palette and frames."], sub: "Resize dimensions, reduce frame rates, and optimize palettes with direct size comparison.",
     story: ["Large animated GIFs cause stuttering and exceed platform upload caps.", "Trim redundant frames and reduce color depth to drop file size quickly.", "Keep the animation clear while cutting megabytes."],
     features: ["Frame rate reduction", "Color palette optimization", "Dimensions scaling", "Size comparison"], audience: "Community managers, technical writers", related: ["mp4-to-gif", "image-compressor"] }),
@@ -49,11 +51,11 @@ export const tools: Tool[] = [
     headline: ["Combine or split PDFs", "privately in browser."], sub: "Merge multiple documents, drag pages into order, extract page ranges, and preview locally.",
     story: ["Scattered contracts and slide exports often need to be combined into one clear file.", "Rearrange pages visually and remove unwanted sheets in seconds.", "The entire document stays in local browser memory."],
     features: ["Merge multiple files", "Reorder pages", "Extract page ranges", "Client-side preview"], audience: "Operations teams, students, legal teams", related: ["image-format-converter", "screenshot-to-guide"] }),
-  t({ slug: "favicon-generator", name: "Favicon Generator", category: "Free utility", tagline: "Generate complete multi-size favicon packs.",
+  t({ slug: "favicon-generator", name: "Favicon Generator", category: "Free utility", tagline: "💎 Craft pixel-perfect website icons from images up to 25 MB.",
     headline: ["Generate browser icons", "from any logo file."], sub: "Upload your brand mark, crop to square, and download standard 16x16, 32x32, and apple-touch icons.",
     story: ["New web projects need clean favicons across browser tabs, bookmarks, and mobile home screens.", "Upload a logo, center the crop, and check how it renders in a simulated tab.", "Download the complete icon bundle with HTML snippet."],
     features: ["Square crop tool", "Standard web sizes", "Browser tab preview", "ICO and PNG bundle"], audience: "Developers, founders, design agencies", related: ["qr-code-generator", "image-resizer"] }),
-  t({ slug: "video-aspect-ratio", name: "Video Aspect Ratio Changer", category: "Free utility", tagline: "Reframe clips to 16:9, 9:16, or 1:1.",
+  t({ slug: "video-aspect-ratio", name: "Video Aspect Ratio Changer", category: "Free utility", tagline: "✨ Frame videos up to 250 MB (150 MB mobile) for every screen.",
     headline: ["Reframe video formats", "for landscape or feeds."], sub: "Convert horizontal screen recordings to 9:16 vertical or 1:1 square with background blur.",
     story: ["Desktop screen recordings recorded at 16:9 look small on mobile social feeds.", "Choose vertical 9:16 or square 1:1 with auto-blur padding to fill borders.", "Export format-ready video for TikTok, Shorts, and Reels."],
     features: ["16:9, 9:16, 1:1 presets", "Blur padding fill", "Custom color padding", "Fast client rendering"], audience: "Social media managers, video editors", related: ["video-compressor", "subtitle-generator"] }),
@@ -87,7 +89,7 @@ export const tools: Tool[] = [
     features: ["Numbered step sequence", "Instructional copy", "Documentation export", "Markdown format"], audience: "Technical writers, support teams, operations", related: ["demo-script-generator", "pdf-merger"] }),
   t({ slug: "voiceover-generator", name: "AI Voiceover Generator", category: "AI tool", tagline: "Generate voiceovers in natural voices.",
     headline: ["Turn written scripts", "into spoken narration."], sub: "Generate natural narration from text scripts with voice selection and preview controls.",
-    story: ["Recording voiceovers requires microphones, quiet rooms, and multiple takes.", "Paste your demo script, select a voice style, and listen to the audio preview.", "Download WAV or MP3 audio ready to sync with your video."],
+    story: ["Recording voiceovers requires microphones, quiet rooms, and multiple takes.", "Paste your demo script up to 1,000 characters, choose a voice and tone, and listen to the inline WAV preview.", "Download clean 24 kHz 16-bit mono WAV audio ready to sync with your video."],
     features: ["Natural speech synthesis", "Multiple voice profiles", "Audio preview", "Audio download"], audience: "Tutorial creators, marketing teams", related: ["subtitle-generator", "demo-script-generator"] }),
   t({ slug: "demo-script-generator", name: "AI Product Demo Script", category: "AI tool", tagline: "Draft structured 3-act product demo scripts.",
     headline: ["Structure demo scripts", "with clear problem beats."], sub: "Convert product features into a 3-act demo script with hook, feature walkthrough, and closing call to action.",
@@ -100,3 +102,36 @@ export const getTool = (slug: string): Tool => {
   if (!tool) throw new Error(`Unknown tool ${slug}`);
   return tool;
 };
+
+export function isToolPubliclyEnabled(
+  slug: string,
+  voiceoverEnabled = isPublicVoiceoverEnabled(),
+): boolean {
+  if (slug === "voiceover-generator" && !voiceoverEnabled) {
+    return false;
+  }
+  return true;
+}
+
+export function getPublicTools(voiceoverEnabled = isPublicVoiceoverEnabled()): Tool[] {
+  return tools.filter((tool) => isToolPubliclyEnabled(tool.slug, voiceoverEnabled));
+}
+
+export function resolvePublicTool(
+  slug: string,
+  voiceoverEnabled = isPublicVoiceoverEnabled(),
+): Tool | null {
+  const tool = tools.find((x) => x.slug === slug);
+  if (!tool || !isToolPubliclyEnabled(slug, voiceoverEnabled)) {
+    return null;
+  }
+  return tool;
+}
+
+export function getSiteMetadata(voiceoverEnabled = isPublicVoiceoverEnabled()) {
+  const count = getPublicTools(voiceoverEnabled).length;
+  return {
+    title: `Marvedge — ${count} Minimalist In-Browser & AI Media Tools`,
+    description: `${count} lightweight browser utilities and AI media tools for founders, creators, and engineers.`,
+  };
+}
