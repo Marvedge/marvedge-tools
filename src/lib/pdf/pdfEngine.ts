@@ -93,6 +93,30 @@ export function hasPdfMagicSignature(bytes: Uint8Array): boolean {
   return ascii.includes("%PDF-");
 }
 
+async function readFileAsUint8Array(file: File): Promise<Uint8Array> {
+  if (typeof file.arrayBuffer === "function") {
+    return new Uint8Array(await file.arrayBuffer());
+  }
+
+  // Fallback for older Safari (< 14.1) / WebKit builds lacking File.prototype.arrayBuffer
+  if (typeof FileReader !== "undefined") {
+    return await new Promise<Uint8Array>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (reader.result instanceof ArrayBuffer) {
+          resolve(new Uint8Array(reader.result));
+        } else {
+          reject(new Error("Could not read PDF bytes."));
+        }
+      };
+      reader.onerror = () => reject(reader.error ?? new Error("Could not read PDF file."));
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  throw new Error("This browser does not support reading local PDF files.");
+}
+
 function createId(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `${prefix}-${crypto.randomUUID()}`;
@@ -148,7 +172,7 @@ export async function inspectPdfFile(
 
   let bytes: Uint8Array;
   try {
-    bytes = new Uint8Array(await file.arrayBuffer());
+    bytes = await readFileAsUint8Array(file);
   } catch (err) {
     return {
       ...base,
