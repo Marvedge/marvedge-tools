@@ -1,4 +1,20 @@
 export {
+  MAX_IMAGE_FILE_BYTES,
+  MAX_IMAGE_BATCH_FILES,
+  MAX_IMAGE_BATCH_TOTAL_BYTES,
+  MAX_IMAGE_PIXEL_COUNT,
+  MAX_IMAGE_EDGE_PX,
+  DEFAULT_IMAGE_DECODE_LIMITS,
+  formatUploadLimitSize,
+  validateSingleImageUpload,
+  validateBatchImageUpload,
+  assertBatchImageUploadLimits,
+  type SingleImageUploadLimits,
+  type BatchImageUploadLimits,
+  type SingleImageUploadValidation,
+  type BatchImageUploadValidation,
+} from "./uploadLimits";
+export {
   decodeImage,
   detectImageMimeType,
   readImageDimensions,

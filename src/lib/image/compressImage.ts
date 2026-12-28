@@ -1,5 +1,10 @@
+
 import JSZip from "jszip";
 import { decodeImage } from "./decodeImage";
+import {
+  DEFAULT_IMAGE_DECODE_LIMITS,
+  assertBatchImageUploadLimits,
+} from "./uploadLimits";
 import { correctImageOrientation } from "./correctImageOrientation";
 import { canvasToBlob, type SupportedCanvasOutputType } from "./canvasToBlob";
 import { optimizeCanvasToPng, type PngOptimizationLevel } from "./pngOptimizer";
@@ -9,9 +14,9 @@ export type CompressionFormat = "image/webp" | "image/jpeg" | "image/png";
 export type { PngOptimizationLevel };
 
 export interface CompressionOptions {
-  quality?: number; // 0.10 to 0.95 (default 0.70) for JPEG and WebP
-  format?: CompressionFormat; // default "image/webp"
-  pngLevel?: PngOptimizationLevel; // default "default" for PNG lossless optimization
+  quality?: number;
+  format?: CompressionFormat;
+  pngLevel?: PngOptimizationLevel;
 }
 
 export interface BatchItemInput {
@@ -44,18 +49,25 @@ export interface CompressionFailure {
 
 export type CompressionResult = CompressedItem | CompressionFailure;
 
-export function isCompressedItem(result: CompressionResult): result is CompressedItem {
+export function isCompressedItem(
+  result: CompressionResult
+): result is CompressedItem {
   return result.blob !== null && result.blob !== undefined && !result.error;
 }
 
-export function isCompressionFailure(result: CompressionResult): result is CompressionFailure {
+export function isCompressionFailure(
+  result: CompressionResult
+): result is CompressionFailure {
   return typeof result.error === "string";
 }
 
 /**
  * Calculates reduction metrics between original byte count and compressed byte count.
  */
-export function calculateSavings(originalSize: number, compressedSize: number): {
+export function calculateSavings(
+  originalSize: number,
+  compressedSize: number
+): {
   savedBytes: number;
   percentReduction: number;
   isSmaller: boolean;
@@ -63,17 +75,17 @@ export function calculateSavings(originalSize: number, compressedSize: number): 
   const diff = originalSize - compressedSize;
   const isSmaller = diff > 0;
   const savedBytes = Math.max(0, diff);
-  const percentReduction = originalSize > 0
-    ? Math.round((savedBytes / originalSize) * 100)
-    : 0;
+
+  const percentReduction =
+    originalSize > 0
+      ? Math.round((savedBytes / originalSize) * 100)
+      : 0;
+
   return { savedBytes, percentReduction, isSmaller };
 }
 
 /**
- * Disambiguates duplicate filenames by appending " (2)", " (3)", etc. before the extension.
- * Handles case-insensitive collisions (e.g. "Photo.png" and "photo.png") and collisions
- * with filenames that already contain generated numeric suffixes (e.g. "photo (2).png").
- * The first occurrence remains unnumbered.
+ * Disambiguates duplicate filenames by appending " (2)", " (3)", etc.
  */
 export function resolveUniqueFilenames(names: string[]): string[] {
   const usedLower = new Set<string>();
@@ -81,6 +93,7 @@ export function resolveUniqueFilenames(names: string[]): string[] {
 
   return names.map((name) => {
     const lowerName = name.toLowerCase();
+
     if (!usedLower.has(lowerName)) {
       usedLower.add(lowerName);
       return name;
@@ -93,6 +106,7 @@ export function resolveUniqueFilenames(names: string[]): string[] {
 
     let counter = nextCounters.get(baseKey) ?? 2;
     let candidate = `${stem} (${counter})${ext}`;
+
     while (usedLower.has(candidate.toLowerCase())) {
       counter += 1;
       candidate = `${stem} (${counter})${ext}`;
@@ -100,6 +114,7 @@ export function resolveUniqueFilenames(names: string[]): string[] {
 
     nextCounters.set(baseKey, counter + 1);
     usedLower.add(candidate.toLowerCase());
+
     return candidate;
   });
 }
@@ -115,25 +130,35 @@ export async function compressSingleImage(
 ): Promise<CompressedItem> {
   const format: CompressionFormat = options.format ?? "image/webp";
   const quality = options.quality ?? 0.7;
-  const rawName = originalFilename ?? (file && "name" in file ? (file as File).name : "image");
-  const id = itemId ?? (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `item-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
 
-  const bitmap = await decodeImage(file);
+  const rawName =
+    originalFilename ??
+    (file && "name" in file ? (file as File).name : "image");
+
+  const id =
+    itemId ??
+    (typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `item-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+
+  const bitmap = await decodeImage(file, DEFAULT_IMAGE_DECODE_LIMITS);
+
   try {
     const orientedCanvas = correctImageOrientation(bitmap);
     const width = orientedCanvas.width;
     const height = orientedCanvas.height;
 
-    // PNG uses lossless optimization with adaptive scanline filtering.
-    // JPEG requires white background flattening for transparent pixels.
-    // WebP uses lossy compression with native transparency support.
     let blob: Blob;
+
     if (format === "image/png") {
-      blob = await optimizeCanvasToPng(orientedCanvas, options.pngLevel ?? "default");
+      blob = await optimizeCanvasToPng(
+        orientedCanvas,
+        options.pngLevel ?? "default"
+      );
     } else {
       blob = await canvasToBlob(orientedCanvas, {
         type: format as SupportedCanvasOutputType,
-        quality: quality,
+        quality,
         backgroundColor: format === "image/jpeg" ? "#ffffff" : null,
       });
     }
@@ -159,46 +184,76 @@ export async function compressSingleImage(
 
 /**
  * Compresses a batch of image files independently.
- * Supports per-image options via BatchItemInput or uniform default options.
- * Individual failures (corrupt file, invalid signature) are captured gracefully without stopping the batch.
- * Duplicate output filenames are disambiguated safely (e.g. photo-compressed.jpg, photo-compressed (2).jpg).
  */
 export async function compressBatch(
   files: Array<File | BatchItemInput>,
   defaultOptions: CompressionOptions = {},
   onProgress?: (completed: number, total: number) => void
 ): Promise<CompressionResult[]> {
+  assertBatchImageUploadLimits(
+    files.map((entry) =>
+      "file" in entry && entry.file ? entry.file : (entry as File)
+    )
+  );
+
   const results: CompressionResult[] = [];
   let completed = 0;
 
   for (let i = 0; i < files.length; i++) {
     const entry = files[i];
-    const isInputObj = "file" in entry && Boolean((entry as BatchItemInput).file);
-    const file = isInputObj ? entry.file : (entry as File);
-    const itemOpts = isInputObj ? { ...defaultOptions, ...entry.options } : defaultOptions;
-    const originalName = isInputObj && entry.originalFilename ? entry.originalFilename : file.name;
-    const id = isInputObj && entry.id ? entry.id : `item-${i}-${Date.now()}`;
+
+    const isInputObj =
+      "file" in entry && Boolean((entry as BatchItemInput).file);
+
+    const file = isInputObj
+      ? (entry as BatchItemInput).file
+      : (entry as File);
+
+    const itemOpts = isInputObj
+      ? { ...defaultOptions, ...(entry as BatchItemInput).options }
+      : defaultOptions;
+
+    const originalName =
+      isInputObj && (entry as BatchItemInput).originalFilename
+        ? (entry as BatchItemInput).originalFilename!
+        : file.name;
+
+    const id =
+      isInputObj && (entry as BatchItemInput).id
+        ? (entry as BatchItemInput).id!
+        : `item-${i}-${Date.now()}`;
 
     try {
-      const item = await compressSingleImage(file, itemOpts, originalName, id);
+      const item = await compressSingleImage(
+        file,
+        itemOpts,
+        originalName,
+        id
+      );
+
       results.push(item);
     } catch (err) {
       results.push({
         id,
         originalName,
         originalSize: file.size,
-        error: err instanceof Error ? err.message : "Failed to compress image.",
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to compress image.",
       });
     }
+
     completed++;
     onProgress?.(completed, files.length);
   }
 
-  // Ensure unique filenames for successfully compressed items
   const successItems = results.filter(isCompressedItem);
+
   if (successItems.length > 1) {
     const originalNames = successItems.map((item) => item.name);
     const uniqueNames = resolveUniqueFilenames(originalNames);
+
     successItems.forEach((item, idx) => {
       item.name = uniqueNames[idx];
     });
@@ -208,7 +263,7 @@ export async function compressBatch(
 }
 
 /**
- * Generates a ZIP archive containing all successfully compressed items using JSZip.
+ * Generates a ZIP archive containing all successfully compressed items.
  */
 export async function createZipArchive(
   items: CompressedItem[],
@@ -219,15 +274,21 @@ export async function createZipArchive(
   }
 
   const zip = new JSZip();
-  // Ensure names within the zip archive are completely distinct
-  const uniqueNames = resolveUniqueFilenames(items.map((it) => it.name));
+
+  const uniqueNames = resolveUniqueFilenames(
+    items.map((item) => item.name)
+  );
 
   items.forEach((item, index) => {
     zip.file(uniqueNames[index], item.blob);
   });
 
   return await zip.generateAsync(
-    { type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } },
+    {
+      type: "blob",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    },
     (metadata) => onProgress?.(metadata.percent)
   );
 }

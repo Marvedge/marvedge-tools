@@ -56,6 +56,9 @@ import {
   correctImageOrientation,
   canvasToBlob,
   downloadBlob,
+  DEFAULT_IMAGE_DECODE_LIMITS,
+  validateSingleImageUpload,
+  validateBatchImageUpload,
   compressSingleImage,
   compressBatch,
   isCompressedItem,
@@ -147,6 +150,7 @@ export function ImageCompressor() {
   const [busy, setBusy] = useState(false);
   const [sampling, setSampling] = useState(false);
   const [zipping, setZipping] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [zipError, setZipError] = useState<string | null>(null);
   const fileItemsRef = useRef<FileItem[]>([]);
 
@@ -170,9 +174,16 @@ export function ImageCompressor() {
 
   const handleFiles = (newFiles: File[]) => {
     if (newFiles.length === 0) return;
+
+    const { accepted, batchError } = validateBatchImageUpload(newFiles);
+    if (accepted.length === 0) {
+      setUploadError(batchError ?? "No valid image files selected (maximum 25 MB per file).");
+      return;
+    }
+
     revokeAllUrls();
 
-    const created: FileItem[] = newFiles.map((file, idx) => ({
+    const created: FileItem[] = accepted.map((file, idx) => ({
       id: `file-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
       file,
       format: globalFormat,
@@ -183,6 +194,7 @@ export function ImageCompressor() {
     }));
 
     setFileItems(created);
+    setUploadError(batchError);
     setZipError(null);
   };
 
@@ -374,18 +386,26 @@ export function ImageCompressor() {
         accept="image/jpeg,image/png,image/webp"
         multiple
         label="Drop JPG, PNG or WebP images"
+        hint="Up to 25 MB per image · max 20 images / 100 MB per batch · processed on your device"
         onFiles={handleFiles}
         sample={{
           label: "Try a sample photo",
           busy: sampling,
           onPick: async () => {
             setSampling(true);
-            const f = await loadSample("photo");
-            handleFiles([f]);
-            setSampling(false);
+            try {
+              const f = await loadSample("photo");
+              handleFiles([f]);
+            } catch (err) {
+              setUploadError(err instanceof Error ? err.message : "Failed to load sample image.");
+            } finally {
+              setSampling(false);
+            }
           },
         }}
       />
+
+      <ErrorNote msg={uploadError} />
 
       {fileItems.length > 0 && (
         <div className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 text-[#000000]">
@@ -965,6 +985,7 @@ export function ImageResizer() {
   const [batchResults, setBatchResults] = useState<BatchUiItem[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchZipping, setBatchZipping] = useState(false);
+  const [batchUploadError, setBatchUploadError] = useState<string | null>(null);
   const [batchZipError, setBatchZipError] = useState<string | null>(null);
 
   const outRef = useRef<SingleResizerOutput | null>(null);
@@ -1146,8 +1167,13 @@ export function ImageResizer() {
 
   const pickSingle = async (f: File) => {
     setSingleError(null);
+    const uploadCheck = validateSingleImageUpload(f);
+    if (!uploadCheck.valid) {
+      setSingleError(uploadCheck.error ?? "Invalid image file (maximum 25 MB).");
+      return;
+    }
     try {
-      const bitmap = await decodeImage(f);
+      const bitmap = await decodeImage(f, DEFAULT_IMAGE_DECODE_LIMITS);
       try {
         const orientedCanvas = correctImageOrientation(bitmap);
         setImg(orientedCanvas);
@@ -1398,14 +1424,24 @@ export function ImageResizer() {
   // Batch Handlers
   const handleBatchFiles = (newFiles: File[]) => {
     if (newFiles.length === 0) return;
+
+    const { accepted, batchError } = validateBatchImageUpload(newFiles);
+    if (accepted.length === 0) {
+      setBatchUploadError(
+        batchError ?? "No valid image files selected (maximum 25 MB per file)."
+      );
+      return;
+    }
+
     revokeBatchItemUrls(batchResultsRef.current, true);
     setBatchResults(
-      newFiles.map((file, idx) => ({
+      accepted.map((file, idx) => ({
         id: `batch-${Date.now()}-${idx}`,
         file,
         originalUrl: URL.createObjectURL(file),
       }))
     );
+    setBatchUploadError(batchError);
     setBatchZipError(null);
   };
 
@@ -1556,8 +1592,9 @@ export function ImageResizer() {
           <ErrorNote msg={singleError} />
           {!img ? (
             <Dropzone
-              accept="image/*"
+              accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
               label="Drop an image to resize or crop"
+              hint="JPG, PNG, WebP, AVIF or BMP up to 25 MB (max 16,384 px / 50 MP) · processed on your device"
               onFiles={async ([f]) => {
                 if (f) await pickSingle(f);
               }}
@@ -1921,10 +1958,12 @@ export function ImageResizer() {
             </div>
           </div>
 
+          <ErrorNote msg={singleError} />
           {!img ? (
             <Dropzone
-              accept="image/*"
+              accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
               label={`Drop your ${selectedIndiaPreset.type === "photo" ? "photograph" : "signature"} to format for ${selectedIndiaPreset.title}`}
+              hint="JPG, PNG, WebP, AVIF or BMP up to 25 MB · processed on your device"
               onFiles={async ([f]) => {
                 if (f) await pickSingle(f);
               }}
@@ -1982,13 +2021,12 @@ export function ImageResizer() {
                 {/* Compliance Verification Card */}
                 <div
                   aria-live="polite"
-                  className={`rounded-2xl border p-4 text-xs transition-colors ${
-                    indiaValidation.officialComplianceVerified
-                      ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-950"
-                      : indiaValidation.valid
-                        ? "border-amber-600/35 bg-amber-500/10 text-amber-950"
-                        : "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
-                  }`}
+                  className={`rounded-2xl border p-4 text-xs transition-colors ${indiaValidation.officialComplianceVerified
+                    ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-950"
+                    : indiaValidation.valid
+                      ? "border-amber-600/35 bg-amber-500/10 text-amber-950"
+                      : "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                    }`}
                 >
                   <div className="flex items-center gap-2 font-bold text-sm">
                     {indiaValidation.officialComplianceVerified ? (
@@ -2135,9 +2173,10 @@ export function ImageResizer() {
       {mode === "batch" && (
         <div className="grid gap-6">
           <Dropzone
-            accept="image/*"
+            accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
             multiple
             label="Drop multiple images to batch resize"
+            hint="Up to 25 MB per image · max 20 images / 100 MB per batch · processed on your device"
             onFiles={handleBatchFiles}
             sample={{
               label: "Try a sample portrait photo",
@@ -2155,6 +2194,8 @@ export function ImageResizer() {
               },
             }}
           />
+
+          <ErrorNote msg={batchUploadError} />
 
           {batchResults.length > 0 && (
             <div className="grid gap-4">
@@ -2384,9 +2425,16 @@ export function FormatConverter() {
 
   const handleFiles = (newFiles: File[]) => {
     if (newFiles.length === 0) return;
+
+    const { accepted, batchError } = validateBatchImageUpload(newFiles);
+    if (accepted.length === 0) {
+      setBatchError(batchError ?? "No valid image files selected (maximum 25 MB per file).");
+      return;
+    }
+
     revokeConverterItemUrls(itemsRef.current, true);
 
-    const created: ConverterFileItem[] = newFiles.map((file, idx) => ({
+    const created: ConverterFileItem[] = accepted.map((file, idx) => ({
       id: `conv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
       file,
       originalUrl: URL.createObjectURL(file),
@@ -2394,7 +2442,7 @@ export function FormatConverter() {
     }));
 
     setItems(created);
-    setBatchError(null);
+    setBatchError(batchError);
     setZipError(null);
   };
 
@@ -2482,10 +2530,10 @@ export function FormatConverter() {
         prev.map((item) =>
           item.status === "converting"
             ? {
-                ...item,
-                status: "error",
-                error: err instanceof Error ? err.message : "Failed to convert image.",
-              }
+              ...item,
+              status: "error",
+              error: err instanceof Error ? err.message : "Failed to convert image.",
+            }
             : item
         )
       );
@@ -2520,6 +2568,7 @@ export function FormatConverter() {
         accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
         multiple
         label="Drop JPG, PNG, WebP, AVIF or BMP images to convert"
+        hint="Up to 25 MB per image · max 20 images / 100 MB per batch · processed on your device"
         onFiles={handleFiles}
         sample={{
           label: "Try sample images",
@@ -2549,11 +2598,10 @@ export function FormatConverter() {
                   type="button"
                   aria-pressed={to === m}
                   onClick={() => handleFormatChange(m)}
-                  className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${
-                    to === m
-                      ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-                      : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
-                  }`}
+                  className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${to === m
+                    ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                    : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
+                    }`}
                 >
                   {getExtensionForFormat(m).toUpperCase()}
                 </button>
@@ -2590,11 +2638,10 @@ export function FormatConverter() {
             <div
               key={item.id}
               data-testid="converter-card"
-              className={`flex flex-wrap items-center gap-3 rounded-2xl border p-3.5 text-sm ${
-                item.status === "error"
-                  ? "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
-                  : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
-              }`}
+              className={`flex flex-wrap items-center gap-3 rounded-2xl border p-3.5 text-sm ${item.status === "error"
+                ? "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
+                }`}
             >
               {item.convertedUrl ? (
                 <img
