@@ -178,6 +178,67 @@ function compositeOnBackground(
   return canvas;
 }
 
+/**
+ * Normalizes browser-returned MIME types (e.g. image/jpg -> image/jpeg) for strict verification.
+ */
+export function normalizeImageMime(mime: string | undefined | null): string {
+  const lower = (mime ?? "").trim().toLowerCase();
+  if (lower === "image/jpg" || lower === "image/pjpeg") return "image/jpeg";
+  if (lower === "image/x-png") return "image/png";
+  return lower;
+}
+
+/**
+ * Checks whether the current browser actually supports encoding `image/webp` from `<canvas>`.
+ * Older Safari/iOS WebKit versions silently fall back to `image/png`.
+ */
+export async function supportsWebpEncoding(): Promise<boolean> {
+  if (typeof document === "undefined") {
+    return false;
+  }
+
+  try {
+    const probe = document.createElement("canvas");
+    probe.width = 1;
+    probe.height = 1;
+
+    if (typeof probe.toDataURL === "function") {
+      const dataUrl = probe.toDataURL("image/webp");
+      if (typeof dataUrl === "string" && !dataUrl.startsWith("data:image/webp")) {
+        probe.width = 0;
+        probe.height = 0;
+        return false;
+      }
+    }
+
+    if (typeof probe.toBlob !== "function") {
+      probe.width = 0;
+      probe.height = 0;
+      return false;
+    }
+
+    return await new Promise<boolean>((resolve) => {
+      try {
+        probe.toBlob(
+          (blob) => {
+            probe.width = 0;
+            probe.height = 0;
+            resolve(Boolean(blob && normalizeImageMime(blob.type) === "image/webp"));
+          },
+          "image/webp",
+          0.8,
+        );
+      } catch {
+        probe.width = 0;
+        probe.height = 0;
+        resolve(false);
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** Export canvas pixels as a Blob without creating a large base64 data URL. */
 export function canvasToBlob(
   canvas: HTMLCanvasElement,
@@ -213,20 +274,31 @@ export function canvasToBlob(
   // JPEG compositing requires an opaque background.
   // If compositing fails, we propagate the error rather than silently exporting the unflattened canvas.
   let targetCanvas: HTMLCanvasElement = canvas;
+  let createdTempCanvas = false;
   try {
     if (type === "image/jpeg" && options.backgroundColor !== null) {
       const bgColor = options.backgroundColor ?? "#ffffff";
       validateBackgroundColor(bgColor, true);
       targetCanvas = compositeOnBackground(canvas, bgColor);
+      createdTempCanvas = true;
     } else if (options.backgroundColor) {
       validateBackgroundColor(options.backgroundColor, false);
       targetCanvas = compositeOnBackground(canvas, options.backgroundColor);
+      createdTempCanvas = true;
     }
   } catch (error) {
     return Promise.reject(error instanceof Error ? error : new Error(String(error)));
   }
 
+  const cleanupTempCanvas = () => {
+    if (createdTempCanvas) {
+      targetCanvas.width = 0;
+      targetCanvas.height = 0;
+    }
+  };
+
   if (typeof targetCanvas.toBlob !== "function") {
+    cleanupTempCanvas();
     return Promise.reject(new Error("This browser does not support canvas.toBlob()."));
   }
 
@@ -234,13 +306,14 @@ export function canvasToBlob(
     try {
       targetCanvas.toBlob(
         (blob) => {
+          cleanupTempCanvas();
           if (!blob) {
             reject(new Error("The browser failed to export the canvas."));
             return;
           }
 
           // Unsupported requested encoders silently fall back to PNG in standard browser engines.
-          if (blob.type.toLowerCase() !== type) {
+          if (normalizeImageMime(blob.type) !== type) {
             reject(new Error(`This browser does not support exporting ${type}.`));
             return;
           }
@@ -251,6 +324,7 @@ export function canvasToBlob(
         quality,
       );
     } catch {
+      cleanupTempCanvas();
       reject(new Error("The browser failed to export the canvas. Check that it is not tainted by cross-origin content."));
     }
   });

@@ -167,5 +167,38 @@ describe("pngOptimizer", () => {
       const blob = await optimizeCanvasToPng(canvas);
       expect(blob.size).toBe(1); // returned the smaller native blob
     });
+
+    it("losslessly optimizes <=256 color RGBA graphics cleanly and returns valid PNG", async () => {
+      const width = 16;
+      const height = 16;
+      const pixels = new Uint8ClampedArray(width * height * 4);
+      for (let i = 0; i < width * height; i++) {
+        // 4 distinct colors including transparent pixels
+        const idx = i * 4;
+        const c = i % 4;
+        pixels[idx] = c * 60;
+        pixels[idx + 1] = 200 - c * 40;
+        pixels[idx + 2] = 90;
+        pixels[idx + 3] = c === 0 ? 0 : 255;
+      }
+      const canvas = {
+        width,
+        height,
+        getContext: vi.fn().mockReturnValue({
+          getImageData: vi.fn().mockReturnValue({ width, height, data: pixels }),
+        }),
+        toBlob: vi.fn((cb: BlobCallback) => {
+          cb(new Blob([new Uint8Array(5000)], { type: "image/png" }));
+        }),
+      } as unknown as HTMLCanvasElement;
+
+      const blob = await optimizeCanvasToPng(canvas, "maximum");
+      expect(blob.type).toBe("image/png");
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      expect(detectImageMimeType(bytes)).toBe("image/png");
+      expect(readImageDimensions(bytes, "image/png")).toEqual({ width: 16, height: 16 });
+      // Indexed palette (Color Type 3) or smaller valid encoding
+      expect([3, 6]).toContain(bytes[25]);
+    });
   });
 });

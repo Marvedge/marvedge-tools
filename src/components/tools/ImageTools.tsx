@@ -61,6 +61,9 @@ import {
   isCompressedItem,
   createZipArchive,
   calculateSavings,
+  calculateBatchSavings,
+  inferCompressionFormat,
+  supportsWebpEncoding,
   resolveUniqueFilenames,
   convertBatch,
   createConvertedZipArchive,
@@ -79,6 +82,7 @@ import {
   PREDEFINED_CROP_ASPECTS,
   isResizedItem,
   type CompressionFormat,
+  type CompressionDefaultFormat,
   type CompressedItem,
   type BatchItemInput,
   type PngOptimizationLevel,
@@ -116,7 +120,11 @@ function disambiguateItems(items: FileItem[]): FileItem[] {
   const successItems = items.filter((it): it is FileItem & { output: ProcessedItem } => Boolean(it.output));
   if (successItems.length <= 1) return items;
 
-  const names = successItems.map((it) => `${baseName(it.file.name)}-compressed.${extFor(it.output.format)}`);
+  const names = successItems.map((it) =>
+    it.output.retainedOriginal
+      ? `${baseName(it.file.name)}.${extFor(it.output.format)}`
+      : `${baseName(it.file.name)}-compressed.${extFor(it.output.format)}`
+  );
   const uniqueNames = resolveUniqueFilenames(names);
 
   const nameMap = new Map<string, string>();
@@ -141,7 +149,8 @@ function disambiguateItems(items: FileItem[]): FileItem[] {
 /* ---------- Image Compressor ---------- */
 export function ImageCompressor() {
   const [fileItems, setFileItems] = useState<FileItem[]>([]);
-  const [globalFormat, setGlobalFormat] = useState<CompressionFormat>("image/webp");
+  const [globalFormat, setGlobalFormat] = useState<CompressionDefaultFormat>("auto");
+  const [webpSupported, setWebpSupported] = useState<boolean>(true);
   const [globalQuality, setGlobalQuality] = useState(70);
   const [globalPngLevel, setGlobalPngLevel] = useState<PngOptimizationLevel>("default");
   const [busy, setBusy] = useState(false);
@@ -149,6 +158,20 @@ export function ImageCompressor() {
   const [zipping, setZipping] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
   const fileItemsRef = useRef<FileItem[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    supportsWebpEncoding()
+      .then((ok) => {
+        if (active) setWebpSupported(ok);
+      })
+      .catch(() => {
+        if (active) setWebpSupported(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Keep ref synchronized for reliable unmount cleanup
   useEffect(() => {
@@ -175,7 +198,7 @@ export function ImageCompressor() {
     const created: FileItem[] = newFiles.map((file, idx) => ({
       id: `file-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
       file,
-      format: globalFormat,
+      format: globalFormat === "auto" ? inferCompressionFormat(file) : globalFormat,
       quality: globalQuality,
       pngLevel: globalPngLevel,
       busy: false,
@@ -190,7 +213,7 @@ export function ImageCompressor() {
     setFileItems((prev) =>
       prev.map((item) => ({
         ...item,
-        format: globalFormat,
+        format: globalFormat === "auto" ? inferCompressionFormat(item.file) : globalFormat,
         quality: globalQuality,
         pngLevel: globalPngLevel,
       }))
@@ -297,42 +320,52 @@ export function ImageCompressor() {
 
       const results = await compressBatch(batchInputs);
 
-      setFileItems((prev) => {
-        const next = prev.map((it, idx) => {
-          const res = results[idx];
-          if (it.compressedUrl) {
-            URL.revokeObjectURL(it.compressedUrl);
-          }
+      const urlMap = new Map<string, { compressedUrl: string; output: ProcessedItem }>();
+      const errorMap = new Map<string, string>();
 
-          if (!res || !isCompressedItem(res)) {
-            return {
-              ...it,
-              busy: false,
-              error: res?.error || "Failed to compress image.",
-            };
-          }
-
-          const compressedUrl = URL.createObjectURL(res.blob);
-          const { savedBytes, percentReduction, isSmaller } = calculateSavings(
-            res.originalSize,
-            res.compressedSize
-          );
-
-          const processed: ProcessedItem = {
+      current.forEach((it, idx) => {
+        if (it.compressedUrl) {
+          URL.revokeObjectURL(it.compressedUrl);
+        }
+        const res = results[idx];
+        if (!res || !isCompressedItem(res)) {
+          errorMap.set(it.id, res?.error || "Failed to compress image.");
+          return;
+        }
+        const compressedUrl = URL.createObjectURL(res.blob);
+        const { savedBytes, percentReduction, isSmaller } = calculateSavings(
+          res.originalSize,
+          res.compressedSize
+        );
+        urlMap.set(it.id, {
+          compressedUrl,
+          output: {
             ...res,
             originalUrl: it.originalUrl,
             compressedUrl,
             savedBytes,
             percentReduction,
             isSmaller,
-          };
+          },
+        });
+      });
 
+      setFileItems((prev) => {
+        const next = prev.map((it) => {
+          const success = urlMap.get(it.id);
+          if (success) {
+            return {
+              ...it,
+              busy: false,
+              compressedUrl: success.compressedUrl,
+              output: success.output,
+              error: undefined,
+            };
+          }
           return {
             ...it,
             busy: false,
-            compressedUrl,
-            output: processed,
-            error: undefined,
+            error: errorMap.get(it.id) || "Failed to compress image.",
           };
         });
 
@@ -363,9 +396,7 @@ export function ImageCompressor() {
     }
   };
 
-  const totalSaved = successfulOutputs.reduce((acc, it) => acc + it.savedBytes, 0);
-  const totalOriginal = successfulOutputs.reduce((acc, it) => acc + it.originalSize, 0);
-  const overallPercent = totalOriginal > 0 ? Math.round((totalSaved / totalOriginal) * 100) : 0;
+  const batchTotals = calculateBatchSavings(successfulOutputs);
   const failureCount = fileItems.filter((it) => Boolean(it.error)).length;
 
   return (
@@ -416,19 +447,26 @@ export function ImageCompressor() {
             <Field
               label="Default format"
               hint={
-                globalFormat === "image/jpeg"
-                  ? "JPG fills transparent areas with opaque white"
-                  : globalFormat === "image/png"
-                    ? "PNG uses lossless optimization"
-                    : "WebP provides optimal lossy compression"
+                !webpSupported
+                  ? "WebP encoding is unavailable in this browser; WebP targets will fall back safely to JPG or PNG."
+                  : globalFormat === "auto"
+                    ? "Keeps each uploaded image in its original JPG, PNG or WebP format"
+                    : globalFormat === "image/jpeg"
+                      ? "JPG fills transparent areas with opaque white"
+                      : globalFormat === "image/png"
+                        ? "PNG uses lossless optimization"
+                        : "WebP provides compact lossy & transparent compression"
               }
             >
               <select
                 className={inputCls}
                 value={globalFormat}
-                onChange={(e) => setGlobalFormat(e.target.value as CompressionFormat)}
+                onChange={(e) => setGlobalFormat(e.target.value as CompressionDefaultFormat)}
               >
-                <option value="image/webp">WebP (recommended / smallest)</option>
+                <option value="auto">Keep original format (recommended)</option>
+                <option value="image/webp">
+                  {webpSupported ? "WebP (lossy / alpha)" : "WebP (auto JPG/PNG fallback)"}
+                </option>
                 <option value="image/jpeg">JPG</option>
                 <option value="image/png">PNG (lossless)</option>
               </select>
@@ -445,10 +483,40 @@ export function ImageCompressor() {
                   onChange={(e) => setGlobalPngLevel(e.target.value as PngOptimizationLevel)}
                 >
                   <option value="default">Default (balanced adaptive filtering)</option>
-                  <option value="maximum">Maximum (5-filter + alpha reduction)</option>
+                  <option value="maximum">Maximum (5-filter + palette/alpha reduction)</option>
                   <option value="fast">Fast (basic filtering)</option>
                 </select>
               </Field>
+            ) : globalFormat === "auto" ? (
+              <div className="space-y-3">
+                <Field
+                  label={`JPG / WebP Quality: ${globalQuality}%`}
+                  hint="Lower quality yields smaller file size"
+                >
+                  <input
+                    type="range"
+                    min={10}
+                    max={95}
+                    value={globalQuality}
+                    onChange={(e) => setGlobalQuality(+e.target.value)}
+                    className={rangeCls}
+                  />
+                </Field>
+                <Field
+                  label="PNG Lossless Optimization"
+                  hint="Applies when input is PNG (preserves 100% pixel data)"
+                >
+                  <select
+                    className={inputCls}
+                    value={globalPngLevel}
+                    onChange={(e) => setGlobalPngLevel(e.target.value as PngOptimizationLevel)}
+                  >
+                    <option value="default">Default (balanced adaptive filtering)</option>
+                    <option value="maximum">Maximum (5-filter + palette/alpha reduction)</option>
+                    <option value="fast">Fast (basic filtering)</option>
+                  </select>
+                </Field>
+              </div>
             ) : (
               <Field
                 label={`Default Quality: ${globalQuality}%`}
@@ -472,7 +540,27 @@ export function ImageCompressor() {
         <>
           {successfulOutputs.length > 0 && (
             <p className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] px-4 py-3 text-sm font-semibold tabular-nums text-[#000000]">
-              Saved {fmtBytes(totalSaved)} ({overallPercent}% smaller) across {successfulOutputs.length} image{successfulOutputs.length > 1 ? "s" : ""}.
+              {batchTotals.savedBytes > 0 ? (
+                <>
+                  Saved {fmtBytes(batchTotals.savedBytes)} ({batchTotals.percentReduction}% smaller) across {successfulOutputs.length} image{successfulOutputs.length > 1 ? "s" : ""}
+                  {batchTotals.retainedCount > 0
+                    ? ` (${batchTotals.retainedCount} kept original to avoid bloat)`
+                    : ""}
+                  .
+                </>
+              ) : batchTotals.increasedBytes > 0 ? (
+                <>
+                  No net size reduction across {successfulOutputs.length} image{successfulOutputs.length > 1 ? "s" : ""} ({fmtBytes(batchTotals.increasedBytes)} larger overall).
+                </>
+              ) : (
+                <>
+                  Original size preserved ({fmtBytes(batchTotals.totalOriginal)}) across {successfulOutputs.length} image{successfulOutputs.length > 1 ? "s" : ""}
+                  {batchTotals.retainedCount > 0
+                    ? ` — ${batchTotals.retainedCount} original${batchTotals.retainedCount > 1 ? "s" : ""} retained to prevent size increase`
+                    : ""}
+                  .
+                </>
+              )}
             </p>
           )}
 
@@ -512,7 +600,7 @@ export function ImageCompressor() {
                         })
                       }
                     >
-                      <option value="image/webp">WebP</option>
+                      <option value="image/webp">{webpSupported ? "WebP" : "WebP (fallback)"}</option>
                       <option value="image/jpeg">JPG</option>
                       <option value="image/png">PNG</option>
                     </select>
@@ -597,7 +685,7 @@ export function ImageCompressor() {
 
                       <div className="flex flex-col items-center">
                         <span className="text-[10px] font-bold tracking-wider text-[#4A4740] uppercase">
-                          Compressed
+                          {item.output.retainedOriginal ? "Kept original" : "Compressed"}
                         </span>
                         <img
                           src={item.output.compressedUrl}
@@ -616,11 +704,16 @@ export function ImageCompressor() {
                       <p data-testid="compressed-name" className="truncate font-semibold text-[#000000]">{item.output.name}</p>
                       <p className="mt-0.5 text-xs text-[#4A4740]">
                         {item.output.width} × {item.output.height} px · {extFor(item.output.format).toUpperCase()}
+                        {item.output.retainedOriginal ? " · Original retained" : ""}
                       </p>
                       <p className="mt-1 text-xs tabular-nums">
                         {item.output.isSmaller ? (
                           <span className="font-semibold text-[#000000]">
                             {item.output.percentReduction}% smaller (saved {fmtBytes(item.output.savedBytes)})
+                          </span>
+                        ) : item.output.retainedOriginal ? (
+                          <span className="text-[#4A4740]">
+                            {item.output.note ?? "Original file retained because re-encoding would not reduce size."}
                           </span>
                         ) : (
                           <span className="text-[#4A4740]">
@@ -633,6 +726,11 @@ export function ImageCompressor() {
                           </span>
                         )}
                       </p>
+                      {!item.output.retainedOriginal && item.output.note && (
+                        <p className="mt-0.5 text-[11px] text-[#4A4740]">
+                          {item.output.note}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center self-end sm:self-center">

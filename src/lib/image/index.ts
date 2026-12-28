@@ -9,6 +9,8 @@ export {
 export { correctImageOrientation } from "./correctImageOrientation";
 export {
   canvasToBlob,
+  normalizeImageMime,
+  supportsWebpEncoding,
   type CanvasToBlobOptions,
   type SupportedCanvasOutputType,
 } from "./canvasToBlob";
@@ -27,10 +29,13 @@ export {
   compressBatch,
   createZipArchive,
   calculateSavings,
+  calculateBatchSavings,
+  inferCompressionFormat,
   resolveUniqueFilenames,
   isCompressedItem,
   isCompressionFailure,
   type CompressionFormat,
+  type CompressionDefaultFormat,
   type CompressionOptions,
   type BatchItemInput,
   type CompressedItem,
