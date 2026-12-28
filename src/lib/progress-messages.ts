@@ -466,10 +466,10 @@ export const POSITIVE_CANCEL_MESSAGE =
   "Oops, you cancelled this one! No worries — your original file is safe. Ready whenever you are! 💛";
 
 const SUCCESS_MESSAGES: Record<ToolKey, string> = {
-  "mp4-to-gif": "🎉 It's ready! Your looping GIF is waiting for you.",
-  "gif-compressor": "🎉 Beautifully done! Your lighter GIF is ready to download.",
-  "video-compressor": "🎉 All finished! Your compressed video is ready to download.",
-  "aspect-ratio": "🎉 Mission accomplished! Your reframed video is ready.",
+  "mp4-to-gif": "Your GIF is ready. Download it now.",
+  "gif-compressor": "Your optimized GIF is ready. Download it now.",
+  "video-compressor": "Your compressed video is ready. Download it now.",
+  "aspect-ratio": "Your resized video is ready. Download it now.",
 };
 
 export function getSuccessMessage(tool: ToolKey): string {

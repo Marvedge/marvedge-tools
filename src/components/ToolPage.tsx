@@ -54,7 +54,7 @@ export function ToolPage({
             {tool.name}
           </h1>
 
-          <p className="mt-2 max-w-2xl text-base leading-relaxed text-[#4A4740] sm:text-lg">
+          <p className="mt-2 max-w-2xl text-base font-semibold leading-relaxed text-[#171717] sm:text-lg">
             {tool.tagline}
           </p>
         </div>

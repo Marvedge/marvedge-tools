@@ -18,10 +18,10 @@ import type { MemoryBudgetOptions, MemoryBudgetEstimate, InputFileSizeCheckResul
  * Future limit adjustments require changing only the relevant MB values here.
  */
 export const VIDEO_CONFIG = {
-  /** Desktop maximum input file size in Megabytes (upload limit) */
-  DESKTOP_INPUT_MAX_MB: 250,
-  /** Mobile maximum input file size in Megabytes (upload limit) */
-  MOBILE_INPUT_MAX_MB: 150,
+  /** Desktop maximum input file size in Megabytes (1 GB upload limit) */
+  DESKTOP_INPUT_MAX_MB: 1024,
+  /** Mobile maximum input file size in Megabytes (1 GB upload limit) */
+  MOBILE_INPUT_MAX_MB: 1024,
   /** Advisory threshold in Megabytes to warn user about large files */
   LARGE_FILE_WARNING_MB: 200,
 

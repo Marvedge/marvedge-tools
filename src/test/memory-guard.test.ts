@@ -204,8 +204,8 @@ describe("Memory Guard — estimateMemoryBudget", () => {
       const { VIDEO_CONFIG, DEFAULT_THRESHOLD_MB, MOBILE_SAFE_THRESHOLD_MB } = await import(
         "@/lib/video-core/memory-guard"
       );
-      expect(VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB).toBe(250);
-      expect(VIDEO_CONFIG.MOBILE_INPUT_MAX_MB).toBe(150);
+      expect(VIDEO_CONFIG.DESKTOP_INPUT_MAX_MB).toBe(1024);
+      expect(VIDEO_CONFIG.MOBILE_INPUT_MAX_MB).toBe(1024);
       expect(VIDEO_CONFIG.LARGE_FILE_WARNING_MB).toBe(200);
       expect(VIDEO_CONFIG.HARD_MEMORY_CEILING_MB).toBe(2048);
       expect(VIDEO_CONFIG.DESKTOP_MEMORY_BUDGET_MB).toBe(2048);
@@ -219,13 +219,13 @@ describe("Memory Guard — estimateMemoryBudget", () => {
       const { validateInputFileSize, MAX_DESKTOP_INPUT_FILE_SIZE_BYTES } = await import(
         "@/lib/video-core/memory-guard"
       );
-      const mockFile = { size: threeHundredFiftyMb } as File;
+      const mockFile = { size: 1100 * 1024 * 1024 } as File;
       const result = validateInputFileSize(mockFile, false);
 
       expect(result.valid).toBe(false);
       expect(result.maxAllowedBytes).toBe(MAX_DESKTOP_INPUT_FILE_SIZE_BYTES);
-      expect(result.error).toContain("350.0 MB");
-      expect(result.error).toContain("exceeds the maximum in-browser processing limit of 250 MB");
+      expect(result.error).toContain("1100.0 MB");
+      expect(result.error).toContain("exceeds the maximum in-browser processing limit of 1024 MB");
     });
 
     it("accepts valid video file under 300 MB on desktop with advisory warning when > 200 MB", async () => {
@@ -243,12 +243,12 @@ describe("Memory Guard — estimateMemoryBudget", () => {
       const { validateInputFileSize, MAX_MOBILE_INPUT_FILE_SIZE_BYTES } = await import(
         "@/lib/video-core/memory-guard"
       );
-      const mockFile = { size: oneHundredSeventyMb } as File;
+      const mockFile = { size: 1100 * 1024 * 1024 } as File;
       const result = validateInputFileSize(mockFile, true);
 
       expect(result.valid).toBe(false);
       expect(result.maxAllowedBytes).toBe(MAX_MOBILE_INPUT_FILE_SIZE_BYTES);
-      expect(result.error).toContain("150 MB on mobile devices");
+      expect(result.error).toContain("1024 MB on mobile devices");
     });
 
     it("accepts normal 50 MB video files without warning or error on both desktop and mobile", async () => {

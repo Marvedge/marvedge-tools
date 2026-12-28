@@ -713,25 +713,6 @@ export function PdfTool() {
         multiple={mode === "merge"}
         label={mode === "merge" ? "Drop PDFs to merge & reorder pages" : "Drop a PDF to split or extract pages"}
         onFiles={handleFiles}
-        sample={{
-          label: mode === "merge" ? "Try two sample PDFs" : "Try a sample PDF",
-          busy: sampling || inspecting,
-          onPick: async () => {
-            setSampling(true);
-            try {
-              const sampleFiles =
-                mode === "merge"
-                  ? [
-                      await createSamplePdf("Quarterly Report", 3, "quarterly-report.pdf", true),
-                      await createSamplePdf("Invoice #1042", 2, "invoice-1042.pdf", false),
-                    ]
-                  : [await createSamplePdf("Project Handbook", 4, "handbook.pdf", true)];
-              await handleFiles(sampleFiles);
-            } finally {
-              if (!unmountedRef.current) setSampling(false);
-            }
-          },
-        }}
       />
 
       {inspecting && (

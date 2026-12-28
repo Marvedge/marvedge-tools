@@ -8,6 +8,38 @@ import { formatEstimatedSize } from "@/lib/output-estimate";
 export const SAMPLE_NOTE = "A dummy file so you can see the result before uploading your own.";
 export type Sample = { label: string; onPick: () => void; busy?: boolean; note?: string };
 
+export function useScrollToResult<T extends HTMLElement = HTMLDivElement>(
+  resultKey: string | number | boolean | null | undefined,
+) {
+  const ref = useRef<T | null>(null);
+  const lastKeyRef = useRef<string | number | boolean | null | undefined>(null);
+
+  useEffect(() => {
+    if (!resultKey) {
+      lastKeyRef.current = null;
+      return;
+    }
+    if (lastKeyRef.current === resultKey) return;
+    lastKeyRef.current = resultKey;
+
+    const el = ref.current;
+    if (!el || typeof el.scrollIntoView !== "function") return;
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    el.scrollIntoView({
+      behavior: reducedMotion ? "auto" : "smooth",
+      block: "center",
+      inline: "nearest",
+    });
+  }, [resultKey]);
+
+  return ref;
+}
+
 export const fmtBytes = (n: number) =>
   n < 1024
     ? `${n} B`
@@ -32,6 +64,9 @@ export function Dropzone({
   hint,
   disabled,
   sample,
+  maxBytes = 1024 * 1024 * 1024,
+  enableUploadSources = false,
+  showUploadButton = false,
 }: {
   accept: string;
   multiple?: boolean;
@@ -40,9 +75,94 @@ export function Dropzone({
   hint?: string;
   disabled?: boolean;
   sample?: Sample;
+  maxBytes?: number;
+  enableUploadSources?: boolean;
+  showUploadButton?: boolean;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
+  const [urlInput, setUrlInput] = useState("");
+  const [urlBusy, setUrlBusy] = useState(false);
+  const [urlProgress, setUrlProgress] = useState<number | null>(null);
+  const [urlErr, setUrlErr] = useState<string | null>(null);
+  const [previewMeta, setPreviewMeta] = useState<{ duration?: number; failed?: boolean } | null>(null);
+  const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
+  const [showUrlBar, setShowUrlBar] = useState(false);
+  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  const urlAbortRef = useRef<AbortController | null>(null);
+
+  const importFromUrl = async () => {
+    const trimmed = urlInput.trim();
+    if (!trimmed) {
+      setUrlErr("Please enter a direct file URL.");
+      return;
+    }
+    urlAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    urlAbortRef.current = ctrl;
+    setUrlBusy(true);
+    setUrlProgress(0);
+    setUrlErr(null);
+
+    try {
+      const res = await fetch("/api/import-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: trimmed, maxBytes }),
+        signal: ctrl.signal,
+      });
+
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(data?.error || `Failed to import URL (HTTP ${res.status}).`);
+      }
+
+      const contentType = res.headers.get("content-type") || "application/octet-stream";
+      const total = Number(res.headers.get("content-length") || "0");
+      const disposition = res.headers.get("content-disposition") || "";
+      const nameMatch = disposition.match(/filename="([^"]+)"/);
+      const filename = nameMatch?.[1] || trimmed.split("/").pop()?.split("?")[0] || "imported-file";
+
+      if (!res.body) {
+        const blob = await res.blob();
+        onFiles([new File([blob], filename, { type: contentType })]);
+        setUrlInput("");
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.byteLength;
+        if (received > maxBytes) {
+          await reader.cancel();
+          throw new Error("Remote file exceeds the maximum allowed file size.");
+        }
+        if (total > 0) {
+          setUrlProgress(Math.min(99, Math.round((received / total) * 100)));
+        }
+      }
+
+      const blob = new Blob(chunks as BlobPart[], { type: contentType });
+      setUrlProgress(100);
+      onFiles([new File([blob], filename, { type: contentType })]);
+      setUrlInput("");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setUrlErr("URL import cancelled.");
+      } else {
+        setUrlErr(err instanceof Error ? err.message : "Failed to import URL.");
+      }
+    } finally {
+      setUrlBusy(false);
+      setUrlProgress(null);
+      urlAbortRef.current = null;
+    }
+  };
   return (
     <div
       onDragOver={(e) => {
@@ -77,6 +197,210 @@ export function Dropzone({
           {hint ?? "Drag & drop or click to choose · processed on your device"}
         </span>
       </button>
+      {showUploadButton && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => ref.current?.click()}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#000000] px-5 py-2 text-xs font-semibold text-[#FFFFFF] shadow-sm transition-colors hover:bg-[#222222] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+          File Upload
+        </button>
+      )}
+      {enableUploadSources && (
+      <div className="relative flex w-full max-w-md flex-col items-center gap-2 pt-1">
+        <button
+          type="button"
+          disabled={disabled || urlBusy}
+          onClick={() => setSourceMenuOpen((o) => !o)}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-4 py-1.5 text-xs font-semibold text-[#000000] shadow-xs transition-colors hover:border-[#000000] hover:bg-[#FAF7F0] disabled:opacity-50"
+        >
+          Choose upload source ▾
+        </button>
+        {sourceMenuOpen && (
+          <div className="w-56 overflow-hidden rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] py-1 text-left shadow-md">
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMenuOpen(false);
+                setShowUrlBar(false);
+                setCloudNotice(null);
+                ref.current?.click();
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#000000] hover:bg-[#FAF7F0]"
+            >
+              <svg className="h-4 w-4 shrink-0 text-[#4A4740]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+              </svg>
+              From my computer
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMenuOpen(false);
+                setShowUrlBar(true);
+                setCloudNotice(null);
+                setUrlErr(null);
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#000000] hover:bg-[#FAF7F0]"
+            >
+              <svg className="h-4 w-4 shrink-0 text-[#4A4740]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+              By URL
+            </button>
+            <div className="my-1 border-t border-[#D6CCB5]/60" />
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMenuOpen(false);
+                setShowUrlBar(false);
+                setUrlErr(null);
+                setCloudNotice("Google Drive OAuth integration requires provider credentials in environment configuration.");
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#000000] hover:bg-[#FAF7F0]"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 87.3 78" aria-hidden="true">
+                <path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da" />
+                <path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47" />
+                <path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335" />
+                <path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d" />
+                <path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc" />
+                <path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00" />
+              </svg>
+              From Google Drive
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMenuOpen(false);
+                setShowUrlBar(false);
+                setUrlErr(null);
+                setCloudNotice("Dropbox OAuth integration requires provider credentials in environment configuration.");
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#000000] hover:bg-[#FAF7F0]"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="#0061FF" aria-hidden="true">
+                <path d="M6 2 0 6l6 4-6 4 6 4 6-4-6-4 6-4-6-4zm12 0-6 4 6 4-6 4 6 4 6-4-6-4 6-4-6-4zM6 19.5l6 4 6-4-6-4-6 4z" />
+              </svg>
+              From Dropbox
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMenuOpen(false);
+                setShowUrlBar(false);
+                setUrlErr(null);
+                setCloudNotice("OneDrive OAuth integration requires provider credentials in environment configuration.");
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#000000] hover:bg-[#FAF7F0]"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M14.5 9.5a5 5 0 0 0-9.3 1.7A3.8 3.8 0 0 0 5.5 18h13a3.5 3.5 0 0 0 .6-6.9 4.5 4.5 0 0 0-4.6-1.6z" fill="#0078D4" />
+                <path d="M10.2 11.2a4.5 4.5 0 0 1 8.3-.1A3.5 3.5 0 0 1 18.5 18H9.8a3.8 3.8 0 0 1 .4-6.8z" fill="#28A8EA" />
+              </svg>
+              From OneDrive
+            </button>
+          </div>
+        )}
+        {cloudNotice && !showUrlBar && (
+          <p className="text-xs font-medium text-[#4A4740]">{cloudNotice}</p>
+        )}
+        {showUrlBar && (
+          <div className="flex w-full flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                value={urlInput}
+                disabled={disabled || urlBusy}
+                onChange={(e) => {
+                  setUrlInput(e.target.value);
+                  setPreviewMeta(null);
+                  setUrlErr(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void importFromUrl();
+                  }
+                }}
+                placeholder="Paste a direct file URL (https://...)"
+                aria-label="Direct file URL"
+                className="min-w-0 flex-1 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-3.5 py-1.5 text-xs text-[#000000] placeholder:text-[#4A4740]/70 focus:border-[#000000] focus:outline-none disabled:opacity-60"
+              />
+              {urlBusy ? (
+                <button
+                  type="button"
+                  onClick={() => urlAbortRef.current?.abort()}
+                  className="shrink-0 cursor-pointer rounded-full border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                >
+                  {urlProgress !== null ? `Cancel (${urlProgress}%)` : "Cancel"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={disabled || !urlInput.trim()}
+                  onClick={() => void importFromUrl()}
+                  className="shrink-0 cursor-pointer rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-3.5 py-1.5 text-xs font-semibold text-[#000000] transition-colors hover:border-[#000000] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Import URL
+                </button>
+              )}
+            </div>
+            {urlErr && <p className="text-xs font-medium text-red-700">{urlErr}</p>}
+          </div>
+        )}
+        {(() => {
+          const trimmed = urlInput.trim();
+          if (!/^https?:\/\/.+/i.test(trimmed)) return null;
+          const cleanPath = trimmed.split("?")[0].toLowerCase();
+          const isVideo = /\.(mp4|mov|webm|m4v)$/.test(cleanPath);
+          const isImage = /\.(gif|png|jpe?g|webp|svg|ico|bmp)$/.test(cleanPath);
+          if (!isVideo && !isImage) return null;
+          const fname = cleanPath.split("/").pop() || "remote-file";
+          return (
+            <div className="grid gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] p-2.5 text-left">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#000000]">
+                <span className="truncate">{fname}</span>
+                {previewMeta?.duration ? (
+                  <span className="shrink-0 tabular-nums text-[#4A4740]">
+                    {previewMeta.duration.toFixed(1)}s
+                  </span>
+                ) : null}
+              </div>
+              {!previewMeta?.failed ? (
+                isVideo ? (
+                  <video
+                    src={trimmed}
+                    controls
+                    preload="metadata"
+                    onLoadedMetadata={(e) =>
+                      setPreviewMeta({ duration: e.currentTarget.duration })
+                    }
+                    onError={() => setPreviewMeta({ failed: true })}
+                    className="max-h-40 w-full rounded-lg bg-[#000000]"
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element -- Live URL preview
+                  <img
+                    src={trimmed}
+                    alt="URL preview"
+                    onError={() => setPreviewMeta({ failed: true })}
+                    className="max-h-36 w-full rounded-lg bg-[#FAF7F0] object-contain"
+                  />
+                )
+              ) : (
+                <p className="text-[11px] text-[#4A4740]">
+                  Inline preview unavailable (CORS or host restriction) — click Import URL to fetch securely.
+                </p>
+              )}
+            </div>
+          );
+        })()}
+      </div>
+      )}
       {sample && (
         <div className="flex flex-col items-center gap-1.5 pt-1">
           <button
@@ -92,6 +416,197 @@ export function Dropzone({
             )}
             {sample.busy ? "Loading sample…" : sample.label}
           </button>
+      <div className="relative flex w-full max-w-md flex-col items-center gap-2 pt-1">
+        <button
+          type="button"
+          disabled={disabled || urlBusy}
+          onClick={() => setSourceMenuOpen((o) => !o)}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-4 py-1.5 text-xs font-semibold text-[#000000] shadow-xs transition-colors hover:border-[#000000] hover:bg-[#FAF7F0] disabled:opacity-50"
+        >
+          Choose upload source ▾
+        </button>
+        {sourceMenuOpen && (
+          <div className="w-56 overflow-hidden rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] py-1 text-left shadow-md">
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMenuOpen(false);
+                setShowUrlBar(false);
+                setCloudNotice(null);
+                ref.current?.click();
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#000000] hover:bg-[#FAF7F0]"
+            >
+              <svg className="h-4 w-4 shrink-0 text-[#4A4740]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+              </svg>
+              From my computer
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMenuOpen(false);
+                setShowUrlBar(true);
+                setCloudNotice(null);
+                setUrlErr(null);
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#000000] hover:bg-[#FAF7F0]"
+            >
+              <svg className="h-4 w-4 shrink-0 text-[#4A4740]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+              By URL
+            </button>
+            <div className="my-1 border-t border-[#D6CCB5]/60" />
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMenuOpen(false);
+                setShowUrlBar(false);
+                setUrlErr(null);
+                setCloudNotice("Google Drive OAuth integration requires provider credentials in environment configuration.");
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#000000] hover:bg-[#FAF7F0]"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 87.3 78" aria-hidden="true">
+                <path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da" />
+                <path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47" />
+                <path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335" />
+                <path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d" />
+                <path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc" />
+                <path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00" />
+              </svg>
+              From Google Drive
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMenuOpen(false);
+                setShowUrlBar(false);
+                setUrlErr(null);
+                setCloudNotice("Dropbox OAuth integration requires provider credentials in environment configuration.");
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#000000] hover:bg-[#FAF7F0]"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="#0061FF" aria-hidden="true">
+                <path d="M6 2 0 6l6 4-6 4 6 4 6-4-6-4 6-4-6-4zm12 0-6 4 6 4-6 4 6 4 6-4-6-4 6-4-6-4zM6 19.5l6 4 6-4-6-4-6 4z" />
+              </svg>
+              From Dropbox
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMenuOpen(false);
+                setShowUrlBar(false);
+                setUrlErr(null);
+                setCloudNotice("OneDrive OAuth integration requires provider credentials in environment configuration.");
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#000000] hover:bg-[#FAF7F0]"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M14.5 9.5a5 5 0 0 0-9.3 1.7A3.8 3.8 0 0 0 5.5 18h13a3.5 3.5 0 0 0 .6-6.9 4.5 4.5 0 0 0-4.6-1.6z" fill="#0078D4" />
+                <path d="M10.2 11.2a4.5 4.5 0 0 1 8.3-.1A3.5 3.5 0 0 1 18.5 18H9.8a3.8 3.8 0 0 1 .4-6.8z" fill="#28A8EA" />
+              </svg>
+              From OneDrive
+            </button>
+          </div>
+        )}
+        {cloudNotice && !showUrlBar && (
+          <p className="text-xs font-medium text-[#4A4740]">{cloudNotice}</p>
+        )}
+        {showUrlBar && (
+          <div className="flex w-full flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                value={urlInput}
+                disabled={disabled || urlBusy}
+                onChange={(e) => {
+                  setUrlInput(e.target.value);
+                  setPreviewMeta(null);
+                  setUrlErr(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void importFromUrl();
+                  }
+                }}
+                placeholder="Paste a direct file URL (https://...)"
+                aria-label="Direct file URL"
+                className="min-w-0 flex-1 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-3.5 py-1.5 text-xs text-[#000000] placeholder:text-[#4A4740]/70 focus:border-[#000000] focus:outline-none disabled:opacity-60"
+              />
+              {urlBusy ? (
+                <button
+                  type="button"
+                  onClick={() => urlAbortRef.current?.abort()}
+                  className="shrink-0 cursor-pointer rounded-full border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                >
+                  {urlProgress !== null ? `Cancel (${urlProgress}%)` : "Cancel"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={disabled || !urlInput.trim()}
+                  onClick={() => void importFromUrl()}
+                  className="shrink-0 cursor-pointer rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-3.5 py-1.5 text-xs font-semibold text-[#000000] transition-colors hover:border-[#000000] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Import URL
+                </button>
+              )}
+            </div>
+            {urlErr && <p className="text-xs font-medium text-red-700">{urlErr}</p>}
+          </div>
+        )}
+        {(() => {
+          const trimmed = urlInput.trim();
+          if (!/^https?:\/\/.+/i.test(trimmed)) return null;
+          const cleanPath = trimmed.split("?")[0].toLowerCase();
+          const isVideo = /\.(mp4|mov|webm|m4v)$/.test(cleanPath);
+          const isImage = /\.(gif|png|jpe?g|webp|svg|ico|bmp)$/.test(cleanPath);
+          if (!isVideo && !isImage) return null;
+          const fname = cleanPath.split("/").pop() || "remote-file";
+          return (
+            <div className="grid gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] p-2.5 text-left">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#000000]">
+                <span className="truncate">{fname}</span>
+                {previewMeta?.duration ? (
+                  <span className="shrink-0 tabular-nums text-[#4A4740]">
+                    {previewMeta.duration.toFixed(1)}s
+                  </span>
+                ) : null}
+              </div>
+              {!previewMeta?.failed ? (
+                isVideo ? (
+                  <video
+                    src={trimmed}
+                    controls
+                    preload="metadata"
+                    onLoadedMetadata={(e) =>
+                      setPreviewMeta({ duration: e.currentTarget.duration })
+                    }
+                    onError={() => setPreviewMeta({ failed: true })}
+                    className="max-h-40 w-full rounded-lg bg-[#000000]"
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element -- Live URL preview
+                  <img
+                    src={trimmed}
+                    alt="URL preview"
+                    onError={() => setPreviewMeta({ failed: true })}
+                    className="max-h-36 w-full rounded-lg bg-[#FAF7F0] object-contain"
+                  />
+                )
+              ) : (
+                <p className="text-[11px] text-[#4A4740]">
+                  Inline preview unavailable (CORS or host restriction) — click Import URL to fetch securely.
+                </p>
+              )}
+            </div>
+          );
+        })()}
+      </div>
           <p className="text-xs text-[#4A4740]">{sample.note ?? SAMPLE_NOTE}</p>
         </div>
       )}
@@ -252,6 +767,74 @@ export interface ProTipItem {
 
 const PRO_TIP_INTERVAL_MS = 5500;
 
+export function SuccessMessage({ message }: { message: string }) {
+  const words = message.trim().split(/\s+/);
+  const [visibleCount, setVisibleCount] = useState(0);
+  const [showCheck, setShowCheck] = useState(false);
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  useEffect(() => {
+    if (reducedMotion) {
+      setVisibleCount(words.length);
+      setShowCheck(true);
+      return;
+    }
+    setVisibleCount(0);
+    setShowCheck(false);
+    let idx = 0;
+    const timer = setInterval(() => {
+      idx += 1;
+      setVisibleCount(idx);
+      if (idx >= words.length) {
+        clearInterval(timer);
+        setTimeout(() => setShowCheck(true), 120);
+      }
+    }, 85);
+    return () => clearInterval(timer);
+  }, [message, words.length, reducedMotion]);
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-[2.75rem] items-center justify-between gap-2.5 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3 py-2 text-xs font-semibold text-[#171717]"
+    >
+      <p className="min-w-0 flex-1 leading-snug">
+        {words.map((word, i) => {
+          const shown = i < visibleCount;
+          return (
+            <span
+              key={`${i}-${word}`}
+              className={`inline-block mr-1 ${
+                reducedMotion ? "" : "transition-all duration-200 ease-out"
+              } ${
+                shown ? "translate-y-0 scale-100 opacity-100" : "translate-y-1 scale-95 opacity-0"
+              }`}
+            >
+              {word}
+            </span>
+          );
+        })}
+      </p>
+      <span
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+          reducedMotion ? "" : "transition-all duration-300 ease-out"
+        } ${
+          showCheck ? "scale-100 opacity-100" : "scale-75 opacity-0"
+        }`}
+        aria-hidden="true"
+      >
+        <svg className="h-4 w-4 text-[#16A34A]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      </span>
+    </div>
+  );
+}
+
 export function ProTip({
   heading,
   children,
@@ -396,7 +979,7 @@ export function ProTip({
         )}
       </div>
       <p
-        className={`min-w-0 leading-snug text-[#3D3A34] [&_strong]:font-semibold [&_strong]:text-[#000000] ${
+        className={`min-w-0 min-h-[2.75em] line-clamp-2 leading-snug text-[#3D3A34] [&_strong]:font-semibold [&_strong]:text-[#000000] ${
           prefersReducedMotion ? "" : "transition-opacity duration-200"
         } ${fading ? "opacity-0" : "opacity-100"}`}
       >
