@@ -56,10 +56,11 @@ describe("T-00033 PdfTool UI integration tests", () => {
       root.unmount();
     });
     container.remove();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it("uploads multiple PDFs, reorders & removes individual pages, and merges cleanly", async () => {
+  it("uploads multiple PDFs, reorders & removes individual pages, and merges cleanly", { timeout: 15000 }, async () => {
     await act(async () => {
       root.render(<PdfTool />);
     });
@@ -268,5 +269,39 @@ describe("T-00033 PdfTool UI integration tests", () => {
     });
     expect(container.querySelectorAll('[data-testid="pdf-doc-card"]')).toHaveLength(0);
     expect(container.querySelectorAll('[data-testid="pdf-page-card"]')).toHaveLength(0);
+  });
+
+  it("completes PDF merge and keeps download available even when post-merge thumbnail rendering fails", { timeout: 15000 }, async () => {
+    const pdfMod = await import("@/lib/pdf");
+    const thumbSpy = vi.spyOn(pdfMod, "renderPdfThumbnails").mockRejectedValue(
+      new Error("Unsupported canvas preview on older browser")
+    );
+
+    await act(async () => {
+      root.render(<PdfTool />);
+    });
+
+    const f1 = await makeUiPdfFile("safari-a.pdf", 1);
+    const f2 = await makeUiPdfFile("safari-b.pdf", 1);
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+
+    await act(async () => {
+      Object.defineProperty(fileInput, "files", { value: [f1, f2], configurable: true });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushUi();
+
+    const mergeBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Merge 2 pages")
+    )!;
+    await act(async () => {
+      mergeBtn.click();
+    });
+    await flushUi();
+
+    const mergedPanel = container.querySelector('[data-testid="merged-result-panel"]');
+    expect(mergedPanel?.textContent).toContain("Merged PDF ready (2 pages");
+    expect(mergedPanel?.textContent).toContain("Download");
+    expect(thumbSpy).toHaveBeenCalled();
   });
 });

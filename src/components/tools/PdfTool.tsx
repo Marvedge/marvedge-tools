@@ -571,19 +571,29 @@ export function PdfTool() {
       setMergedOutput(merged);
       setProgressText(null);
 
-      // Generate up to 12 preview thumbnails of the merged PDF
+      // Generate up to 12 optional preview thumbnails of the merged PDF.
+      // Preview rendering failures (e.g. older Safari / disabled Web Worker) must not invalidate the merged PDF.
       const previewBudget = Math.min(merged.pageCount, 12);
       if (previewBudget > 0) {
-        const thumbs = await renderPdfThumbnails(merged.bytes, {
-          maxWidth: 140,
-          maxPagesToRender: previewBudget,
-          concurrency: 2,
-          signal,
-        });
-        if (!unmountedRef.current && !signal.aborted) {
-          setMergedPreviewThumbs(thumbs);
-        } else {
-          revokeThumbnailUrls(thumbs);
+        try {
+          const thumbs = await renderPdfThumbnails(merged.bytes, {
+            maxWidth: 140,
+            maxPagesToRender: previewBudget,
+            concurrency: 2,
+            signal,
+          });
+          if (!unmountedRef.current && !signal.aborted) {
+            setMergedPreviewThumbs(thumbs);
+          } else {
+            revokeThumbnailUrls(thumbs);
+          }
+        } catch {
+          if (!unmountedRef.current && !signal.aborted) {
+            setWarning((prev) =>
+              prev ||
+              "Merged PDF is ready to download, though preview thumbnails could not be rendered in this browser."
+            );
+          }
         }
       }
     } catch (e) {

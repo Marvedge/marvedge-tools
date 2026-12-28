@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import JSZip from "jszip";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -527,6 +529,42 @@ describe("T-00033 PDF Merger & Splitter Engine", () => {
 
       controller.finish();
       expect(controller.isBusy()).toBe(false);
+    });
+  });
+
+  describe("Safari & older browser compatibility", () => {
+    it("reads PDF bytes via FileReader fallback when File.prototype.arrayBuffer is unavailable", async () => {
+      const pdfFile = await makeRealPdfFile("fallback.pdf", [
+        { width: 595, height: 842, text: "Page 1" },
+        { width: 842, height: 595, text: "Page 2" },
+      ]);
+      const rawBytes = new Uint8Array(await pdfFile.arrayBuffer());
+      const legacyFile = new File([rawBytes], "legacy-safari.pdf", { type: "application/pdf" });
+      Object.defineProperty(legacyFile, "arrayBuffer", {
+        value: undefined,
+        configurable: true,
+      });
+
+      const inspected = await inspectPdfFile(legacyFile);
+      expect(inspected.status).toBe("ready");
+      expect(inspected.pageCount).toBe(2);
+      expect(inspected.canModify).toBe(true);
+    });
+
+    it("uses the legacy pdfjs-dist worker and entry point for older Safari compatibility", () => {
+      const thumbnailsSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/lib/pdf/thumbnails.ts"),
+        "utf8"
+      );
+      expect(thumbnailsSrc).toContain("pdfjs-dist/legacy/build/pdf.mjs");
+
+      const publicWorkerPath = path.resolve(process.cwd(), "public/pdf.worker.min.mjs");
+      const legacyWorkerPath = path.resolve(
+        process.cwd(),
+        "node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs"
+      );
+      expect(fs.existsSync(publicWorkerPath)).toBe(true);
+      expect(fs.statSync(publicWorkerPath).size).toBe(fs.statSync(legacyWorkerPath).size);
     });
   });
 });
