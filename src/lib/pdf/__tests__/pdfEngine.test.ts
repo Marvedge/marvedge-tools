@@ -564,7 +564,11 @@ describe("T-00033 PDF Merger & Splitter Engine", () => {
         "node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs"
       );
       expect(fs.existsSync(publicWorkerPath)).toBe(true);
-      expect(fs.statSync(publicWorkerPath).size).toBe(fs.statSync(legacyWorkerPath).size);
+      expect(fs.existsSync(legacyWorkerPath)).toBe(true);
+      const normalizeEol = (content: string) => content.replace(/\r\n/g, "\n");
+      const publicWorkerSrc = normalizeEol(fs.readFileSync(publicWorkerPath, "utf8"));
+      const legacyWorkerSrc = normalizeEol(fs.readFileSync(legacyWorkerPath, "utf8"));
+      expect(publicWorkerSrc).toBe(legacyWorkerSrc);
     });
   });
 });
