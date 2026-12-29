@@ -12,12 +12,15 @@ import {
   Link2,
   Loader2,
   Lock,
+  Mail,
   MousePointerClick,
   Plus,
   Power,
+  QrCode,
   RefreshCw,
   Trash2,
 } from "lucide-react";
+import QRCode from "qrcode";
 import { getLinkInfo, updateLink } from "@/lib/links.functions";
 import { CopyBtn, ErrorNote, inputCls } from "../ui";
 import { formatLinkDate, formatLinkError, getStatusBadge } from "./links-ui-helpers";
@@ -226,8 +229,15 @@ function CreatorLinkCard({
   const [showPwEdit, setShowPwEdit] = useState(false);
   const [newPw, setNewPw] = useState("");
 
+  const [showQr, setShowQr] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState("");
+
   const [copiedToken, setCopiedToken] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
+  const [replyPw, setReplyPw] = useState("");
+  const [showReqManage, setShowReqManage] = useState(false);
+  const [reqManageTab, setReqManageTab] = useState<"mail" | "forgot">("mail");
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const fetchStats = useCallback(async () => {
     setLoading(true);
@@ -350,10 +360,14 @@ function CreatorLinkCard({
     }
   };
 
-  const savePassword = async (remove = false) => {
+  const savePassword = async () => {
     setActionErr(null);
     setActionMsg(null);
-    if (!remove && newPw.length < MIN_LINK_PASSWORD_LENGTH) {
+    if (stats?.hasPassword) {
+      setActionErr("Use Forgot / Reset Password to change or remove an existing password.");
+      return;
+    }
+    if (newPw.length < MIN_LINK_PASSWORD_LENGTH) {
       setActionErr(`Password must be at least ${MIN_LINK_PASSWORD_LENGTH} characters.`);
       return;
     }
@@ -363,7 +377,7 @@ function CreatorLinkCard({
         data: {
           code: item.code,
           creatorToken: item.creatorToken,
-          password: remove ? null : newPw,
+          password: newPw,
         },
       });
       if (!res.ok) {
@@ -378,15 +392,17 @@ function CreatorLinkCard({
                 hasPassword: res.link.hasPassword,
                 failedPasswordAttempts: 0,
                 tooManyPasswordAttempts: false,
+                passwordRequestsCount: 0,
+                passwordRequests: [],
               }
             : prev,
         );
-        setActionMsg(remove ? "Password protection removed." : "Password updated. Failed attempts reset.");
+        setActionMsg("Password set.");
         void fetchStats();
         setTimeout(() => setActionMsg(null), 3000);
       }
     } catch {
-      setActionErr("Failed to update password.");
+      setActionErr("Failed to set password.");
     } finally {
       setActionBusy(false);
     }
@@ -404,10 +420,51 @@ function CreatorLinkCard({
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const shortUrl = `${origin}/go/${item.code}`;
+
+  useEffect(() => {
+    if (!showQr || !shortUrl) return;
+    let cancelled = false;
+    QRCode.toDataURL(shortUrl, {
+      width: 320,
+      margin: 1,
+      color: { dark: "#000000", light: "#FFFFFF" },
+    })
+      .then((dataUrl) => {
+        if (!cancelled) setQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showQr, shortUrl]);
   const badge = getStatusBadge(stats?.status ?? "loading", stats?.expiresAt);
   const showTooManyAttemptsAlert = Boolean(
     stats?.tooManyPasswordAttempts || (stats?.failedPasswordAttempts ?? 0) >= 3,
   );
+  const passwordRequestsCount = stats?.passwordRequestsCount ?? 0;
+  const passwordRequests = stats?.passwordRequests ?? [];
+
+  const buildPasswordEmailParts = (email: string) => {
+    const subject = `Password for short link /go/${item.code}`;
+    const pwLine = replyPw.trim() ? `Password: ${replyPw.trim()}` : "Password: [enter password here]";
+    const body = `Hi,\n\nHere is the password you requested for the Marvedge short link:\n${shortUrl}\n\n${pwLine}\n`;
+    const mailtoHref = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const gmailHref = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    return { subject, body, mailtoHref, gmailHref };
+  };
+
+  const copyPasswordMessage = async (id: string, email: string) => {
+    const { subject, body } = buildPasswordEmailParts(email);
+    try {
+      await navigator.clipboard.writeText(`To: ${email}\nSubject: ${subject}\n\n${body}`);
+      setCopiedMsgId(id);
+      setTimeout(() => setCopiedMsgId((prev) => (prev === id ? null : prev)), 2000);
+    } catch {
+      // Ignore clipboard error
+    }
+  };
 
   return (
     <article
@@ -426,7 +483,7 @@ function CreatorLinkCard({
               /go/{item.code}
               <ExternalLink className="h-3 w-3 text-[#537190]" aria-hidden="true" />
             </a>
-            <CopyBtn text={shortUrl} />
+            <CopyBtn text={shortUrl} size="xs" />
 
             <span
               className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badge.badgeCls}`}
@@ -442,6 +499,16 @@ function CreatorLinkCard({
               >
                 <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
                 Too many attempts
+              </span>
+            )}
+
+            {passwordRequestsCount > 0 && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-[#7895B2]/45 bg-[#7895B2]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#2E4863]"
+                title="Visitors have requested the password for this link"
+              >
+                <Key className="h-3 w-3 shrink-0" aria-hidden="true" />
+                {passwordRequestsCount} password request{passwordRequestsCount === 1 ? "" : "s"}
               </span>
             )}
           </div>
@@ -547,10 +614,196 @@ function CreatorLinkCard({
           <div>
             <strong>Too many attempts:</strong>{" "}
             {stats?.failedPasswordAttempts && stats.failedPasswordAttempts > 0
-              ? `${stats.failedPasswordAttempts} failed password attempts were detected on this link.`
+              ? `${stats.failedPasswordAttempts} of ${stats.maxPasswordAttempts ?? 10} failed password attempts detected before auto-disable.`
               : "Multiple failed password attempts were detected on this link."}{" "}
             Consider updating the password or disabling the link.
           </div>
+        </div>
+      )}
+
+      {passwordRequestsCount > 0 && (
+        <div
+          role="status"
+          className="mt-3 space-y-2.5 rounded-xl border border-[#7895B2]/45 bg-[#7895B2]/10 p-3 text-xs text-[#2E4863]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <Key className="mt-0.5 h-4 w-4 shrink-0 text-[#537190]" aria-hidden="true" />
+              <span>
+                <strong>Password requested:</strong> {passwordRequestsCount} visitor
+                {passwordRequestsCount === 1 ? " has" : "s have"} requested access to this link.
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-expanded={showReqManage}
+              onClick={() => setShowReqManage((open) => !open)}
+              className="shrink-0 cursor-pointer rounded-lg border border-[#7895B2]/50 bg-[#FFFFFF] px-3 py-1 text-[11px] font-semibold text-[#000000] transition-colors hover:bg-[#FAF7F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+            >
+              {showReqManage ? "Close" : "Manage"}
+            </button>
+          </div>
+
+          {showReqManage && (
+            <div className="space-y-3 border-t border-[#7895B2]/25 pt-2.5">
+              <div
+                role="tablist"
+                aria-label="Password request options"
+                className="inline-flex rounded-xl border border-[#7895B2]/35 bg-[#FFFFFF] p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={reqManageTab === "mail"}
+                  onClick={() => setReqManageTab("mail")}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                    reqManageTab === "mail"
+                      ? "bg-[#000000] text-[#FFFFFF]"
+                      : "text-[#4A4740] hover:text-[#000000]"
+                  }`}
+                >
+                  <Mail className="h-3 w-3" aria-hidden="true" />
+                  Send via Email
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={reqManageTab === "forgot"}
+                  onClick={() => setReqManageTab("forgot")}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                    reqManageTab === "forgot"
+                      ? "bg-[#000000] text-[#FFFFFF]"
+                      : "text-[#4A4740] hover:text-[#000000]"
+                  }`}
+                >
+                  <Lock className="h-3 w-3" aria-hidden="true" />
+                  Forgot Password
+                </button>
+              </div>
+
+              {reqManageTab === "mail" ? (
+                passwordRequests.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        htmlFor={`reply-pw-${item.code}`}
+                        className="text-[11px] font-semibold text-[#2E4863]"
+                      >
+                        Password to include in email (optional):
+                      </label>
+                      <input
+                        id={`reply-pw-${item.code}`}
+                        type="text"
+                        value={replyPw}
+                        onChange={(e) => setReplyPw(e.target.value)}
+                        placeholder="Type password to pre-fill email draft"
+                        className="min-w-[200px] flex-1 rounded-lg border border-[#7895B2]/40 bg-[#FFFFFF] px-2.5 py-1 text-xs text-[#000000] placeholder:text-[#4A4740]/60 focus:border-[#000000] focus:outline-none"
+                      />
+                    </div>
+
+                    <ul className="space-y-1.5" aria-label="Password access requests">
+                      {passwordRequests.map((req) => (
+                        <li
+                          key={req.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-2 text-[#000000]"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate font-mono text-xs font-semibold">
+                                {req.email || "No email provided"}
+                              </span>
+                              {req.createdAt && (
+                                <span className="text-[10px] text-[#4A4740]">
+                                  {formatLinkDate(req.createdAt)}
+                                </span>
+                              )}
+                            </div>
+                            {req.note && (
+                              <p className="text-[11px] text-[#4A4740]">&ldquo;{req.note}&rdquo;</p>
+                            )}
+                          </div>
+                          {req.email && (() => {
+                            const { mailtoHref, gmailHref } = buildPasswordEmailParts(req.email);
+                            return (
+                              <div className="flex flex-wrap shrink-0 items-center gap-1.5">
+                                <CopyBtn text={req.email} size="xs" label="Copy Email" />
+                                <button
+                                  type="button"
+                                  onClick={() => copyPasswordMessage(req.id, req.email!)}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-3 py-1.5 text-[11px] font-semibold text-[#000000] transition-colors hover:bg-[#E8DFCA] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+                                >
+                                  {copiedMsgId === req.id ? (
+                                    <>
+                                      <Check className="h-3 w-3 text-emerald-600" aria-hidden="true" />
+                                      Copied
+                                    </>
+                                  ) : (
+                                    "Copy Message"
+                                  )}
+                                </button>
+                                <a
+                                  href={mailtoHref}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1.5 text-[11px] font-semibold text-[#000000] transition-colors hover:bg-[#FAF7F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+                                  title="Opens your device's default mail app (requires one to be configured)"
+                                >
+                                  <Mail className="h-3 w-3 text-[#537190]" aria-hidden="true" />
+                                  Mail App
+                                </a>
+                                <a
+                                  href={gmailHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#000000] px-3 py-1.5 text-[11px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#1A1A1A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+                                >
+                                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                  Send in Gmail
+                                </a>
+                              </div>
+                            );
+                          })()}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-2 text-[11px] text-[#4A4740]">
+                    No requester email addresses are available for this request.
+                  </p>
+                )
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-2.5 text-[#000000]">
+                  <p className="min-w-[200px] flex-1 text-[11px] leading-relaxed text-[#4A4740]">
+                    {stats?.hasPassword
+                      ? "Use the Forgot Password flow with your Creator Management Key to reset or remove the password. This also clears pending requests and failed attempt lockouts."
+                      : "This link does not have a password set right now."}
+                  </p>
+                  {stats?.hasPassword ? (
+                    <a
+                      href={`/forgot-password/${encodeURIComponent(item.code)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#000000] px-3.5 py-1.5 text-[11px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#1A1A1A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+                    >
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      Open Forgot Password
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPwEdit(true);
+                        setShowExpiryEdit(false);
+                      }}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#000000] px-3.5 py-1.5 text-[11px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#1A1A1A]"
+                    >
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      Add Password
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -592,6 +845,7 @@ function CreatorLinkCard({
           onClick={() => {
             setShowExpiryEdit((s) => !s);
             setShowPwEdit(false);
+            setShowQr(false);
           }}
           disabled={stats?.status === "blocked"}
           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#000000] hover:bg-[#FAF7F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:opacity-50"
@@ -600,17 +854,44 @@ function CreatorLinkCard({
           Edit Expiry
         </button>
 
+        {stats?.hasPassword ? (
+          <a
+            href={`/forgot-password/${encodeURIComponent(item.code)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#000000] hover:bg-[#FAF7F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+          >
+            <Lock className="h-3.5 w-3.5 text-[#537190]" aria-hidden="true" />
+            Reset / Remove Password
+          </a>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setShowPwEdit((s) => !s);
+              setShowExpiryEdit(false);
+              setShowQr(false);
+            }}
+            disabled={stats?.status === "blocked"}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#000000] hover:bg-[#FAF7F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:opacity-50"
+          >
+            <Lock className="h-3.5 w-3.5 text-[#537190]" aria-hidden="true" />
+            Add Password
+          </button>
+        )}
+
         <button
           type="button"
+          aria-expanded={showQr}
           onClick={() => {
-            setShowPwEdit((s) => !s);
+            setShowQr((s) => !s);
             setShowExpiryEdit(false);
+            setShowPwEdit(false);
           }}
-          disabled={stats?.status === "blocked"}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#000000] hover:bg-[#FAF7F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:opacity-50"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#000000] hover:bg-[#FAF7F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
         >
-          <Lock className="h-3.5 w-3.5 text-[#537190]" aria-hidden="true" />
-          Password
+          <QrCode className="h-3.5 w-3.5 text-[#537190]" aria-hidden="true" />
+          QR Code
         </button>
 
         <button
@@ -710,43 +991,86 @@ function CreatorLinkCard({
         </div>
       )}
 
-      {/* Sub-panel: Password Editor */}
-      {showPwEdit && (
+      {/* Sub-panel: QR Code */}
+      {showQr && (
+        <div className="mt-3 flex flex-wrap items-center gap-4 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 text-xs">
+          {qrDataUrl ? (
+            <a
+              href={qrDataUrl}
+              download={`qr-${item.code}.png`}
+              title="Download QR code"
+              className="shrink-0 rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] p-2.5 text-center transition-colors hover:border-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={qrDataUrl}
+                alt={`QR code for ${shortUrl}`}
+                width={128}
+                height={128}
+                className="h-32 w-32 rounded-md"
+              />
+            </a>
+          ) : (
+            <div className="grid h-36 w-36 shrink-0 place-items-center rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] text-[#4A4740]">
+              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1 space-y-2">
+            <p className="font-semibold text-[#000000]">QR Code for /go/{item.code}</p>
+            <p className="text-[#4A4740]">
+              Scan this code with any camera app to open your short link directly, or download it
+              as a PNG image.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {qrDataUrl && (
+                <a
+                  href={qrDataUrl}
+                  download={`qr-${item.code}.png`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#000000] px-3.5 py-1.5 font-semibold text-[#FFFFFF] hover:bg-[#1A1A1A]"
+                >
+                  <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                  Download PNG
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowQr(false)}
+                className="rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1.5 font-semibold text-[#4A4740] hover:text-[#000000]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sub-panel: Create Password (only when link has no password yet) */}
+      {showPwEdit && !stats?.hasPassword && (
         <div className="mt-3 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-3 text-xs space-y-2">
-          <label className="block font-semibold text-[#000000]">Update Password:</label>
+          <label className="block font-semibold text-[#000000]">Create Password:</label>
           <PasswordInput
-            ariaLabel="Update password"
+            ariaLabel="Create password"
             value={newPw}
             onChange={setNewPw}
             className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
           />
           <PasswordStrengthBar password={newPw} />
-          <div className="flex flex-wrap justify-between gap-2 pt-1">
+          <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
-              onClick={() => savePassword(true)}
-              disabled={actionBusy}
-              className="rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] px-2.5 py-1 font-semibold text-[#9F2D18] hover:bg-[#D95338]/10 disabled:opacity-50"
+              onClick={() => setShowPwEdit(false)}
+              className="rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1 font-semibold text-[#4A4740]"
             >
-              Remove Password
+              Cancel
             </button>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setShowPwEdit(false)}
-                className="rounded-lg border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1 font-semibold text-[#4A4740]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => savePassword(false)}
-                disabled={actionBusy || !newPw}
-                className="rounded-lg bg-[#000000] px-3.5 py-1 font-semibold text-[#FFFFFF] hover:bg-[#1A1A1A] disabled:opacity-50"
-              >
-                Set Password
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={savePassword}
+              disabled={actionBusy || !newPw}
+              className="rounded-lg bg-[#000000] px-3.5 py-1 font-semibold text-[#FFFFFF] hover:bg-[#1A1A1A] disabled:opacity-50"
+            >
+              Set Password
+            </button>
           </div>
         </div>
       )}

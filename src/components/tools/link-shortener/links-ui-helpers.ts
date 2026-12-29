@@ -38,7 +38,7 @@ export function formatLinkError(error: string, retryAfter?: number): string {
       return "This destination domain is blocked due to security or policy violations.";
     case "invalid_url":
     case "invalid_request":
-      return "Check the link and custom name (3–40 letters, numbers, - or _; password at least 4 characters).";
+      return "Check the link and custom name (3–40 letters, numbers, - or _; password at least 8 characters).";
     case "rate_limited":
       return typeof retryAfter === "number" && retryAfter > 0
         ? `Too many requests. Please try again in ${retryAfter}s.`
@@ -53,7 +53,7 @@ export function formatLinkError(error: string, retryAfter?: number): string {
       return "Links under moderation review or blocked by administrators cannot have their status altered.";
     default:
       if (error.includes("[") && error.includes("]")) {
-        return "Check the link and custom name (3–40 letters, numbers, - or _; password at least 4 characters).";
+        return "Check the link and custom name (3–40 letters, numbers, - or _; password at least 8 characters).";
       }
       return error || "An unexpected error occurred.";
   }
