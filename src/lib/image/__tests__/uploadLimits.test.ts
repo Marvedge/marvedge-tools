@@ -492,8 +492,8 @@ describe("Image tools file-upload size audit & boundary regression suite", () =>
         expect(validateQrLogoFile({ name: "logo.png", type: "image/png", size: s })).toContain("5 MB");
       }
 
-      // GIF Compressor: 1024 MB (1 GB) on master
-      for (const s of [1 * MB, 5 * MB, 250 * MB, GIF_MAX_FILE_SIZE_BYTES - 1, GIF_MAX_FILE_SIZE_BYTES]) {
+      // GIF Compressor: 50 MB on master
+      for (const s of [1 * MB, 5 * MB, 25 * MB, GIF_MAX_FILE_SIZE_BYTES - 1, GIF_MAX_FILE_SIZE_BYTES]) {
         expect(validateGifFile(makeSizedFile("anim.gif", "image/gif", s, makeGifHeader())).valid).toBe(true);
       }
       for (const s of [GIF_MAX_FILE_SIZE_BYTES + 1, 2 * GIF_MAX_FILE_SIZE_BYTES, GIF_MAX_FILE_SIZE_BYTES + 250 * MB]) {
