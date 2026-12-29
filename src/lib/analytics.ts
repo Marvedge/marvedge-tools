@@ -1,4 +1,5 @@
 import { getAnalyticsConsent } from "./analytics-consent";
+import type { QrType, QrExportFormat } from "./qr-types";
 
 export type QrAnalyticsEvent =
   | "qr_type_selected"
@@ -9,13 +10,13 @@ export type QrAnalyticsEvent =
 
 type QrAnalyticsProperties = {
   qr_type_selected: {
-    type: "url" | "text" | "wifi" | "email" | "phone" | "vcard";
+    type: QrType;
   };
   qr_mode_selected: {
     mode: "design" | "print" | "collage";
   };
   qr_downloaded: {
-    format: "png" | "svg";
+    format: QrExportFormat;
   };
   qr_print_requested: {
     mode: "design" | "print" | "collage";
