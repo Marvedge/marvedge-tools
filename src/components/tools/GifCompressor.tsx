@@ -575,6 +575,11 @@ export function GifCompressor() {
       if (blob.size === 0) {
         throw new Error("Compressed GIF output is empty. Please try different settings.");
       }
+      if (blob.size >= file.size) {
+        throw new Error(
+          `This GIF is already highly optimized (${fmtBytes(file.size)}). With current settings, output was ${fmtBytes(blob.size)} — lower Size, Colors, or Frame Skip to make it smaller.`,
+        );
+      }
       setProgress(100);
       setProgressStatus("Your GIF is ready to download!");
       setRes({
@@ -625,7 +630,8 @@ export function GifCompressor() {
         <Dropzone
           accept="image/gif"
           label="Drop a GIF. Make it lighter, keep it brilliant."
-          hint="Animated GIF (.gif) · Up to 1 GB"
+          hint="Animated GIF (.gif) · Up to 50 MB"
+          maxBytes={50 * 1024 * 1024}
           onFiles={([f]) => choose(f)}
           showUploadButton
         />
@@ -656,7 +662,7 @@ export function GifCompressor() {
               <span className="truncate text-[#000000]">Original: {file.name}</span>
               <span className="tabular-nums">
                 {fmtBytes(file.size)}
-                {origDims ? ` · ${origDims.w}×${origDims.h} px` : ""} · Max: 1 GB
+                {origDims ? ` · ${origDims.w}×${origDims.h} px` : ""} · Max: 50 MB
               </span>
             </div>
           </div>

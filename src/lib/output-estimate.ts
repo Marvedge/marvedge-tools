@@ -112,10 +112,11 @@ export function estimateGifCompressorSize(input: GifCompressorEstimateInput): Ou
   const bitDepth = Math.max(2, Math.ceil(Math.log2(Math.max(2, colors))));
   const colorFactor = 0.55 + (bitDepth / 8) * 0.45; // 64 colors (~6-bit) -> ~0.89x; 256 -> ~1.0x
 
-  // Account for re-encoding overhead (per-frame palettes in gifenc can keep minimum floor)
-  const rawEstimate = originalBytes * scaleFactor * frameFactor * colorFactor;
+  // Account for transparent-delta LZW + palette optimization; never predict >= originalBytes
+  const rawEstimate = originalBytes * scaleFactor * frameFactor * colorFactor * 0.85;
   const minFloor = Math.min(originalBytes * 0.15, 16 * 1024);
-  const estimatedBytes = Math.round(Math.max(minFloor, rawEstimate));
+  const maxCeiling = Math.max(1, Math.floor(originalBytes * 0.92));
+  const estimatedBytes = Math.round(Math.min(maxCeiling, Math.max(minFloor, rawEstimate)));
 
   const outW = Math.max(1, Math.round(sourceWidth * (scalePct / 100)));
   const outH = Math.max(1, Math.round(sourceHeight * (scalePct / 100)));

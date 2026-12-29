@@ -11,14 +11,14 @@ import {
 
 describe("GIF Compressor — Upload Limit & Memory Estimation", () => {
   it("enforces the 100 MB upload limit consistently", () => {
-    expect(GIF_MAX_FILE_SIZE_MB).toBe(1024);
+    expect(GIF_MAX_FILE_SIZE_MB).toBe(50);
 
     expect(validateGifFile({ name: "empty.gif", type: "image/gif", size: 0 }).valid).toBe(false);
     expect(validateGifFile({ name: "clip.mp4", type: "video/mp4", size: 1024 }).valid).toBe(false);
 
-    // 70.67 MB allowed
+    // 45 MB allowed
     expect(
-      validateGifFile({ name: "big.gif", type: "image/gif", size: Math.round(70.67 * 1024 * 1024) })
+      validateGifFile({ name: "big.gif", type: "image/gif", size: Math.round(45 * 1024 * 1024) })
         .valid,
     ).toBe(true);
 
@@ -35,7 +35,7 @@ describe("GIF Compressor — Upload Limit & Memory Estimation", () => {
       size: GIF_MAX_FILE_SIZE_BYTES + 1,
     });
     expect(over.valid).toBe(false);
-    expect(over.error).toContain("1024 MB");
+    expect(over.error).toContain("50 MB");
   });
 
   it("evaluates Reference Case 1 (29.91 MB, 960x1707, 20%, 16 colors) safely under streaming decode", () => {

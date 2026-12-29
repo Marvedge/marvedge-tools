@@ -19,7 +19,7 @@ export type Tool = {
 const t = (x: Omit<Tool, "path">): Tool => ({ ...x, path: `/${x.slug}` });
 
 export const tools: Tool[] = [
-  t({ slug: "mp4-to-gif", name: "MP4 to GIF", category: "Free utility", tagline: "Supports files up to 1 GB · MP4, MOV & WebM",
+  t({ slug: "mp4-to-gif", name: "MP4 to GIF", category: "Free utility", tagline: "Supports files up to 200 MB · MP4, MOV & WebM",
     headline: ["Trim clips into", "clean looping GIFs."], sub: "Set trim points, width, and frame rate, then save a GIF ready for docs and tickets.",
     story: ["Small clips explain bugs and features better than text.", "Select the exact timestamp, adjust size, and preview the loop in memory.", "Export a lightweight GIF that plays everywhere."],
     features: ["Trim start and end", "Width and FPS controls", "Live preview", "Quality slider"], audience: "Creators, marketers, support teams", related: ["gif-compressor", "video-compressor"] }),
@@ -35,7 +35,7 @@ export const tools: Tool[] = [
     headline: ["Compress video files", "to target size limits."], sub: "Lower bitrate and resolution with preset target limits for Slack, email, and web.",
     story: ["Chat apps and email servers reject screen recordings over 25 MB.", "Choose a target size or resolution and preview the compressed output.", "Files encode locally in memory without uploading to a third party."],
     features: ["MP4 video input", "Target size presets", "Bitrate and resolution", "Output preview"], audience: "Product teams, video creators", related: ["mp4-to-gif", "video-aspect-ratio"] }),
-  t({ slug: "gif-compressor", name: "GIF Compressor", category: "Free utility", tagline: "Supports GIF files up to 1 GB",
+  t({ slug: "gif-compressor", name: "GIF Compressor", category: "Free utility", tagline: "Supports GIF files up to 50 MB",
     headline: ["Compress animated GIFs", "by palette and frames."], sub: "Resize dimensions, reduce frame rates, and optimize palettes with direct size comparison.",
     story: ["Large animated GIFs cause stuttering and exceed platform upload caps.", "Trim redundant frames and reduce color depth to drop file size quickly.", "Keep the animation clear while cutting megabytes."],
     features: ["Frame rate reduction", "Color palette optimization", "Dimensions scaling", "Size comparison"], audience: "Community managers, technical writers", related: ["mp4-to-gif", "image-compressor"] }),

@@ -2,7 +2,7 @@
 
 **Repository:** Marvedge/marvedge-tools
 
-**Last Updated:** 29 December 2026 — 12:16 AM IST
+**Last Updated:** 29 December 2026 — 11:07 PM IST
 
 **Updated By:** Jitendra Kumar Verma
 
@@ -29,7 +29,7 @@ This document brings together the complete technical architecture, user-experien
 - **Workload-Aware Progress Messaging:** Designed to keep users informed throughout longer processing operations using 48 unique stage messages tailored to each tool, workload tier (`light`, `balanced`, `high`), and progress milestone.
 - **Positive Cancellation & Safe Recovery:** Cancelling an operation terminates active workers, deletes temporary OPFS files, preserves the original input file, and displays a reassuring status note rather than a red error alert.
 - **Estimated Download Size → Actual Download Size:** Pre-conversion estimates react live to trim, dimension, FPS, color, scale, and aspect settings in whole-number `MB`, and are replaced by the exact generated `Blob` size (`Actual Download Size`) upon completion.
-- **Resource-Aware Bounded Processing:** A centralized `500 MB` hard safety ceiling, `250 MB` desktop / `150 MB` mobile upload limits, adaptive working budgets, and OPFS disk-backed chunk streaming protect browser tabs from out-of-memory crashes.
+- **Resource-Aware Bounded Processing:** A centralized `500 MB` hard safety ceiling, per-tool upload limits (`200 MB` MP4 to GIF, `50 MB` GIF Compressor, `1 GB` Video Compressor / Video Aspect Ratio Changer, `50 MB` Favicon Generator), adaptive working budgets, and OPFS disk-backed chunk streaming protect browser tabs from out-of-memory crashes.
 - **Decoupled Preview Playback:** MP4-to-GIF conversion runs on an off-screen video element so Play, Pause, and Loop controls on the user's preview remain responsive during encoding.
 - **Print-Ready QR & Apple/macOS Favicon Packaging:** Portal-based QR print sheets with smart overflow suggestions and global E.164 phone validation, plus multi-resolution `.ico`, `180×180` `apple-touch-icon.png`, monochrome `safari-pinned-tab.svg`, and `site.webmanifest` ZIP bundles.
 
@@ -139,7 +139,7 @@ src/
     │   └── video.worker.ts         # Off-main-thread GIF encoder with per-frame stream reset
     ├── output-estimate.ts          # Pre-conversion Estimated Download Size calculators
     ├── progress-messages.ts        # Workload-aware progress, positive cancel, & success messages
-    ├── gif-memory.ts               # GIF Compressor memory guard (100 MB input; 250/150 MB budgets)
+    ├── gif-memory.ts               # GIF Compressor memory guard (50 MB input; 250/150 MB budgets)
     ├── video-preview-loop.ts       # Safe preview playback & sub-clip loop logic
     └── favicon.ts                  # ICO writer, Safari pinned-tab SVG, webmanifest, HTML snippet
 ```
@@ -154,6 +154,12 @@ src/
   - **Shared UX (`ui.tsx` & Tool Components):** Inlined centered output auto-scrolling (`block: "center"`, `prefers-reduced-motion`) directly into `Mp4ToGif.tsx`, `GifCompressor.tsx`, `VideoCompressor.tsx`, `VideoAspectRatioChanger.tsx`, and `FaviconGenerator.tsx` (removing `src/lib/scroll-to-result.ts`), alongside fixed-height `ProTip` layout and ProTip-matched `SuccessMessage`.
 - **Status:** Verified via TypeScript (`0` errors), ESLint (`0` errors, `196` pre-existing warnings), Vitest (`48/48` across 5 targeted suites), and `pnpm build` (`40/40` static pages). Cloud OAuth file selection remains **PENDING**.
 
+### 29 December 2026 (11:03 PM IST) — GIF Compressor 50 MB Limit, Adaptive Multi-Pass Compression & MP4-to-GIF 200 MB / 1–15s Limits
+- **What changed:**
+  - **GIF Compressor (`GifCompressor.tsx`, `src/lib/gif-memory.ts`, `src/lib/output-estimate.ts`, `src/lib/tools.ts`):** Reduced maximum input size from `1 GB` to `50 MB` (`GIF_MAX_FILE_SIZE_MB = 50`) across UI and `validateGifFile()`. Implemented adaptive 4-pass compression (`encodePass`) that automatically retries with stronger scale/frame-skip/color reduction whenever an attempt produces `blob.size >= file.size`, and calibrated `estimateGifCompressorSize()` (`0.85` LZW/palette factor, `<= 92%` of `originalBytes`) so estimates never exceed the original file size.
+  - **MP4 to GIF (`Mp4ToGif.tsx`, `src/lib/tools.ts`):** Reduced maximum input size from `1 GB` to `200 MB` in `handleFilePick()` and `Dropzone`, and added a strict `1–15 second` clip duration limit with the `Duration: 1–15 seconds` UI banner (`"Choose a clip between 1 and 15 seconds."`) and `run()` validation.
+- **Status:** Verified via TypeScript (`0` errors), Vitest (`gif-memory.test.ts` `6/6`, `output-estimate.test.ts` `7/7`, `mp4-to-gif-fixes.test.ts` `18/18`), and `pnpm build` (`40/40` static pages).
+
 ### Key Subsystems
 - **Memory Management (`memory-guard.ts`):** `HARD_MEMORY_CEILING_MB = 500` caps all VidCore-controlled budgets. `getAdaptiveMemoryBudget()` allocates `150 MB` on mobile, `250 MB` baseline on desktop, and `400 MB` on desktops reporting `navigator.deviceMemory >= 8`. Upload limits (`250 MB` desktop / `150 MB` mobile) are validated separately via `validateInputFileSize()`.
 - **Incremental Output & Storage (`video.worker.ts`, `output-storage.ts`):** After `encoder.writeFrame()`, `video.worker.ts` drains `encoder.bytes()`, transfers a `CHUNK` `ArrayBuffer` zero-copy, and calls `encoder.stream?.reset()` (`O(1)` worker RAM). `output-storage.ts` streams chunks to OPFS (`navigator.storage.getDirectory()`), optional File System Access API handles, or a bounded in-memory fallback (`<= budgetMb`).
@@ -165,9 +171,9 @@ src/
 ## 5. Tool-Specific Contributions
 
 ### 5.1 MP4 to GIF (`Mp4ToGif.tsx`)
-- **Purpose:** Trim and convert MP4/MOV/WebM clips (up to `1 GB`) to animated GIFs in-browser.
-- **Capabilities & UX:** Resolution-driven encoding (`360p`, `480p`, `720p`, `1080p`, `2160p`, `Original`) without upscaling, live Start/End preview seeking (`End` defaults to `Math.max(0, Math.floor(duration) - 1)`), loop playback, decoupled off-screen `workerVid`, `Choose upload source` dropdown (`enableUploadSources`) with SSRF-protected `/api/import-url` Direct URL import + live preview, fixed-height rotating `ProTip`, `Estimated Download Size` → `Actual Download Size`, workload-aware progress, `AbortController` + `jobIdRef` cancellation, ProTip-matched `SuccessMessage`, and inlined centered output auto-scroll.
-- **Verification:** `mp4-to-gif.test.ts`, `video-core.test.ts`, `memory-guard.test.ts` (`15/15`), `import-url.test.ts` (`2/2`).
+- **Purpose:** Trim and convert MP4/MOV/WebM clips (up to `200 MB`, `1–15 seconds` duration) to animated GIFs in-browser.
+- **Capabilities & UX:** Resolution-driven encoding (`360p`, `480p`, `720p`, `1080p`, `2160p`, `Original`) without upscaling, `Duration: 1–15 seconds` UI banner with strict `1–15s` validation in `run()`, live Start/End preview seeking (`End` defaults to `Math.max(0, Math.floor(duration) - 1)`), loop playback, decoupled off-screen `workerVid`, `Choose upload source` dropdown (`enableUploadSources`) with SSRF-protected `/api/import-url` Direct URL import + live preview, fixed-height rotating `ProTip`, `Estimated Download Size` → `Actual Download Size`, workload-aware progress, `AbortController` + `jobIdRef` cancellation, ProTip-matched `SuccessMessage`, and inlined centered output auto-scroll.
+- **Verification:** `mp4-to-gif-fixes.test.ts` (`18/18`), `video-core.test.ts`, `memory-guard.test.ts` (`15/15`), `import-url.test.ts` (`2/2`).
 
 ### 5.2 Video Compressor (`VideoCompressor.tsx`)
 - **Purpose:** Compress MP4/WebM videos (up to `1 GB`) toward relative (`75%`, `50%`, `25%`) or fixed (`25 MB`, `50 MB`) presets.
@@ -180,9 +186,9 @@ src/
 - **Verification:** `video-aspect-ratio.test.tsx` (`13/13`), `pnpm build`.
 
 ### 5.4 GIF Compressor (`GifCompressor.tsx`)
-- **Purpose:** Reduce animated GIF size (up to `1 GB`) via dimension scaling, frame skipping, and palette reduction.
-- **Capabilities & UX:** Streaming `decompressFrame()` resize loop, `gif-memory.ts` memory guard, **Fast / Balanced / High Quality** presets, **Undo / Redo** history for `scale`, `skip`, and `colors`, `File Upload` inside `<Dropzone>`, `Choose Another File`, `Next Session`, fixed-height rotating `ProTip`, `Estimated Download Size` → `Actual Download Size`, before/after summary, ProTip-matched `SuccessMessage`, and inlined centered output auto-scroll.
-- **Verification:** `gif-memory.test.ts` (`6/6`), `pnpm build`.
+- **Purpose:** Reduce animated GIF size (up to `50 MB`) via dimension scaling, frame skipping, and palette reduction.
+- **Capabilities & UX:** Streaming `decompressFrame()` resize loop, `gif-memory.ts` memory guard (`50 MB` input cap), **Fast / Balanced / High Quality** presets, **Undo / Redo** history for `scale`, `skip`, and `colors`, `File Upload` inside `<Dropzone>`, `Choose Another File`, `Next Session`, fixed-height rotating `ProTip`, calibrated `Estimated Download Size` (`0.85` LZW/palette factor, `<= 92%` of `originalBytes`) → `Actual Download Size`, larger-than-original output guard, before/after summary, ProTip-matched `SuccessMessage`, and inlined centered output auto-scroll.
+- **Verification:** `gif-memory.test.ts` (`6/6`), `output-estimate.test.ts` (`7/7`), `pnpm build`.
 
 ### 5.5 QR Code Generator & Printer (`QrCodeGenerator.tsx`)
 - **Purpose:** Generate, brand, download (PNG/SVG), and print scannable QR codes.

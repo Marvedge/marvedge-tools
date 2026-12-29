@@ -307,6 +307,13 @@ export function Mp4ToGif() {
       abortCtrlRef.current = null;
       setBusy(false);
     }
+    const MP4_MAX_BYTES = 200 * 1024 * 1024;
+    if (file.size > MP4_MAX_BYTES) {
+      handleReset();
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      setErr(`That video is ${sizeMb} MB — maximum supported size for MP4 to GIF is 200 MB.`);
+      return;
+    }
     const validation = validateVideoFile(file);
     if (!validation.valid) {
       handleReset();
@@ -474,6 +481,13 @@ export function Mp4ToGif() {
     if (v.dur > 0 && end > v.dur) {
       return fail(`End time cannot be more than the video length (${durLabel}).`);
     }
+    const clipDuration = end - start;
+    if (clipDuration < 1) {
+      return fail("Minimum GIF duration is 1 second.");
+    }
+    if (clipDuration > 15) {
+      return fail("Maximum GIF duration is 15 seconds.");
+    }
     if (!Number.isFinite(width) || width < 160 || width > 960) {
       return fail("Target width must be between 160px and 960px.");
     }
@@ -623,7 +637,8 @@ export function Mp4ToGif() {
         <Dropzone
           accept="video/mp4,video/*,.mp4,.mov,.webm"
           label="Drop a video. Create something worth sharing."
-          hint="MP4, MOV, or WebM · Up to 1 GB"
+          hint="MP4, MOV, or WebM · Up to 200 MB"
+          maxBytes={200 * 1024 * 1024}
           onFiles={([f]) => handleFilePick(f)}
           enableUploadSources
         />
@@ -731,6 +746,10 @@ export function Mp4ToGif() {
               </Field>
             </div>
             <ProTip tips={MP4_TO_GIF_TIPS} />
+            <div className="rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] px-3.5 py-2.5">
+              <p className="text-xs font-bold text-[#000000]">Duration: 1–15 seconds</p>
+              <p className="text-[11px] text-[#4A4740]">Choose a clip between 1 and 15 seconds.</p>
+            </div>
             <Field label="Resolution">
               <select
                 className={inputCls}
