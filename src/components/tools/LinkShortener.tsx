@@ -78,7 +78,7 @@ export function LinkShortener() {
   });
   const [code, setCode] = useState("");
   const [pw, setPw] = useState("");
-  const [exp, setExp] = useState(1);
+  const [exp, setExp] = useState(2); // Default preset: 7 days when expiration is enabled
   const [custom, setCustom] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -283,7 +283,7 @@ export function LinkShortener() {
       </div>
 
       {(on.custom || on.password || on.expiry) && (
-        <div className="grid gap-4 rounded-2xl border border-[#D6CCB5]/80 bg-[#FAF7F0] p-4 md:grid-cols-3">
+        <div className="grid items-start gap-4 rounded-2xl border border-[#D6CCB5]/80 bg-[#FAF7F0] p-4 md:grid-cols-3">
           {on.custom && (
             <Field label="Custom name">
               <div className="flex items-center rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-2.5 text-sm text-[#4A4740] transition-colors focus-within:border-[#000000] focus-within:ring-2 focus-within:ring-[#7895B2]/40">
@@ -429,7 +429,7 @@ export function LinkShortener() {
         onUpdateStored={updateStoredLink}
       />
 
-      <footer className="mt-6 flex flex-col gap-2 border-t border-[#D6CCB5]/70 pt-4 text-xs text-[#4A4740] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+      <div className="mt-6 flex flex-col gap-2 border-t border-[#D6CCB5]/70 pt-4 text-xs text-[#4A4740] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <span>Short links are subject to automated safety and abuse checks.</span>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <Link href="/report" className="underline hover:text-[#000000]">
@@ -442,7 +442,7 @@ export function LinkShortener() {
             Terms
           </Link>
         </div>
-      </footer>
+      </div>
     </Panel>
   );
 }
