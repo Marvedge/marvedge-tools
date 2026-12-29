@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import QRCode from "qrcode";
 import { createShortLink } from "@/lib/links.functions";
+import { isReservedSlug, validateSlugFormat } from "@/lib/links/reserved";
 import { CopyBtn, ErrorNote, Field, Panel, inputCls } from "./ui";
 import { formatSafeCreateError } from "./link-shortener/links-ui-helpers";
 import { useCreatorLinks } from "./link-shortener/useCreatorLinks";
@@ -38,6 +39,34 @@ const OPTS: { id: Opt; label: string; Icon: typeof Link2 }[] = [
   { id: "expiry", label: "Set Expiration", Icon: CalendarClock },
   { id: "qr", label: "Generate QR Code", Icon: QrCode },
 ];
+
+function validateClientUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return "Please enter a destination URL.";
+  if (trimmed.length > 2048) return "Destination URL is too long (maximum 2,048 characters).";
+  if (/[\s\x00-\x1F\x7F]/.test(trimmed)) {
+    return "Please enter a valid URL starting with http:// or https://.";
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return "Please enter a valid URL starting with http:// or https://.";
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return "Only http:// and https:// URLs are allowed.";
+  }
+  if (!parsed.hostname || (!parsed.hostname.includes(".") && !parsed.hostname.startsWith("["))) {
+    return "Please enter a valid URL with a domain name (e.g. https://mysite.com).";
+  }
+  return null;
+}
+
+function getMinDatetimeLocal(): string {
+  const d = new Date(Date.now() + 60_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export function LinkShortener() {
   const [url, setUrl] = useState("");
@@ -106,6 +135,23 @@ export function LinkShortener() {
     setErr(null);
     setOut(null);
     setLatestNotice(null);
+
+    const trimmedUrl = url.trim();
+    const urlError = validateClientUrl(trimmedUrl);
+    if (urlError) {
+      return setErr(urlError);
+    }
+
+    const trimmedCode = on.custom ? code.trim() : "";
+    if (on.custom && trimmedCode) {
+      if (!validateSlugFormat(trimmedCode)) {
+        return setErr("Custom name must be 3–40 letters, numbers, hyphens (-), or underscores (_).");
+      }
+      if (isReservedSlug(trimmedCode)) {
+        return setErr("That custom name is reserved by the system. Choose a different one.");
+      }
+    }
+
     let expiresAt: string | undefined;
     if (on.expiry) {
       const h = EXPIRY[exp]?.h ?? 0;
@@ -113,20 +159,27 @@ export function LinkShortener() {
       else {
         if (!custom) return setErr("Pick an expiry date.");
         const d = new Date(custom);
-        if (d <= new Date()) return setErr("The expiry must be in the future.");
+        if (Number.isNaN(d.getTime()) || d <= new Date()) {
+          return setErr("The expiry must be in the future.");
+        }
         expiresAt = d.toISOString();
       }
     }
     const password = on.password && pw ? pw : undefined;
-    if (on.password && password && password.length < MIN_LINK_PASSWORD_LENGTH) {
-      return setErr(`Password must be at least ${MIN_LINK_PASSWORD_LENGTH} characters.`);
+    if (on.password && password) {
+      if (password.length < MIN_LINK_PASSWORD_LENGTH) {
+        return setErr(`Password must be at least ${MIN_LINK_PASSWORD_LENGTH} characters.`);
+      }
+      if (password.length > 100) {
+        return setErr("Password must be 100 characters or fewer.");
+      }
     }
     setBusy(true);
     try {
       const r = await createShortLink({
         data: {
-          url: url.trim(),
-          code: (on.custom && code.trim()) || undefined,
+          url: trimmedUrl,
+          code: trimmedCode || undefined,
           password,
           expiresAt,
         },
@@ -237,9 +290,11 @@ export function LinkShortener() {
                 <span className="select-none font-mono text-xs text-[#4A4740]">/go/</span>
                 <input
                   aria-label="Custom short code"
+                  minLength={3}
+                  maxLength={40}
                   className="min-w-0 flex-1 bg-transparent pl-1 text-sm text-[#000000] placeholder:text-[#4A4740]/50 focus:outline-none"
                   value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/[^A-Za-z0-9_-]/g, ""))}
+                  onChange={(e) => setCode(e.target.value.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40))}
                   placeholder="summer-sale"
                 />
               </div>
@@ -250,6 +305,8 @@ export function LinkShortener() {
               <PasswordInput
                 value={pw}
                 onChange={setPw}
+                autoComplete="new-password"
+                maxLength={100}
                 className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
               />
               <PasswordStrengthBar password={pw} />
@@ -272,6 +329,7 @@ export function LinkShortener() {
                 <input
                   type="datetime-local"
                   aria-label="Custom expiry date and time"
+                  min={getMinDatetimeLocal()}
                   className={`mt-2 ${inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}`}
                   value={custom}
                   onChange={(e) => setCustom(e.target.value)}

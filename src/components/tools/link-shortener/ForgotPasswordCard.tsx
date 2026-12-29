@@ -155,6 +155,8 @@ export function ForgotPasswordCard({ code }: { code: string }) {
                 ariaLabel="New password"
                 value={newPassword}
                 onChange={setNewPassword}
+                autoComplete="new-password"
+                maxLength={100}
                 placeholder="Enter a new password"
                 className={inputCls}
               />
@@ -178,6 +180,8 @@ export function ForgotPasswordCard({ code }: { code: string }) {
                 ariaLabel="Confirm new password"
                 value={confirmPassword}
                 onChange={setConfirmPassword}
+                autoComplete="new-password"
+                maxLength={100}
                 placeholder="Re-enter the new password"
                 className={`${inputCls} ${
                   passwordsMismatch ? "border-[#D95338] focus:border-[#D95338]" : ""

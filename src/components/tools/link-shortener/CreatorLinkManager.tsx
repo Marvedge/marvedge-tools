@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import QRCode from "qrcode";
 import { getLinkInfo, updateLink } from "@/lib/links.functions";
+import { validateSlugFormat } from "@/lib/links/reserved";
 import { CopyBtn, ErrorNote, inputCls } from "../ui";
 import { formatLinkDate, formatLinkError, getStatusBadge } from "./links-ui-helpers";
 import { MIN_LINK_PASSWORD_LENGTH, PasswordInput, PasswordStrengthBar } from "./PasswordStrengthBar";
@@ -43,6 +44,12 @@ const EXPIRY_PRESETS = [
   { label: "Never (remove expiry)", h: 0 },
 ];
 
+function getMinDatetimeLocal(): string {
+  const d = new Date(Date.now() + 60_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function CreatorLinkManager({
   links,
   onRemove,
@@ -62,6 +69,10 @@ export function CreatorLinkManager({
     const token = importToken.trim();
     if (!code || !token) {
       setImportErr("Please enter both the short code and the creator token.");
+      return;
+    }
+    if (!validateSlugFormat(code)) {
+      setImportErr("Short code must be 3–40 letters, numbers, hyphens (-), or underscores (_).");
       return;
     }
     setImportBusy(true);
@@ -134,6 +145,8 @@ export function CreatorLinkManager({
               </label>
               <input
                 type="text"
+                minLength={3}
+                maxLength={40}
                 value={importCode}
                 onChange={(e) => setImportCode(e.target.value)}
                 placeholder="summer-sale"
@@ -965,6 +978,7 @@ function CreatorLinkCard({
             {EXPIRY_PRESETS[selectedPreset]?.h === -1 && (
               <input
                 type="datetime-local"
+                min={getMinDatetimeLocal()}
                 value={customExpiry}
                 onChange={(e) => setCustomExpiry(e.target.value)}
                 className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
@@ -1052,6 +1066,8 @@ function CreatorLinkCard({
             ariaLabel="Create password"
             value={newPw}
             onChange={setNewPw}
+            autoComplete="new-password"
+            maxLength={100}
             className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")}
           />
           <PasswordStrengthBar password={newPw} />
