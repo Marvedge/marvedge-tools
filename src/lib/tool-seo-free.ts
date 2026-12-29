@@ -1876,7 +1876,7 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
         },
         {
           title: "Toggle optional slug, password, expiration, or QR",
-          body: "Pick Custom Link for a readable `/go/slug` (3-40 letters, numbers, hyphens, or underscores), Password Protection (min 4 characters), Set Expiration (1h, 24h, 7d, 30d, or custom date), or Generate QR Code.",
+          body: "Pick Custom Link for a readable `/go/slug` (3-40 letters, numbers, hyphens, or underscores), Password Protection (min 8 characters), Set Expiration (1h, 24h, 7d, 30d, or custom date), or Generate QR Code.",
         },
         {
           title: "Create link, copy URL, and save paired QR",
@@ -1928,7 +1928,7 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
         },
         {
           label: "Password minimum",
-          value: "4+ characters",
+          value: "8+ characters",
           detail: "Required cleanly on visitor interstitial before forwarding to target URL.",
         },
         {
@@ -2017,8 +2017,8 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
           fix: "Custom names must be 3 to 40 characters using only letters, numbers, hyphens (`-`), or underscores (`_`) with no spaces or slashes. Try appending a year or team code if a generic word is already claimed.",
         },
         {
-          issue: "Password shorter than 4 characters error",
-          fix: "Enter at least 4 characters when Password Protection is active, or toggle Password Protection off if you want direct 1-click redirects.",
+          issue: "Password shorter than 8 characters error",
+          fix: "Enter at least 8 characters when Password Protection is active (we recommend mixing upper/lowercase letters, numbers, and symbols), or toggle Password Protection off for direct 1-click redirects.",
         },
         {
           issue: "Expiry must be in the future error",

@@ -69,6 +69,8 @@ export function PasswordInput({
   onChange,
   placeholder,
   minLength = MIN_LINK_PASSWORD_LENGTH,
+  maxLength = 100,
+  autoComplete,
   className = "",
   ariaLabel = "Password",
 }: {
@@ -77,6 +79,8 @@ export function PasswordInput({
   onChange: (value: string) => void;
   placeholder?: string;
   minLength?: number;
+  maxLength?: number;
+  autoComplete?: string;
   className?: string;
   ariaLabel?: string;
 }) {
@@ -89,6 +93,8 @@ export function PasswordInput({
         type={visible ? "text" : "password"}
         aria-label={ariaLabel}
         minLength={minLength}
+        maxLength={maxLength}
+        autoComplete={autoComplete}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder ?? `At least ${minLength} characters`}
