@@ -64,6 +64,7 @@ export function getPasswordStrength(password: string): PasswordStrengthResult {
 }
 
 export function PasswordInput({
+  id,
   value,
   onChange,
   placeholder,
@@ -71,6 +72,7 @@ export function PasswordInput({
   className = "",
   ariaLabel = "Password",
 }: {
+  id?: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -83,6 +85,7 @@ export function PasswordInput({
   return (
     <div className="relative">
       <input
+        id={id}
         type={visible ? "text" : "password"}
         aria-label={ariaLabel}
         minLength={minLength}

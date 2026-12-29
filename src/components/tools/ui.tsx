@@ -692,23 +692,52 @@ export function DownloadBtn({
   );
 }
 
-export function CopyBtn({ text }: { text: string }) {
+export function CopyBtn({
+  text,
+  size = "default",
+  label = "Copy",
+}: {
+  text: string;
+  size?: "default" | "sm" | "xs";
+  label?: string;
+}) {
   const [ok, setOk] = useState(false);
+  const onCopy = () => {
+    navigator.clipboard.writeText(text);
+    setOk(true);
+    setTimeout(() => setOk(false), 1500);
+  };
+
+  if (size !== "default") {
+    const sizeCls =
+      size === "xs"
+        ? "gap-1 px-3 py-1.5 text-[11px]"
+        : "gap-1.5 px-4 py-2 text-xs";
+    const iconCls = size === "xs" ? "h-3 w-3" : "h-3.5 w-3.5";
+    return (
+      <button
+        type="button"
+        onClick={onCopy}
+        className={`inline-flex shrink-0 cursor-pointer items-center rounded-full border border-[#D6CCB5] bg-[#E8DFCA] font-semibold text-[#000000] transition-colors hover:border-[#C4B9A0] hover:bg-[#F4EDE1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${sizeCls}`}
+      >
+        {ok ? (
+          <Check className={`${iconCls} text-emerald-600`} aria-hidden="true" />
+        ) : (
+          <Copy className={`${iconCls} text-[#537190]`} aria-hidden="true" />
+        )}
+        {ok ? "Copied" : label}
+      </button>
+    );
+  }
+
   return (
-    <Btn
-      variant="ghost"
-      onClick={() => {
-        navigator.clipboard.writeText(text);
-        setOk(true);
-        setTimeout(() => setOk(false), 1500);
-      }}
-    >
+    <Btn variant="ghost" onClick={onCopy}>
       {ok ? (
         <Check className="h-4 w-4" aria-hidden="true" />
       ) : (
         <Copy className="h-4 w-4" aria-hidden="true" />
       )}
-      {ok ? "Copied" : "Copy"}
+      {ok ? "Copied" : label}
     </Btn>
   );
 }
