@@ -6,7 +6,9 @@ import { getOrCreateRequestId, recordAuditEvent } from "./audit-log.server";
 import { getReporterIdentity, type ReporterIdentity } from "./ip.server";
 import { LIMITS, rateLimit, type RateLimitResult } from "./ratelimit.server";
 import { validatePostOrigin } from "./redirect-decision";
-import { validateSlugFormat } from "./reserved";
+import { extractShortCode } from "./reserved";
+
+export { extractShortCode };
 
 const MAX_REPORT_BODY_BYTES = 16 * 1024; // 16 KiB
 const UNIFORM_ACCEPTED_MESSAGE =
@@ -43,34 +45,6 @@ export interface PublicReportDeps {
   verifyTurnstileFn?: (token: string) => Promise<boolean>;
   publicSiteUrl?: string;
   autoFlagThreshold?: number;
-}
-
-/**
- * Extracts a short code from either a raw slug (`abc123`) or a short URL (`https://marvedge.com/go/abc123` or `/go/abc123`).
- */
-export function extractShortCode(target: string): string | null {
-  const trimmed = target.trim();
-  if (validateSlugFormat(trimmed)) {
-    return trimmed;
-  }
-
-  // Try relative /go/<code>
-  const relMatch = trimmed.match(/^\/go\/([A-Za-z0-9_-]{3,40})(?:[/?#]|$)/);
-  if (relMatch?.[1]) {
-    return relMatch[1];
-  }
-
-  // Try full URL
-  try {
-    const parsed = new URL(trimmed);
-    const pathMatch = parsed.pathname.match(/^\/go\/([A-Za-z0-9_-]{3,40})(?:\/|$)/);
-    if (pathMatch?.[1]) {
-      return pathMatch[1];
-    }
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 async function defaultVerifyTurnstile(token: string): Promise<boolean> {
@@ -194,8 +168,15 @@ export async function handlePublicReportPost(
 
   const code = extractShortCode(parsed.data.target);
   if (!code) {
-    // Non-oracle response even if target is not a valid slug format
-    return reportJson({ ok: true, message: UNIFORM_ACCEPTED_MESSAGE }, 202);
+    return reportJson(
+      {
+        ok: false,
+        error: "invalid_target",
+        message:
+          "Please enter a valid short link URL (e.g. https://marvedge.com/go/abc123) or short code (3–40 letters, numbers, - or _).",
+      },
+      400,
+    );
   }
 
   const perLinkRl = await rl(`report_link:${code}:${actorKey}`, 3600, 2, {

@@ -12,8 +12,8 @@ export default function AdminAiCostsPage() {
   const authConfigured = Boolean(process.env["ADMIN_API_KEY"]?.trim());
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-10">
+    <div className="mx-auto max-w-6xl px-4 py-10">
       <AiCostDashboard authConfigured={authConfigured} />
-    </main>
+    </div>
   );
 }
