@@ -165,6 +165,14 @@ export const ASPECT_RATIOS = {
 } as const;
 
 export type AspectRatioKey = keyof typeof ASPECT_RATIOS;
+export type GradientType = "linear" | "radial";
+
+export type AspectGradientConfig = {
+  colors: string[];
+  type: GradientType;
+  angle: number;
+};
+
 type GradientPreset = { label: string; from: string; to: string };
 
 const PLATFORM_GRADIENTS: Record<string, GradientPreset[]> = {
@@ -244,6 +252,50 @@ function getPlatformGradientPresets(platform: string, formatName?: string): Grad
 
 export type AspectFillMode = "blur" | "pad" | "gradient" | "image" | "crop";
 
+const PALETTE_STORAGE_KEY = "marvedge-video-custom-palettes";
+
+type SavedPalette = {
+  id: string;
+  name: string;
+  colors: string[];
+  gradientType: GradientType;
+  angle: number;
+};
+
+function loadSavedPalettes(): SavedPalette[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(PALETTE_STORAGE_KEY) || "[]");
+
+    if (!Array.isArray(value)) return [];
+
+    return value.filter(
+      (palette): palette is SavedPalette =>
+        typeof palette?.id === "string" &&
+        typeof palette?.name === "string" &&
+        Array.isArray(palette?.colors) &&
+        palette.colors.length >= 2 &&
+        palette.colors.length <= 8 &&
+        palette.colors.every(
+          (color: unknown) =>
+            typeof color === "string" && /^#[0-9a-fA-F]{6}$/.test(color),
+        ) &&
+        (palette.gradientType === "linear" || palette.gradientType === "radial") &&
+        typeof palette.angle === "number" &&
+        Number.isFinite(palette.angle),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function savePalettes(palettes: SavedPalette[]) {
+  try {
+    localStorage.setItem(PALETTE_STORAGE_KEY, JSON.stringify(palettes));
+  } catch (error) {
+    console.error("Unable to save custom palettes:", error);
+  }
+}
+
 export function paintAspectFrame(
   ctx: CanvasRenderingContext2D,
   vid: HTMLVideoElement,
@@ -255,6 +307,7 @@ export function paintAspectFrame(
     gradFrom?: string;
     gradTo?: string;
     bgImage?: HTMLImageElement | null;
+    gradient?: AspectGradientConfig;
   },
 ) {
   const vw = vid.videoWidth;
@@ -272,10 +325,39 @@ export function paintAspectFrame(
     ctx.drawImage(vid, (W - vw * cover) / 2, (H - vh * cover) / 2, vw * cover, vh * cover);
     ctx.restore();
   } else if (mode === "gradient") {
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, bgOpts?.gradFrom || "#1e293b");
-    grad.addColorStop(1, bgOpts?.gradTo || "#7c3aed");
-    ctx.fillStyle = grad;
+    const gradient = bgOpts?.gradient;
+    if (gradient && gradient.colors.length >= 2) {
+      let canvasGradient: CanvasGradient;
+      if (gradient.type === "radial") {
+        canvasGradient = ctx.createRadialGradient(
+          W / 2,
+          H / 2,
+          0,
+          W / 2,
+          H / 2,
+          Math.max(W, H) / 2,
+        );
+      } else {
+        const radians = (gradient.angle * Math.PI) / 180;
+        const dx = (Math.cos(radians) * W) / 2;
+        const dy = (Math.sin(radians) * H) / 2;
+        canvasGradient = ctx.createLinearGradient(
+          W / 2 - dx,
+          H / 2 - dy,
+          W / 2 + dx,
+          H / 2 + dy,
+        );
+      }
+      gradient.colors.forEach((value, index) => {
+        canvasGradient.addColorStop(index / (gradient.colors.length - 1), value);
+      });
+      ctx.fillStyle = canvasGradient;
+    } else {
+      const canvasGradient = ctx.createLinearGradient(0, 0, W, H);
+      canvasGradient.addColorStop(0, bgOpts?.gradFrom || "#1e293b");
+      canvasGradient.addColorStop(1, bgOpts?.gradTo || "#7c3aed");
+      ctx.fillStyle = canvasGradient;
+    }
     ctx.fillRect(0, 0, W, H);
   } else if (mode === "image" && bgOpts?.bgImage && bgOpts.bgImage.complete && bgOpts.bgImage.naturalWidth > 0) {
     const img = bgOpts.bgImage;
@@ -737,6 +819,16 @@ export function AspectRatio() {
   const [mode, setMode] = useState<AspectFillMode>("blur");
   const [exportFormat, setExportFormat] = useState<ExportVideoFormat>("mp4");
   const [color, setColor] = useState("#000000");
+  const [gradientColors, setGradientColors] = useState<string[]>([
+    "#1e293b",
+    "#7c3aed",
+  ]);
+  const [gradientType, setGradientType] = useState<GradientType>("linear");
+  const [gradientAngle, setGradientAngle] = useState(45);
+  const [paletteName, setPaletteName] = useState("");
+  const [savedPalettes, setSavedPalettes] = useState<SavedPalette[]>([]);
+  const [selectedPaletteId, setSelectedPaletteId] = useState("");
+  const [palettesLoaded, setPalettesLoaded] = useState(false);
   const [gradFrom, setGradFrom] = useState("#1e293b");
   const [gradTo, setGradTo] = useState("#7c3aed");
   const [bgImageUrl, setBgImageUrl] = useState<string>("");
@@ -770,6 +862,79 @@ export function AspectRatio() {
   const preview = useRef<HTMLCanvasElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const pickSeqRef = useRef(0);
+
+  useEffect(() => {
+    setSavedPalettes(loadSavedPalettes());
+    setPalettesLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (palettesLoaded) {
+      savePalettes(savedPalettes);
+    }
+  }, [savedPalettes, palettesLoaded]);
+
+  const updateGradientColor = (index: number, value: string) => {
+    const updated = gradientColors.map((color, i) =>
+      i === index ? value : color,
+    );
+    setGradientColors(updated);
+    setGradFrom(updated[0] ?? "#1e293b");
+    setGradTo(updated[updated.length - 1] ?? "#7c3aed");
+  };
+
+  const addGradientColor = () => {
+    if (gradientColors.length >= 8) return;
+    setGradientColors([...gradientColors, "#7895B2"]);
+    setGradTo("#7895B2");
+  };
+
+  const removeGradientColor = (index: number) => {
+    if (gradientColors.length <= 2) return;
+    const updated = gradientColors.filter((_, i) => i !== index);
+    setGradientColors(updated);
+    setGradFrom(updated[0] ?? "#1e293b");
+    setGradTo(updated[updated.length - 1] ?? "#7c3aed");
+  };
+
+  const saveCurrentPalette = () => {
+    const name = paletteName.trim();
+    if (!name) return;
+
+    const palette: SavedPalette = {
+      id: crypto.randomUUID(),
+      name,
+      colors: [...gradientColors],
+      gradientType,
+      angle: gradientAngle,
+    };
+
+    setSavedPalettes((current) => [...current, palette]);
+    setSelectedPaletteId(palette.id);
+    setPaletteName("");
+  };
+
+  const applyPalette = (id: string) => {
+    const palette = savedPalettes.find((item) => item.id === id);
+    if (!palette) return;
+
+    setGradientColors([...palette.colors]);
+    setGradientType(palette.gradientType);
+    setGradientAngle(palette.angle);
+    setGradFrom(palette.colors[0] ?? "#1e293b");
+    setGradTo(palette.colors[palette.colors.length - 1] ?? "#7c3aed");
+    setSelectedPaletteId(id);
+  };
+
+  const deletePalette = (id: string) => {
+    setSavedPalettes((current) =>
+      current.filter((palette) => palette.id !== id),
+    );
+
+    if (selectedPaletteId === id) {
+      setSelectedPaletteId("");
+    }
+  };
 
   // Revoke exported result URL whenever replaced or unmounted.
   useEffect(() => {
@@ -876,7 +1041,16 @@ export function AspectRatio() {
     const renderFrame = () => {
       ctx.save();
       ctx.scale(0.25, 0.25);
-      paintAspectFrame(ctx, vid, W, H, mode, color, { gradFrom, gradTo, bgImage: bgImageEl });
+      paintAspectFrame(ctx, vid, W, H, mode, color, {
+        gradFrom,
+        gradTo,
+        bgImage: bgImageEl,
+        gradient: {
+          colors: gradientColors,
+          type: gradientType,
+          angle: gradientAngle,
+        },
+      });
       ctx.restore();
     };
     const loop = () => {
@@ -889,7 +1063,23 @@ export function AspectRatio() {
       cancelAnimationFrame(raf);
       vid.removeEventListener("loadeddata", renderFrame);
     };
-  }, [v.url, ratio, platform, customW, customH, mode, color, gradFrom, gradTo, bgImageEl, v.ref]);
+  }, [
+    v.url,
+    ratio,
+    platform,
+    customW,
+    customH,
+    mode,
+    exportFormat,
+    color,
+    v.ref,
+    gradientColors,
+    gradientType,
+    gradientAngle,
+    gradFrom,
+    gradTo,
+    bgImageEl,
+  ]);
 
   const run = async () => {
     const vid = v.ref.current;
@@ -928,7 +1118,17 @@ export function AspectRatio() {
         W,
         H,
         4e6,
-        (ctx) => paintAspectFrame(ctx, vid, W, H, mode, color, { gradFrom, gradTo, bgImage: bgImageEl }),
+        (ctx) =>
+          paintAspectFrame(ctx, vid, W, H, mode, color, {
+            gradFrom,
+            gradTo,
+            bgImage: bgImageEl,
+            gradient: {
+              colors: gradientColors,
+              type: gradientType,
+              angle: gradientAngle,
+            },
+          }),
         (rawPct) => {
           if (controller.signal.aborted) return;
           const clamped = Math.min(100, Math.max(0, rawPct));
@@ -1307,6 +1507,160 @@ export function AspectRatio() {
                 />
               </Field>
             )}
+            {mode === "gradient" && (
+              <div className="space-y-4 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
+                <h3 className="text-sm font-semibold text-[#25231F]">
+                  Custom Gradient
+                </h3>
+
+                <Field label="Gradient type">
+                  <select
+                    className={inputCls}
+                    value={gradientType}
+                    onChange={(e) =>
+                      setGradientType(e.target.value as GradientType)
+                    }
+                  >
+                    <option value="linear">Linear</option>
+                    <option value="radial">Radial</option>
+                  </select>
+                </Field>
+
+                {gradientType === "linear" && (
+                  <Field label={`Gradient angle: ${gradientAngle}°`}>
+                    <input
+                      type="range"
+                      min="0"
+                      max="360"
+                      value={gradientAngle}
+                      onChange={(e) =>
+                        setGradientAngle(Number(e.target.value))
+                      }
+                      className="w-full"
+                    />
+                  </Field>
+                )}
+
+                <div className="space-y-3">
+                  <label className="text-sm font-medium text-[#25231F]">
+                    Gradient colors
+                  </label>
+
+                  {gradientColors.map((gradientColor, index) => (
+                    <div key={index} className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        aria-label={`Gradient color ${index + 1}`}
+                        value={gradientColor}
+                        onChange={(e) =>
+                          updateGradientColor(index, e.target.value)
+                        }
+                        className="h-10 w-12 cursor-pointer rounded-lg border border-[#D6CCB5] bg-white p-1"
+                      />
+
+                      <input
+                        type="text"
+                        aria-label={`Gradient color HEX ${index + 1}`}
+                        value={gradientColor}
+                        pattern="^#[0-9a-fA-F]{6}$"
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          if (/^#[0-9a-fA-F]{6}$/.test(value)) {
+                            updateGradientColor(index, value);
+                          }
+                        }}
+                        className={`${inputCls} min-w-0 flex-1`}
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => removeGradientColor(index)}
+                        disabled={gradientColors.length <= 2}
+                        className="rounded-lg border border-[#D6CCB5] px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+                        aria-label={`Remove gradient color ${index + 1}`}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={addGradientColor}
+                    disabled={gradientColors.length >= 8}
+                    className="rounded-lg border border-[#7895B2] px-4 py-2 text-sm font-medium text-[#25231F] disabled:opacity-40"
+                  >
+                    + Add color
+                  </button>
+                </div>
+
+                <div
+                  className="h-16 w-full rounded-xl border border-[#D6CCB5]"
+                  style={{
+                    background:
+                      gradientType === "linear"
+                        ? `linear-gradient(${gradientAngle}deg, ${gradientColors.join(", ")})`
+                        : `radial-gradient(circle, ${gradientColors.join(", ")})`,
+                  }}
+                  aria-label="Gradient preview"
+                  role="img"
+                />
+                <div className="space-y-3 border-t border-[#D6CCB5] pt-4">
+                  <h3 className="text-sm font-semibold text-[#25231F]">
+                    Saved palettes
+                  </h3>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={paletteName}
+                      onChange={(e) => setPaletteName(e.target.value)}
+                      placeholder="Enter palette name"
+                      maxLength={40}
+                      className={`${inputCls} min-w-0 flex-1`}
+                      aria-label="Palette name"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={saveCurrentPalette}
+                      disabled={!paletteName.trim()}
+                      className="rounded-lg bg-[#25231F] px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
+                    >
+                      Save
+                    </button>
+                  </div>
+
+                  {savedPalettes.length > 0 && (
+                    <div className="flex gap-2">
+                      <select
+                        className={`${inputCls} min-w-0 flex-1`}
+                        value={selectedPaletteId}
+                        onChange={(e) => applyPalette(e.target.value)}
+                        aria-label="Select saved palette"
+                      >
+                        <option value="">Select a saved palette</option>
+                        {savedPalettes.map((palette) => (
+                          <option key={palette.id} value={palette.id}>
+                            {palette.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() => deletePalette(selectedPaletteId)}
+                        disabled={!selectedPaletteId}
+                        className="rounded-lg border border-red-300 px-3 py-2 text-sm text-red-600 disabled:opacity-40"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            <ProTip tips={ASPECT_RATIO_TIPS} />
             {mode === "gradient" && (() => {
               const presets = getPlatformGradientPresets(platform);
               const isCustomGradient = !presets.some(
@@ -1327,6 +1681,10 @@ export function AspectRatio() {
                             onClick={() => {
                               setGradFrom(g.from);
                               setGradTo(g.to);
+                              setGradientColors([g.from, g.to]);
+                              setGradientType("linear");
+                              setGradientAngle(45);
+                              setSelectedPaletteId("");
                             }}
                             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                               active
@@ -1348,14 +1706,19 @@ export function AspectRatio() {
                         type="color"
                         aria-label="Gradient start color"
                         value={gradFrom}
-                        onChange={(e) => setGradFrom(e.target.value)}
+                        onChange={(e) => updateGradientColor(0, e.target.value)}
                         className="h-10 w-full cursor-pointer rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-1"
                       />
                       <input
                         type="color"
                         aria-label="Gradient end color"
                         value={gradTo}
-                        onChange={(e) => setGradTo(e.target.value)}
+                        onChange={(e) =>
+                          updateGradientColor(
+                            gradientColors.length - 1,
+                            e.target.value,
+                          )
+                        }
                         className="h-10 w-full cursor-pointer rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-1"
                       />
                     </div>
@@ -1455,7 +1818,7 @@ export function AspectRatio() {
                 durationSec: meta?.duration ?? v.dur,
                 outWidth: outW,
                 outHeight: outH,
-                fillMode: mode === "gradient" || mode === "image" ? "pad" : mode,
+                fillMode: mode === "image" ? "pad" : mode,
                 hasAudio: meta?.hasAudio ?? true,
               })}
             />

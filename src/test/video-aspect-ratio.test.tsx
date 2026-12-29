@@ -125,11 +125,15 @@ describe("VIDEO_CONFIG & validateVideoFile — Upload Limits & Memory Safeguards
 
 describe("paintAspectFrame — Preview & Export Rendering", () => {
   it("renders blur, pad (solid color bars), and crop modes consistently", () => {
+    const linearGradient = { addColorStop: vi.fn() };
+    const radialGradient = { addColorStop: vi.fn() };
     const ctx = {
       drawImage: vi.fn(),
       fillRect: vi.fn(),
       save: vi.fn(),
       restore: vi.fn(),
+      createLinearGradient: vi.fn(() => linearGradient),
+      createRadialGradient: vi.fn(() => radialGradient),
       filter: "none",
       fillStyle: "#000000",
     } as unknown as CanvasRenderingContext2D;
@@ -146,6 +150,73 @@ describe("paintAspectFrame — Preview & Export Rendering", () => {
     expect(ctx.fillStyle).toBe("#123456");
     expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 1080, 1080);
     expect(ctx.drawImage).toHaveBeenCalledTimes(1);
+
+    vi.clearAllMocks();
+    paintAspectFrame(ctx, vid, 1080, 1080, "gradient", "#000000", {
+      gradient: {
+        colors: ["#FF512F", "#DD2476"],
+        type: "linear",
+        angle: 45,
+      },
+    });
+    expect(ctx.createLinearGradient).toHaveBeenCalledOnce();
+    expect(linearGradient.addColorStop).toHaveBeenNthCalledWith(
+      1,
+      0,
+      "#FF512F",
+    );
+    expect(linearGradient.addColorStop).toHaveBeenNthCalledWith(
+      2,
+      1,
+      "#DD2476",
+    );
+    expect(ctx.fillStyle).toBe(linearGradient);
+
+    vi.clearAllMocks();
+    paintAspectFrame(ctx, vid, 1080, 1080, "gradient", "#000000", {
+      gradient: {
+        colors: ["#FF512F", "#DD2476"],
+        type: "radial",
+        angle: 45,
+      },
+    });
+    expect(ctx.createRadialGradient).toHaveBeenCalledOnce();
+    expect(radialGradient.addColorStop).toHaveBeenCalledTimes(2);
+    expect(ctx.fillStyle).toBe(radialGradient);
+
+    vi.clearAllMocks();
+    paintAspectFrame(ctx, vid, 1080, 1080, "gradient", "#000000", {
+      gradFrom: "#112233",
+      gradTo: "#445566",
+    });
+    expect(ctx.createLinearGradient).toHaveBeenCalledOnce();
+    expect(linearGradient.addColorStop).toHaveBeenNthCalledWith(
+      1,
+      0,
+      "#112233",
+    );
+    expect(linearGradient.addColorStop).toHaveBeenNthCalledWith(
+      2,
+      1,
+      "#445566",
+    );
+
+    vi.clearAllMocks();
+    const bgImage = {
+      complete: true,
+      naturalWidth: 640,
+      naturalHeight: 480,
+    } as HTMLImageElement;
+    paintAspectFrame(ctx, vid, 1080, 1080, "image", "#000000", { bgImage });
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+    expect(ctx.drawImage).toHaveBeenNthCalledWith(
+      1,
+      bgImage,
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+    );
 
     vi.clearAllMocks();
     paintAspectFrame(ctx, vid, 1080, 1350, "crop", "#000000");
