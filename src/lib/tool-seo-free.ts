@@ -1868,7 +1868,7 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
     howItWorks: {
       heading: "How to create a custom, expiring, or password-locked link",
       intro:
-        "Keep everyday links friction-free, or toggle security and expiration controls before clicking Shorten Link.",
+        "Keep everyday links friction-free, or toggle security and expiration controls before clicking Shorten Now.",
       steps: [
         {
           title: "Paste your destination URL",
@@ -1880,7 +1880,7 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
         },
         {
           title: "Create link, copy URL, and save paired QR",
-          body: "Click Shorten Link to generate your active short link immediately, check active policy status (`Never expires` or formatted expiration timestamp), Copy URL, and download `qr-code.png` if toggled.",
+          body: "Click Shorten Now to generate your active short link immediately, check active policy status (`Never expires` or formatted expiration timestamp), Copy URL, and download `qr-code.png` if toggled.",
         },
       ],
     },
