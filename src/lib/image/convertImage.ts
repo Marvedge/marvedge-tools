@@ -1,5 +1,9 @@
 import JSZip from "jszip";
 import { decodeImage } from "./decodeImage";
+import {
+  DEFAULT_IMAGE_DECODE_LIMITS,
+  assertBatchImageUploadLimits,
+} from "./uploadLimits";
 import { correctImageOrientation } from "./correctImageOrientation";
 import { canvasToBlob, type SupportedCanvasOutputType } from "./canvasToBlob";
 import { resolveUniqueFilenames } from "./compressImage";
@@ -106,7 +110,7 @@ export async function convertSingleImage(
       ? crypto.randomUUID()
       : `conv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
 
-  const bitmap = await decodeImage(file);
+  const bitmap = await decodeImage(file, DEFAULT_IMAGE_DECODE_LIMITS);
   try {
     const orientedCanvas = correctImageOrientation(bitmap);
     const width = orientedCanvas.width;
@@ -157,6 +161,14 @@ export async function convertBatch(
   if (items.length === 0) {
     return [];
   }
+
+  assertBatchImageUploadLimits(
+    items.map((entry) =>
+      entry && typeof entry === "object" && "file" in entry && entry.file
+        ? (entry as ConvertBatchItemInput).file
+        : (entry as File),
+    ),
+  );
 
   const results: ConversionResult[] = [];
   let completed = 0;
