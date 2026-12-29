@@ -4,7 +4,7 @@ import {
   isMobileBrowser,
 } from "./video-core/memory-guard";
 
-export const GIF_MAX_FILE_SIZE_MB = 100;
+export const GIF_MAX_FILE_SIZE_MB = 1024;
 export const GIF_MAX_FILE_SIZE_BYTES = GIF_MAX_FILE_SIZE_MB * 1024 * 1024;
 
 export interface GifFileValidationResult {

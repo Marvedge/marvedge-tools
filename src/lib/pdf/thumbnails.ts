@@ -80,9 +80,17 @@ export interface RenderThumbnailsOptions {
 const DEFAULT_WORKER_SRC = "/pdf.worker.min.mjs";
 
 async function loadPdfJs(loader?: PdfJsLoader): Promise<PdfJsModuleLike> {
-  const mod = loader
-    ? await loader()
-    : ((await import("pdfjs-dist")) as unknown as PdfJsModuleLike);
+  let mod: PdfJsModuleLike;
+  try {
+    mod = loader
+      ? await loader()
+      : ((await import("pdfjs-dist/legacy/build/pdf.mjs")) as unknown as PdfJsModuleLike);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `PDF preview engine could not initialize in this browser (${detail}). Merging and splitting PDFs remain available.`
+    );
+  }
 
   const isVitest = typeof process !== "undefined" && Boolean(process.env?.["VITEST"]);
   if (

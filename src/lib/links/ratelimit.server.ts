@@ -49,6 +49,7 @@ export const LIMITS = {
   createMinute: { windowSeconds: 60, limit: 5 },
   resolve: { windowSeconds: 60, limit: 120 },
   password: { windowSeconds: 900, limit: 3 }, // 3 attempts per 15 min per code+ip
+  passwordRequest: { windowSeconds: 3600, limit: 3 }, // 3 password requests per hour per code+ip
   report: { windowSeconds: 3600, limit: 5 }, // 5 reports per hour per verified IP
   reportSession: { windowSeconds: 3600, limit: 2 }, // 2 reports per hour per session
   creatorManage: { windowSeconds: 60, limit: 60 }, // 60 requests per minute per IP

@@ -1,4 +1,20 @@
 export {
+  MAX_IMAGE_FILE_BYTES,
+  MAX_IMAGE_BATCH_FILES,
+  MAX_IMAGE_BATCH_TOTAL_BYTES,
+  MAX_IMAGE_PIXEL_COUNT,
+  MAX_IMAGE_EDGE_PX,
+  DEFAULT_IMAGE_DECODE_LIMITS,
+  formatUploadLimitSize,
+  validateSingleImageUpload,
+  validateBatchImageUpload,
+  assertBatchImageUploadLimits,
+  type SingleImageUploadLimits,
+  type BatchImageUploadLimits,
+  type SingleImageUploadValidation,
+  type BatchImageUploadValidation,
+} from "./uploadLimits";
+export {
   decodeImage,
   detectImageMimeType,
   readImageDimensions,
@@ -9,6 +25,8 @@ export {
 export { correctImageOrientation } from "./correctImageOrientation";
 export {
   canvasToBlob,
+  normalizeImageMime,
+  supportsWebpEncoding,
   type CanvasToBlobOptions,
   type SupportedCanvasOutputType,
 } from "./canvasToBlob";
@@ -27,10 +45,13 @@ export {
   compressBatch,
   createZipArchive,
   calculateSavings,
+  calculateBatchSavings,
+  inferCompressionFormat,
   resolveUniqueFilenames,
   isCompressedItem,
   isCompressionFailure,
   type CompressionFormat,
+  type CompressionDefaultFormat,
   type CompressionOptions,
   type BatchItemInput,
   type CompressedItem,

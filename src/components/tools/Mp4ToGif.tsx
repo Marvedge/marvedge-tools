@@ -1,5 +1,6 @@
 "use client";
 
+
 import { useEffect, useRef, useState } from "react";
 import {
   encodeVideoToGif,
@@ -35,6 +36,7 @@ import {
   CancelNote,
   Dropzone,
   DownloadBtn,
+  SuccessMessage,
   ErrorNote,
   EstimatedOutputSize,
   Field,
@@ -47,6 +49,7 @@ import {
   fmtBytes,
   inputCls,
   rangeCls,
+  useScrollToResult,
 } from "./ui";
 import { estimateMp4ToGifSize } from "@/lib/output-estimate";
 import {
@@ -232,6 +235,7 @@ export function Mp4ToGif() {
   const [progressStatus, setProgressStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Res | null>(null);
+  const resultRef = useScrollToResult(res?.url);
   const [err, setErr] = useState<string | null>(null);
   const [cancelMsg, setCancelMsg] = useState<string | null>(null);
   const [codecWarning, setCodecWarning] = useState<string | null>(null);
@@ -618,14 +622,10 @@ export function Mp4ToGif() {
       {!v.url ? (
         <Dropzone
           accept="video/mp4,video/*,.mp4,.mov,.webm"
-          label="Drop an MP4, MOV or WebM clip"
+          label="Drop a video. Create something worth sharing."
+          hint="MP4, MOV, or WebM · Up to 1 GB"
           onFiles={([f]) => handleFilePick(f)}
-          sample={{
-            label: "Try a sample clip",
-            busy: v.sampling,
-            onPick: v.pickSample,
-            note: "A 5-second dummy video so you can make a GIF straight away.",
-          }}
+          enableUploadSources
         />
       ) : (
         <div className="grid gap-6 lg:grid-cols-2">
@@ -731,63 +731,60 @@ export function Mp4ToGif() {
               </Field>
             </div>
             <ProTip tips={MP4_TO_GIF_TIPS} />
-            {(() => {
-              const detected = classifyMp4ToGifQuality({ width, fps, colors });
-              const detectedPreset =
-                detected.presetLabel === "Fast"
-                  ? "Fast"
-                  : detected.presetLabel === "Balanced"
-                    ? "Balanced"
-                    : "High Quality";
-              const matchesPreset =
-                (width === 480 && fps === 10 && colors === 64) ||
-                (width === 640 && fps === 15 && colors === 128) ||
-                (width === 960 && fps === 25 && colors === 256);
-              return (
-                <div className="grid gap-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#000000]">PRESETS</span>
-                      {(
-                        [
-                          { label: "Fast", w: 480, f: 10, c: 64 },
-                          { label: "Balanced", w: 640, f: 15, c: 128 },
-                          { label: "High Quality", w: 960, f: 25, c: 256 },
-                        ] as const
-                      ).map((preset) => {
-                        const active = detectedPreset === preset.label;
-                        return (
-                          <button
-                            key={preset.label}
-                            type="button"
-                            onClick={() => {
-                              setWidth(preset.w);
-                              setFps(preset.f);
-                              setColors(preset.c);
-                            }}
-                            className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
-                              active
-                                ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-                                : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000] hover:border-[#000000]"
-                            }`}
-                          >
-                            {preset.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {!matchesPreset && (
-                      <span className="rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4A4740]">
-                        CUSTOM
-                      </span>
-                    )}
-                  </div>
-                  {!matchesPreset && (
-                    <p className="text-[11px] text-[#4A4740]">Custom settings applied</p>
-                  )}
-                </div>
-              );
-            })()}
+            <Field label="Resolution">
+              <select
+                className={inputCls}
+                value={
+                  videoDims && width >= videoDims.w
+                    ? "original"
+                    : String(
+                        videoDims
+                          ? Math.round(
+                              videoDims.w >= videoDims.h
+                                ? (width * videoDims.h) / videoDims.w
+                                : width,
+                            )
+                          : width,
+                      )
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === "original") {
+                    if (videoDims?.w) setWidth(videoDims.w);
+                    return;
+                  }
+                  const tier = Number(val);
+                  if (!videoDims || videoDims.w <= 0 || videoDims.h <= 0) {
+                    setWidth(tier);
+                    return;
+                  }
+                  const targetW =
+                    videoDims.w >= videoDims.h
+                      ? Math.round((tier * videoDims.w) / videoDims.h)
+                      : tier;
+                  setWidth(Math.min(videoDims.w, Math.max(16, targetW)));
+                }}
+              >
+                {(
+                  [
+                    { tier: 360, label: "360p" },
+                    { tier: 480, label: "480p" },
+                    { tier: 720, label: "720p" },
+                    { tier: 1080, label: "1080p" },
+                    { tier: 2160, label: "2160p (4K)" },
+                  ] as const
+                )
+                  .filter((opt) => !videoDims || Math.min(videoDims.w, videoDims.h) >= opt.tier)
+                  .map((opt) => (
+                    <option key={opt.tier} value={String(opt.tier)}>
+                      {opt.label}
+                    </option>
+                  ))}
+                <option value="original">
+                  {videoDims ? `Original (${videoDims.w}×${videoDims.h})` : "Original"}
+                </option>
+              </select>
+            </Field>
             <Field label={`Width ${width}px`}>
               <input
                 type="range"
@@ -883,14 +880,18 @@ export function Mp4ToGif() {
               </div>
             )}
             {!busy && res && progress === 100 && (
-              <SuccessNote msg={getSuccessMessage("mp4-to-gif")} />
+              <SuccessMessage message="Your GIF is ready. Preview and download it below." />
             )}
           </div>
         </div>
       )}
       <CancelNote msg={cancelMsg} />
       <ErrorNote msg={err} />
-      {res && <ResultBox res={res} kind="gif" />}
+      {res && (
+        <div ref={resultRef}>
+          <ResultBox res={res} kind="gif" />
+        </div>
+      )}
     </Panel>
   );
 }

@@ -106,8 +106,23 @@ export function downloadBlob(
     anchor.rel = "noopener";
     anchor.style.display = "none";
 
-    document.body.appendChild(anchor);
-    anchor.click();
+    // Older Safari (<13) and some embedded iOS WebViews lack <a download> support.
+    const lacksDownloadAttr =
+      typeof HTMLAnchorElement !== "undefined" &&
+      !("download" in HTMLAnchorElement.prototype) &&
+      typeof window !== "undefined" &&
+      typeof window.open === "function";
+
+    if (lacksDownloadAttr) {
+      const opened = window.open(objectUrl, "_blank", "noopener");
+      if (!opened) {
+        document.body.appendChild(anchor);
+        anchor.click();
+      }
+    } else {
+      document.body.appendChild(anchor);
+      anchor.click();
+    }
 
     // Schedule delayed revocation after successful initiation
     setTimeout(revokeUrl, revokeAfterMs);

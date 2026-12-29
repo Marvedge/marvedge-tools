@@ -21,10 +21,10 @@ describe("Link Shortener UI Helpers", () => {
         "This destination domain is blocked due to security or policy violations.",
       );
       expect(formatLinkError("invalid_url")).toBe(
-        "Check the link and custom name (3–40 letters, numbers, - or _; password at least 4 characters).",
+        "Check the link and custom name (3–40 letters, numbers, - or _; password at least 8 characters).",
       );
       expect(formatLinkError("invalid_request")).toBe(
-        "Check the link and custom name (3–40 letters, numbers, - or _; password at least 4 characters).",
+        "Check the link and custom name (3–40 letters, numbers, - or _; password at least 8 characters).",
       );
       expect(formatLinkError("server_error")).toBe(
         "Something went wrong on our end. Please try again later.",
@@ -53,7 +53,7 @@ describe("Link Shortener UI Helpers", () => {
     it("handles Zod validation error strings gracefully", () => {
       const zodErr = '[{"code":"invalid_string","message":"3–40 letters"}]';
       expect(formatLinkError(zodErr)).toBe(
-        "Check the link and custom name (3–40 letters, numbers, - or _; password at least 4 characters).",
+        "Check the link and custom name (3–40 letters, numbers, - or _; password at least 8 characters).",
       );
     });
 

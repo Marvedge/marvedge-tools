@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import {
+  ArrowRight,
   CalendarClock,
   ClipboardPaste,
+  ExternalLink,
   Link2,
   Loader2,
   QrCode,
@@ -51,9 +53,10 @@ export function LinkShortener() {
   const [custom, setCustom] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [out, setOut] = useState<{ link: string; note: string } | null>(null);
+  const [out, setOut] = useState<{ link: string; target: string; note: string } | null>(null);
   const [qr, setQr] = useState("");
   const [latestNotice, setLatestNotice] = useState<{ token: string; code: string } | null>(null);
+  const urlInputRef = useRef<HTMLInputElement>(null);
 
   const { links, addLink, removeLink, updateStoredLink } = useCreatorLinks();
 
@@ -77,6 +80,19 @@ export function LinkShortener() {
   }, [out, on.qr]);
 
   const displayedQr = out && on.qr ? qr : "";
+
+  const resetForNext = () => {
+    setUrl("");
+    setCode("");
+    setPw("");
+    setCustom("");
+    setErr(null);
+    setOut(null);
+    setQr("");
+    setLatestNotice(null);
+    setOn({ custom: false, password: false, expiry: false, qr: false });
+    requestAnimationFrame(() => urlInputRef.current?.focus());
+  };
 
   const paste = async () => {
     try {
@@ -123,6 +139,7 @@ export function LinkShortener() {
         : "Never expires";
       setOut({
         link: `${window.location.origin}/go/${r.code}`,
+        target: url.trim(),
         note: [password && "Password protected", formattedExpiry].filter(Boolean).join(" · "),
       });
       if (r.creatorToken) {
@@ -146,6 +163,7 @@ export function LinkShortener() {
       <div className="flex min-w-0 flex-col gap-3 md:flex-row">
         <div className="flex w-full min-w-0 flex-1 items-center gap-2 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-1.5 pl-3 transition-colors focus-within:border-[#000000] focus-within:bg-[#FFFFFF] focus-within:ring-2 focus-within:ring-[#7895B2]/40 sm:p-2 sm:pl-4">
           <input
+            ref={urlInputRef}
             type="url"
             aria-label="Destination URL"
             className="w-full min-w-0 flex-1 bg-transparent py-2 text-sm text-[#000000] placeholder:text-[#4A4740]/60 focus:outline-none"
@@ -269,39 +287,72 @@ export function LinkShortener() {
       {out && (
         <div
           aria-live="polite"
-          className="flex flex-wrap items-center gap-5 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-5 text-[#000000]"
+          className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-5 text-[#000000] shadow-xs"
         >
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-[#537190]">
-              Short link ready
-            </p>
-            <div className="mt-1.5 flex flex-wrap items-center gap-3">
-              <a
-                href={out.link}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="break-all font-serif text-xl font-normal tracking-tight text-[#000000] underline decoration-[#D6CCB5] underline-offset-4 hover:decoration-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
-              >
-                {out.link}
-              </a>
-              <CopyBtn text={out.link} />
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+            <div className="min-w-0 flex-1 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-[#537190]">
+                  Short link ready
+                </p>
+                <span className="text-xs font-medium tabular-nums text-[#4A4740]">
+                  {out.note}
+                </span>
+              </div>
+
+              <div className="flex min-w-0 items-center rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] px-4 py-3 shadow-inner">
+                <a
+                  href={out.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-w-0 break-all font-mono text-base font-semibold tracking-tight text-[#000000] underline decoration-[#D6CCB5] underline-offset-4 hover:decoration-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] sm:text-lg"
+                >
+                  {out.link}
+                </a>
+              </div>
+
+              <p className="truncate text-xs text-[#4A4740]" title={out.target}>
+                Redirects to:{" "}
+                <span className="font-mono text-[#000000]">{out.target}</span>
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <CopyBtn text={out.link} size="sm" />
+                <a
+                  href={out.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#000000] transition-colors hover:bg-[#E8DFCA]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 text-[#537190]" aria-hidden="true" />
+                  Open Link
+                </a>
+                <button
+                  type="button"
+                  onClick={resetForNext}
+                  aria-label="Shorten next URL"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#000000] px-5 py-2 text-xs font-semibold text-[#FFFFFF] shadow-sm transition-[background-color,transform] duration-150 hover:bg-[#1A1A1A] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] focus-visible:ring-offset-2 sm:ml-auto"
+                >
+                  Next
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
-            <p className="mt-1.5 text-sm tabular-nums text-[#4A4740]">{out.note}</p>
+            {displayedQr && (
+              <a
+                href={displayedQr}
+                download="qr-code.png"
+                title="Download QR code"
+                className="shrink-0 self-center rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-3 text-center transition-colors hover:border-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] sm:self-start"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={displayedQr} alt={`QR code for ${out.link}`} width={112} height={112} className="h-28 w-28 rounded-lg" />
+                <span className="mt-1.5 block text-[11px] font-semibold text-[#4A4740]">
+                  Download PNG
+                </span>
+              </a>
+            )}
           </div>
-          {displayedQr && (
-            <a
-              href={displayedQr}
-              download="qr-code.png"
-              title="Download QR code"
-              className="shrink-0 rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-3 text-center transition-colors hover:border-[#000000] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2]"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={displayedQr} alt={`QR code for ${out.link}`} width={112} height={112} className="h-28 w-28 rounded-lg" />
-              <span className="mt-1.5 block text-[11px] font-semibold text-[#4A4740]">
-                Download PNG
-              </span>
-            </a>
-          )}
         </div>
       )}
 

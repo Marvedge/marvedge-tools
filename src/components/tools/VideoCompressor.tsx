@@ -1,5 +1,6 @@
 "use client";
 
+
 import { useEffect, useRef, useState } from "react";
 import {
   encodeVideoToGif,
@@ -24,7 +25,7 @@ import {
   playVideoSafely,
 } from "@/lib/video-preview-loop";
 
-const COMPRESS_MAX_FILE_SIZE_MB = 100;
+const COMPRESS_MAX_FILE_SIZE_MB = 1024;
 const COMPRESS_AUDIO_BITRATE = 128_000;
 const extOf = (b: Blob) => (b.type.includes("mp4") ? "mp4" : "webm");
 import { loadSample } from "@/lib/samples";
@@ -45,6 +46,7 @@ import {
   CancelNote,
   Dropzone,
   DownloadBtn,
+  SuccessMessage,
   ErrorNote,
   Field,
   Panel,
@@ -56,6 +58,7 @@ import {
   fmtBytes,
   inputCls,
   rangeCls,
+  useScrollToResult,
 } from "./ui";
 
 const seek = (v: HTMLVideoElement, t: number) =>
@@ -290,6 +293,7 @@ export function VideoCompressor() {
   const [progressStatus, setProgressStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Res | null>(null);
+  const resultRef = useScrollToResult(res?.url);
   const [err, setErr] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -637,21 +641,8 @@ export function VideoCompressor() {
       {!v.url ? (
         <Dropzone
           accept="video/*"
-          label="Drop a video to compress"
+          label="Drop your video. Reduce its size without compromising what matters."
           onFiles={([f]) => handleFile(f)}
-          sample={{
-            label: "Try a sample clip",
-            busy: v.sampling,
-            onPick: async () => {
-              setErr(null);
-              try {
-                handleFile(await loadSample("clip"));
-              } catch (e) {
-                setErr(e instanceof Error ? e.message : "Could not load the sample clip.");
-              }
-            },
-            note: `A 5-second sample video. Uploads up to ${COMPRESS_MAX_FILE_SIZE_MB} MB.`,
-          }}
         />
       ) : (
         <div className="grid gap-6 lg:grid-cols-2">
@@ -785,7 +776,7 @@ export function VideoCompressor() {
               </div>
             )}
             {!busy && res && p === 100 && (
-              <SuccessNote msg={getSuccessMessage("video-compressor")} />
+              <SuccessMessage message="Your compressed video is ready. Preview and download it below." />
             )}
             <p className="text-xs text-[#4A4740]">
               Runs locally in your browser. Keep this tab open.
@@ -833,7 +824,9 @@ export function VideoCompressor() {
                   : `Additional size generated: ${fmtBytes(Math.abs(diffBytes))}. Your browser could not reduce this file further. Try a lower resolution or shorter clip.`}
               </div>
             </div>
-            <ResultBox res={res} kind="video" />
+            <div ref={resultRef}>
+              <ResultBox res={res} kind="video" />
+            </div>
           </div>
         );
       })()}

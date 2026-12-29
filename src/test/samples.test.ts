@@ -22,16 +22,19 @@ describe("dummy sample files", () => {
     }
   });
 
-  it("offers a dummy file on every upload area", () => {
+  it("removes dummy sample triggers from non-AI free utility upload areas", () => {
+    const freeTools = [
+      "GifCompressor.tsx",
+      "ImageTools.tsx",
+      "Mp4ToGif.tsx",
+      "PdfTool.tsx",
+      "VideoAspectRatioChanger.tsx",
+      "VideoCompressor.tsx",
+    ];
     const dir = resolve(root, "src/components/tools");
-    let dropzones = 0;
-    let withSample = 0;
-    for (const f of readdirSync(dir).filter((x) => x.endsWith(".tsx"))) {
+    for (const f of freeTools) {
       const code = readFileSync(resolve(dir, f), "utf8");
-      dropzones += (code.match(/<Dropzone/g) ?? []).length;
-      withSample += (code.match(/sample=/g) ?? []).length;
+      expect(code, `${f} should not pass sample= to Dropzone`).not.toMatch(/sample=\{\{/);
     }
-    expect(dropzones).toBeGreaterThanOrEqual(1);
-    expect(withSample).toBe(dropzones);
   });
 });

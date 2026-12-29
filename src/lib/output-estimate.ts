@@ -131,7 +131,7 @@ export interface AspectRatioEstimateInput {
   durationSec?: number | null;
   outWidth: number;
   outHeight: number;
-  fillMode: "blur" | "pad" | "crop";
+  fillMode: "blur" | "pad" | "gradient" | "crop";
   hasAudio?: boolean;
   /** Default MediaRecorder target video bitrate in VideoAspectRatioChanger (4 Mbps) */
   videoBitrateBps?: number;
@@ -139,8 +139,8 @@ export interface AspectRatioEstimateInput {
 
 /**
  * Estimates exported video file size from `recordVideo()`'s 4 Mbps target bitrate,
- * fill style visual complexity (solid color bars compress more efficiently than blurred
- * backgrounds or full-frame crop), and clip duration.
+ * fill style visual complexity (solid color bars and gradients compress more efficiently
+ * than blurred backgrounds or full-frame crop), and clip duration.
  */
 export function estimateAspectRatioVideoSize(input: AspectRatioEstimateInput): OutputEstimate {
   const {
@@ -162,7 +162,7 @@ export function estimateAspectRatioVideoSize(input: AspectRatioEstimateInput): O
 
   // MediaRecorder VP8/VP9/H.264 VBR typically settles below nominal ceiling for flat bars
   const modeComplexity =
-    fillMode === "pad" ? 0.72 : fillMode === "blur" ? 0.9 : 0.94;
+    fillMode === "pad" ? 0.72 : fillMode === "gradient" ? 0.8 : fillMode === "blur" ? 0.9 : 0.94;
   // Normalize pixel density mildly vs 1080x1920 (2.07 MP)
   const mpRatio = Math.min(1.08, Math.max(0.75, (outWidth * outHeight) / 2_073_600));
   const effectiveVideoBps = videoBitrateBps * modeComplexity * mpRatio;
