@@ -1,154 +1,58 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import QRCode from "qrcode";
-import JSZip from "jszip";
-import { AlertTriangle, ArrowRight, Check, Crop, Download, Globe, IdCard, Info, Layers, LayoutGrid, Loader2, Mail, Maximize2, Phone, Printer, ShieldCheck, Type, Upload, Wifi, X } from "lucide-react";
-import { loadSample } from "@/lib/samples";
+import { AlertTriangle, Check, Download, LayoutGrid, Maximize2, Printer, Upload, X } from "lucide-react";
 import { trackQrEvent } from "@/lib/analytics";
-import { PresetPicker } from "@/components/tools/PresetPicker";
-import { type Preset } from "@/lib/presets";
-import { InteractiveCropper } from "./InteractiveCropper";
 
-import { fitToTarget } from "@/lib/fit-size";
 import {
   cornerRadii,
   drawModule,
   drawQr,
-  getQrContrastRatio,
-  isQrForegroundLighter,
+
+
   type QrCorner,
   type QrFrame,
   type QrShape,
-} from "@/lib/qr-render";
+} from "@/lib/qr-advanced-render";
+import { validateQrContrast, type QrRenderOptions } from "@/lib/qr-advanced-render";
 
 import { QrCollage } from "./QrCollage";
-import { exportBrandedQrPng, getQrCardDetails, wrapBrandedQrSvg } from "@/lib/qr-card";
-import { buildQrPayload, validateQrLogoFile } from "@/lib/qr-payload";
-import { DEFAULT_PHONE_COUNTRY, type CountryCode } from "@/lib/qr-phone";
-import { PhoneCountryInput } from "./PhoneCountryInput";
+import {
+  exportQrWithPresentation,
+  getQrExportFilename,
+  QR_EXPORT_RESOLUTIONS,
+} from "@/lib/qr-export";
+import { validateQrLogoFile } from "@/lib/qr-payload";
+import { QR_CATEGORIES, createQrContent } from "@/lib/qr-config";
+import { buildQrPayload } from "@/lib/qr-advanced-payload";
+import {
+  getAdvancedQrCardDetails,
+  DEFAULT_QR_EXPORT_PRESENTATION,
+  supportsQrExportTransparency,
+  type QrExportPresentation,
+} from "@/lib/qr-advanced-card";
+import type { QrContent, QrType, QrExportFormat } from "@/lib/qr-types";
+import { QrContentForm } from "./QrContentForm";
+
+
 import {
   Btn,
-  CopyBtn,
-  Dropzone,
-  DownloadBtn,
-  ErrorNote,
   Field,
   Panel,
-  baseName,
-  canvasBlob,
   download,
-  extFor,
-  fmtBytes,
   inputCls,
-  loadImage,
   rangeCls,
 } from "./ui";
-import {
-  createIco,
-  validateFaviconFile,
-  generateFaviconHtmlSnippet,
-  generateWebManifest,
-  FAVICON_SIZES,
-} from "@/lib/favicon";
-import {
-  decodeImage,
-  correctImageOrientation,
-  canvasToBlob,
-  downloadBlob,
-  compressSingleImage,
-  compressBatch,
-  isCompressedItem,
-  createZipArchive,
-  calculateSavings,
-  resolveUniqueFilenames,
-  convertBatch,
-  createConvertedZipArchive,
-  getExtensionForFormat,
-  isConvertedItem,
-  SUPPORTED_CONVERTER_OUTPUT_FORMATS,
-  SUPPORTED_IMAGE_MIME_TYPES,
-  validateDimensions,
-  resolveDimensionChange,
-  createDefaultCropRect,
-  applyCropAndResize,
-  validateIndiaDocument,
-  resizeBatch,
-  createResizedZipArchive,
-  INDIA_DOCUMENT_PRESETS,
-  PREDEFINED_CROP_ASPECTS,
-  isResizedItem,
-  type CompressionFormat,
-  type CompressedItem,
-  type BatchItemInput,
-  type PngOptimizationLevel,
-  type ConversionFormat,
-  type ConvertedItem,
-  type CropAspectKey,
-  type CropRect,
-  type IndiaDocumentSpec,
-  type ResizedItem,
-  type SupportedCanvasOutputType,
-} from "@/lib/image";
 
-interface ProcessedItem extends CompressedItem {
-  originalUrl: string;
-  compressedUrl: string;
-  savedBytes: number;
-  percentReduction: number;
-  isSmaller: boolean;
-}
+/* ---------- QR Code Generator ---------- */
+const QR_TYPES = QR_CATEGORIES.map(({ id, label, icon }) => ({
+  id,
+  label,
+  Icon: icon,
+}));
 
-interface FileItem {
-  id: string;
-  file: File;
-  format: CompressionFormat;
-  quality: number;
-  pngLevel: PngOptimizationLevel;
-  busy: boolean;
-  originalUrl: string;
-  compressedUrl?: string;
-  output?: ProcessedItem;
-  error?: string;
-}
-
-function disambiguateItems(items: FileItem[]): FileItem[] {
-  const successItems = items.filter((it): it is FileItem & { output: ProcessedItem } => Boolean(it.output));
-  if (successItems.length <= 1) return items;
-
-  const names = successItems.map((it) => `${baseName(it.file.name)}-compressed.${extFor(it.output.format)}`);
-  const uniqueNames = resolveUniqueFilenames(names);
-
-  const nameMap = new Map<string, string>();
-  successItems.forEach((it, idx) => {
-    nameMap.set(it.id, uniqueNames[idx]);
-  });
-
-  return items.map((it) => {
-    if (it.output && nameMap.has(it.id)) {
-      return {
-        ...it,
-        output: {
-          ...it.output,
-          name: nameMap.get(it.id)!,
-        },
-      };
-    }
-    return it;
-  });
-}
-
-/* ---------- Image Compressor ---------- */
-type QrType = "url" | "text" | "wifi" | "email" | "phone" | "vcard";
-const QR_TYPES: { id: QrType; label: string; Icon: typeof Globe }[] = [
-  { id: "url", label: "Website", Icon: Globe },
-  { id: "text", label: "Text", Icon: Type },
-  { id: "wifi", label: "Wi-Fi", Icon: Wifi },
-  { id: "email", label: "Email", Icon: Mail },
-  { id: "phone", label: "Phone", Icon: Phone },
-  { id: "vcard", label: "vCard", Icon: IdCard },
-];
 const QR_LEVELS = [
   { id: "L", label: "L · 7%", hint: "Smallest code" },
   { id: "M", label: "M · 15%", hint: "Everyday use" },
@@ -231,14 +135,39 @@ function FrameThumb({ id, fg }: { id: QrFrame; fg: string }) {
 
 export function QrGenerator() {
   const [mode, setMode] = useState<"design" | "print" | "collage">("design");
+  const [visitedModes, setVisitedModes] = useState({
+    print: false,
+    collage: false,
+  });
+
+  const switchMode = (next: "design" | "print" | "collage") => {
+    if (next !== "design") {
+      setVisitedModes((previous) =>
+        previous[next]
+          ? previous
+          : { ...previous, [next]: true },
+      );
+    }
+
+    setMode(next);
+  };
   const [type, setType] = useState<QrType>("url");
-  const [urlInput, setUrlInput] = useState("https://marvedge.com/");
-  const [textInput, setTextInput] = useState("");
-  const [ssid, setSsid] = useState(""); const [pass, setPass] = useState(""); const [enc, setEnc] = useState("WPA");
-  const [mailTo, setMailTo] = useState(""); const [mailSub, setMailSub] = useState(""); const [mailBody, setMailBody] = useState("");
-  const [phone, setPhone] = useState("");
-  const [phoneCountry, setPhoneCountry] = useState<CountryCode>(DEFAULT_PHONE_COUNTRY);
-  const [vName, setVName] = useState(""); const [vOrg, setVOrg] = useState(""); const [vTel, setVTel] = useState(""); const [vMail, setVMail] = useState(""); const [vUrl, setVUrl] = useState("");
+  const [contents, setContents] = useState<Partial<Record<QrType, QrContent>>>(() => ({
+    url: createQrContent("url"),
+  }));
+
+  const content = useMemo(
+    () => contents[type] ?? createQrContent(type),
+    [contents, type],
+  );
+
+  const updateContent = (next: QrContent) => {
+    setContents((previous) => ({
+      ...previous,
+      [next.type]: next,
+    }));
+  };
+
   const [fg, setFg] = useState("#000000"); const [bg, setBg] = useState("#FFFFFF");
   const [size, setSize] = useState(512);
   const [level, setLevel] = useState<"L" | "M" | "Q" | "H">("M");
@@ -247,49 +176,120 @@ export function QrGenerator() {
   const [shape, setShape] = useState<QrShape>("square");
   const [corner, setCorner] = useState<QrCorner>("square");
   const [logo, setLogo] = useState<HTMLImageElement | null>(null);
+  const [gradientMode, setGradientMode] = useState<"solid" | "linear" | "radial">("solid");
+  const [gradientStart, setGradientStart] = useState("#000000");
+  const [gradientEnd, setGradientEnd] = useState("#002147");
+  const [gradientRotation, setGradientRotation] = useState(0);
+  const [customEyeColors, setCustomEyeColors] = useState(false);
+  const [outerEyeColor, setOuterEyeColor] = useState("#000000");
+  const [innerEyeColor, setInnerEyeColor] = useState("#000000");
+  const [transparent, setTransparent] = useState(false);
+  const [margin, setMargin] = useState(4);
+  const [logoScale, setLogoScale] = useState(0.18);
+  const [renderError, setRenderError] = useState("");
+  const [renderedKey, setRenderedKey] = useState("");
+
   const [logoError, setLogoError] = useState("");
+  const [exportFormat, setExportFormat] = useState<QrExportFormat>("png");
+  const [exportResolution, setExportResolution] = useState(1024);
+  const [exportPresentation, setExportPresentation] =
+    useState<QrExportPresentation>(DEFAULT_QR_EXPORT_PRESENTATION);
+  const [exportQuality, setExportQuality] = useState(95);
+  const [exportFilename, setExportFilename] = useState("qr-code");
+  const [exportBusy, setExportBusy] = useState(false);
+  const exportLockRef = useRef(false);
+  const [exportSuccess, setExportSuccess] = useState<{
+    filename: string;
+    width: number;
+    height: number;
+    format: QrExportFormat;
+    key: string;
+  } | null>(null);
   const [exportError, setExportError] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
   const effectiveLevel = logo ? "H" : level;
-  const payloadResult = buildQrPayload(
-    {
-      type,
-      url: urlInput,
-      text: textInput,
-      ssid,
-      pass,
-      enc,
-      mailTo,
-      mailSub,
-      mailBody,
-      phone,
-      phoneCountry,
-      vName,
-      vOrg,
-      vTel,
-      vMail,
-      vUrl,
-    },
-    effectiveLevel,
+  const payloadResult = useMemo(
+    () => buildQrPayload(content, effectiveLevel),
+    [content, effectiveLevel],
   );
-  const value = payloadResult.value ?? "";
-  const qrError = payloadResult.error ?? "";
-  const plainSvg = shape === "square" && corner === "square" && frame === "none" && !logo;
+
+  const value = payloadResult.ok ? payloadResult.payload : "";
+  const qrError = payloadResult.ok
+    ? ""
+    : payloadResult.errors.map((error) => error.message).join(" ");
+
+  const renderOptions = useMemo<QrRenderOptions>(() => ({
+    fg,
+    bg,
+    size,
+    level: effectiveLevel,
+    shape,
+    corner,
+    frame,
+    logo,
+    gradient: gradientMode === "solid"
+      ? undefined
+      : {
+          type: gradientMode,
+          startColor: gradientStart,
+          endColor: gradientEnd,
+          rotation: gradientRotation,
+        },
+    outerEyeColor: customEyeColors ? outerEyeColor : undefined,
+    innerEyeColor: customEyeColors ? innerEyeColor : undefined,
+    transparent,
+    margin,
+    logoScale,
+    pixelRatio: 2,
+  }), [
+    fg, bg, size, effectiveLevel, shape, corner, frame, logo,
+    gradientMode, gradientStart, gradientEnd, gradientRotation,
+    customEyeColors, outerEyeColor, innerEyeColor,
+    transparent, margin, logoScale,
+  ]);
+
+  const contrastResult = useMemo(
+    () => validateQrContrast(renderOptions),
+    [renderOptions],
+  );
+
+  const previewKey = JSON.stringify([
+    value,
+    { ...renderOptions, logo: logo?.src ?? null },
+  ]);
+
+  const canDownload =
+    !!value &&
+    !qrError &&
+    !renderError &&
+    renderedKey === previewKey;
+
+  const resetColors = () => {
+    setFg("#000000");
+    setBg("#FFFFFF");
+    setGradientMode("solid");
+    setGradientStart("#000000");
+    setGradientEnd("#002147");
+    setGradientRotation(0);
+    setCustomEyeColors(false);
+    setOuterEyeColor("#000000");
+    setInnerEyeColor("#000000");
+    setTransparent(false);
+  };
 
   useEffect(() => {
     const c = canvasRef.current;
+
+    setRenderedKey("");
+    setRenderError("");
+
     if (!c) return;
 
-    c.width = size;
-    c.height = size;
-
-    const ctx = c.getContext("2d");
-    if (ctx) {
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, size, size);
-    }
+    c.width = 1;
+    c.height = 1;
+    c.style.aspectRatio = "1 / 1";
 
     if (qrError || !value.trim()) {
       trackQrEvent("qr_generation_failed", {
@@ -299,80 +299,77 @@ export function QrGenerator() {
     }
 
     try {
-      drawQr(c, value, {
-        fg,
-        bg,
-        size,
-        level: effectiveLevel,
-        shape,
-        corner,
-        frame,
-        logo,
-      });
+      drawQr(c, value, renderOptions);
+      setRenderedKey(previewKey);
     } catch {
-      c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+      c.width = 1;
+      c.height = 1;
+      setRenderError(
+        "Unable to generate this QR design. Try simpler settings.",
+      );
+
       trackQrEvent("qr_generation_failed", {
         reason: "generation_error",
       });
     }
-  }, [
-    value,
-    fg,
-    bg,
-    size,
-    effectiveLevel,
-    shape,
-    corner,
-    frame,
-    logo,
-    qrError,
+  }, [value, qrError, renderOptions, previewKey, mode]);
+
+  const cardDetails = getAdvancedQrCardDetails(content);
+
+  const exportSettingsKey = JSON.stringify([
+    previewKey,
+    exportFormat,
+    exportResolution,
+    exportPresentation,
+    exportQuality,
+    exportFilename,
   ]);
 
-  const cardDetails = getQrCardDetails({
-    type,
-    text: type === "url" ? urlInput : textInput,
-    ssid,
-    mailTo,
-    mailSub,
-    phone,
-    phoneCountry,
-    vName,
-    vOrg,
-    vTel,
-    vMail,
-    vUrl,
-  });
+  const handleQrExport = async () => {
+    if (!canDownload || exportLockRef.current) return;
 
-  const downloadPng = () => {
-    const c = canvasRef.current;
-    if (!c || qrError || !value) return;
+    exportLockRef.current = true;
+    setExportBusy(true);
     setExportError("");
-    try {
-      download(exportBrandedQrPng(c, cardDetails), "qr-code.png");
-    trackQrEvent("qr_downloaded", { format: "png" });
-    } catch {
-      setExportError("Could not export PNG. Please try again.");
-    }
-  };
+    setExportSuccess(null);
 
-  const downloadSvg = async () => {
-    if (qrError || !value || !plainSvg) return;
-    setExportError("");
     try {
-      const svg = await QRCode.toString(value, {
-        width: size,
-        margin: 4,
-        color: { dark: fg, light: bg },
-        errorCorrectionLevel: effectiveLevel,
-        type: "svg",
+      const result = await exportQrWithPresentation(
+        value,
+        content,
+        renderOptions,
+        exportFormat,
+        {
+          resolution: exportResolution,
+          quality: exportQuality / 100,
+          filename: exportFilename,
+          presentation: exportPresentation,
+        },
+      );
+
+      download(result.blob, result.filename);
+
+      setExportSuccess({
+        filename: result.filename,
+        width: result.width,
+        height: result.height,
+        format: result.format,
+        key: exportSettingsKey,
       });
-      const brandedSvg = wrapBrandedQrSvg(svg, cardDetails, size);
-      download(new Blob([brandedSvg], { type: "image/svg+xml" }), "qr-code.svg");
-      trackQrEvent("qr_downloaded", { format: "svg" });
+
+      trackQrEvent("qr_downloaded", {
+        format: result.format,
+      });
     } catch {
-      setExportError("Could not export SVG for this content. Try PNG instead.");
+      setExportError(
+        `Could not export ${exportFormat.toUpperCase()}. Please try again or reduce the resolution.`,
+      );
+    } finally {
+      exportLockRef.current = false;
+      setExportBusy(false);
     }
   };
+
   return (
     <Panel>
       {/* type tabs */}
@@ -407,7 +404,7 @@ export function QrGenerator() {
             type="button"
             aria-pressed={mode === m}
             onClick={() => {
-              setMode(m);
+              switchMode(m);
               trackQrEvent("qr_mode_selected", { mode: m });
             }}
             className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${mode === m
@@ -420,79 +417,50 @@ export function QrGenerator() {
         ))}
       </div>
 
-      {mode === "print" ? (
-        <QrPrintLayout
-          value={value}
-          fg={fg}
-          bg={bg}
-          shape={shape}
-          corner={corner}
-          logo={logo}
-          level={level}
-        />
-      ) : mode === "collage" ? (
-        <QrCollage value={value} fg={fg} bg={bg} shape={shape} corner={corner} logo={logo} level={effectiveLevel} />
-      ) : (
+      {visitedModes.print && (
+        <div hidden={mode !== "print"}>
+          <QrPrintLayout
+            value={value}
+            fg={fg}
+            bg={bg}
+            shape={shape}
+            corner={corner}
+            logo={logo}
+            level={effectiveLevel}
+            renderOptions={renderOptions}
+            active={mode === "print"}
+          />
+        </div>
+      )}
+
+      {visitedModes.collage && (
+        <div hidden={mode !== "collage"}>
+          <QrCollage
+            value={value}
+            fg={fg}
+            bg={bg}
+            shape={shape}
+            corner={corner}
+            logo={logo}
+            level={effectiveLevel}
+            renderOptions={renderOptions}
+            active={mode === "collage"}
+          />
+        </div>
+      )}
+
+      {mode === "design" && (
         <div className="grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
           <div className="grid min-w-0 content-start gap-7">
             {/* step 1: content */}
             <div className="grid gap-3">
               <StepHead n={1} title="Complete the content" />
-              {type === "wifi" && (
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <Field label="Network name"><input className={inputCls} value={ssid} onChange={(e) => setSsid(e.target.value)} placeholder="MyHomeWifi" /></Field>
-                  <Field label="Password"><input className={inputCls} value={pass} onChange={(e) => setPass(e.target.value)} /></Field>
-                  <Field label="Security"><select className={inputCls} value={enc} onChange={(e) => setEnc(e.target.value)}><option>WPA</option><option>WEP</option><option value="nopass">None</option></select></Field>
-                </div>
-              )}
-              {type === "email" && (
-                <div className="grid gap-3">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="Send to"><input className={inputCls} value={mailTo} onChange={(e) => setMailTo(e.target.value)} placeholder="hello@example.com" /></Field>
-                    <Field label="Subject"><input className={inputCls} value={mailSub} onChange={(e) => setMailSub(e.target.value)} /></Field>
-                  </div>
-                  <Field label="Message"><textarea rows={2} className={inputCls} value={mailBody} onChange={(e) => setMailBody(e.target.value)} /></Field>
-                </div>
-              )}
-              {type === "phone" && (
-                <Field label="Phone number" hint="Select a country code or enter an international number">
-                  <PhoneCountryInput
-                    country={phoneCountry}
-                    onCountryChange={setPhoneCountry}
-                    value={phone}
-                    onChange={setPhone}
-                    ariaLabel="Phone number"
-                  />
-                </Field>
-              )}
-              {type === "vcard" && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Full name"><input className={inputCls} value={vName} onChange={(e) => setVName(e.target.value)} placeholder="Asha Verma" /></Field>
-                  <Field label="Company"><input className={inputCls} value={vOrg} onChange={(e) => setVOrg(e.target.value)} /></Field>
-                  <Field label="Phone">
-                    <PhoneCountryInput
-                      country={phoneCountry}
-                      onCountryChange={setPhoneCountry}
-                      value={vTel}
-                      onChange={setVTel}
-                      ariaLabel="vCard phone number"
-                    />
-                  </Field>
-                  <Field label="Email"><input className={inputCls} value={vMail} onChange={(e) => setVMail(e.target.value)} /></Field>
-                  <Field label="Website"><input className={inputCls} value={vUrl} onChange={(e) => setVUrl(e.target.value)} placeholder="https://www.example.com" /></Field>
-                </div>
-              )}
-              {(type === "url" || type === "text") && (
-                <Field label={type === "url" ? "Enter your website" : "Enter your text"}>
-                  <textarea
-                    rows={type === "url" ? 1 : 3}
-                    className={inputCls}
-                    value={type === "url" ? urlInput : textInput}
-                    onChange={(e) => (type === "url" ? setUrlInput(e.target.value) : setTextInput(e.target.value))}
-                    placeholder={type === "url" ? "E.g. https://www.myweb.com/" : "Anything you like…"}
-                  />
-                </Field>
-              )}
+              <QrContentForm
+                content={content}
+                onChange={updateContent}
+                errors={payloadResult.ok ? [] : payloadResult.errors}
+                warnings={payloadResult.ok ? payloadResult.warnings : []}
+              />
             </div>
 
             {/* step 2: design */}
@@ -592,6 +560,114 @@ export function QrGenerator() {
                       <input type="color" value={fg} onChange={(e) => setFg(e.target.value)} aria-label="Custom code color" className="h-9 w-12 cursor-pointer rounded-lg border border-[#D6CCB5]" />
                     </div>
                   </div>
+                  <div className="grid gap-3 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4">
+                    <Field label="Color mode">
+                      <select
+                        value={gradientMode}
+                        className={inputCls}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          if (next === "solid" || next === "linear" || next === "radial") {
+                            if (gradientMode === "solid") {
+                              setGradientStart(fg);
+                            }
+                            setGradientMode(next);
+                          }
+                        }}
+                      >
+                        <option value="solid">Solid color</option>
+                        <option value="linear">Linear gradient</option>
+                        <option value="radial">Radial gradient</option>
+                      </select>
+                    </Field>
+
+                    {gradientMode !== "solid" && (
+                      <div className="grid gap-3">
+                        <div className="grid grid-cols-2 gap-3">
+                          <Field label="Gradient start">
+                            <input
+                              type="color"
+                              aria-label="Gradient start color"
+                              value={gradientStart}
+                              onChange={(e) => setGradientStart(e.target.value)}
+                              className="h-10 w-full cursor-pointer rounded-lg border border-[#D6CCB5]"
+                            />
+                          </Field>
+
+                          <Field label="Gradient end">
+                            <input
+                              type="color"
+                              aria-label="Gradient end color"
+                              value={gradientEnd}
+                              onChange={(e) => setGradientEnd(e.target.value)}
+                              className="h-10 w-full cursor-pointer rounded-lg border border-[#D6CCB5]"
+                            />
+                          </Field>
+                        </div>
+
+                        {gradientMode === "linear" && (
+                          <Field label={`Gradient rotation: ${gradientRotation} degrees`}>
+                            <input
+                              type="range"
+                              aria-label="Gradient rotation"
+                              min={0}
+                              max={360}
+                              step={5}
+                              value={gradientRotation}
+                              onChange={(e) => setGradientRotation(+e.target.value)}
+                              className={rangeCls}
+                            />
+                          </Field>
+                        )}
+
+                        <p className="text-xs text-[#4A4740]">
+                          Keep both gradient colors dark enough for reliable scanning.
+                        </p>
+                      </div>
+                    )}
+
+                    <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-[#000000]">
+                      <input
+                        type="checkbox"
+                        checked={customEyeColors}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            const color = gradientMode === "solid" ? fg : gradientStart;
+                            setOuterEyeColor(color);
+                            setInnerEyeColor(color);
+                          }
+                          setCustomEyeColors(e.target.checked);
+                        }}
+                        className="accent-black"
+                      />
+                      Customize eye colors
+                    </label>
+
+                    {customEyeColors && (
+                      <div className="grid grid-cols-2 gap-3">
+                        <Field label="Outer eye color">
+                          <input
+                            type="color"
+                            aria-label="Outer eye color"
+                            value={outerEyeColor}
+                            onChange={(e) => setOuterEyeColor(e.target.value)}
+                            className="h-10 w-full cursor-pointer rounded-lg border border-[#D6CCB5]"
+                          />
+                        </Field>
+
+                        <Field label="Inner eye color">
+                          <input
+                            type="color"
+                            aria-label="Inner eye color"
+                            value={innerEyeColor}
+                            onChange={(e) => setInnerEyeColor(e.target.value)}
+                            className="h-10 w-full cursor-pointer rounded-lg border border-[#D6CCB5]"
+                          />
+                        </Field>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="Background">
                       <div className="flex items-center gap-2">
@@ -610,21 +686,64 @@ export function QrGenerator() {
                         <input type="color" value={bg} onChange={(e) => setBg(e.target.value)} aria-label="Custom background color" className="h-9 w-12 cursor-pointer rounded-lg border border-[#D6CCB5]" />
                       </div>
                     </Field>
-                    {(getQrContrastRatio(fg, bg) < 4.5 ||
-                      isQrForegroundLighter(fg, bg)) && (
-                      <div
-                        role="alert"
-                        className="rounded-xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-3 text-sm text-[#9F2D18]"
-                      >
-                        <div className="flex items-center gap-2 font-semibold">
-                          <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-                          QR colors may reduce scanning reliability.
-                        </div>
-                        <p className="mt-1">
-                          Use a darker code color and a lighter background.
-                        </p>
-                      </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-[#000000]">
+                      <input
+                        type="checkbox"
+                        checked={transparent}
+                        onChange={(e) => setTransparent(e.target.checked)}
+                        className="accent-black"
+                      />
+                      Transparent background
+                    </label>
+
+                    {transparent && (
+                      <p className="text-xs text-[#4A4740]">
+                        Use a light surface behind transparent QR codes. Transparent file exports will be available with standalone PNG and SVG.
+                      </p>
                     )}
+
+                    <Field label={`Quiet zone: ${margin} modules`}>
+                      <input
+                        type="range"
+                        aria-label="Quiet zone margin"
+                        min={4}
+                        max={16}
+                        step={1}
+                        value={margin}
+                        onChange={(e) => setMargin(+e.target.value)}
+                        className={rangeCls}
+                      />
+                    </Field>
+
+                    <div className="sm:col-span-2">
+                      <div className="grid gap-2 rounded-xl border border-[#D6CCB5] p-3">
+                        <p className="text-sm font-semibold text-[#000000]">
+                          Minimum contrast: {contrastResult.minimumRatio.toFixed(2)}:1
+                        </p>
+
+                        <p className="text-xs text-[#4A4740]">
+                          Recommended minimum: 4.5:1.
+                        </p>
+
+                        {!contrastResult.valid && (
+                          <div role="alert" className="flex items-center gap-2 text-sm font-semibold text-[#9F2D18]">
+                            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                            QR colors may reduce scanning reliability.
+                          </div>
+                        )}
+
+                        {contrastResult.warnings.map((warning) => (
+                          <p key={warning} className="text-xs text-[#4A4740]">
+                            {warning}
+                          </p>
+                        ))}
+
+                        <Btn variant="ghost" onClick={resetColors}>
+                          Restore safe colors
+                        </Btn>
+                      </div>
+                    </div>
+
                     <Field label={`Size · ${size}px`}><input type="range" min={128} max={1024} step={32} value={size} onChange={(e) => setSize(+e.target.value)} className={rangeCls} /></Field>
                   </div>
                 </div>
@@ -662,6 +781,21 @@ export function QrGenerator() {
                         }
                       }} />
                   </div>
+                  {logo && (
+                    <Field label={`Logo size: ${Math.round(logoScale * 100)}%`}>
+                      <input
+                        type="range"
+                        aria-label="Logo size"
+                        min={8}
+                        max={22}
+                        step={1}
+                        value={Math.round(logoScale * 100)}
+                        onChange={(e) => setLogoScale(+e.target.value / 100)}
+                        className={rangeCls}
+                      />
+                    </Field>
+                  )}
+
                   {logoError && <p role="alert" className="text-xs text-red-700">{logoError}</p>}
                   <p className="text-xs text-[#4A4740]">Your logo sits in the middle on a clean patch. We automatically switch to the strongest error correction (H) so the code keeps scanning.</p>
                 </div>
@@ -673,10 +807,10 @@ export function QrGenerator() {
                     <button
                       key={l.id}
                       type="button"
-                      aria-pressed={level === l.id}
+                      aria-pressed={effectiveLevel === l.id}
                       onClick={() => setLevel(l.id)}
                       disabled={!!logo}
-                      className={`cursor-pointer rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:opacity-50 ${level === l.id
+                      className={`cursor-pointer rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:opacity-50 ${effectiveLevel === l.id
                         ? "border-[#000000] bg-[#E8DFCA]/60"
                         : "border-[#D6CCB5] bg-[#FAF7F0] hover:border-[#7895B2] hover:bg-[#FFFFFF]"
                         }`}
@@ -702,25 +836,203 @@ export function QrGenerator() {
                 </p>
               </div>
               <div className="flex justify-center rounded-xl border border-[#D6CCB5] bg-[#FFFFFF] p-3">
-                <canvas ref={canvasRef} className="h-auto w-52 max-w-full rounded-lg" aria-label="QR code preview" />
+                <canvas
+                  ref={canvasRef}
+                  className="h-auto w-52 max-w-full rounded-lg"
+                  aria-label="QR code preview"
+                  style={{ visibility: canDownload ? "visible" : "hidden" }}
+                />
               </div>
+              {renderError && (
+                <p role="alert" className="mt-2 text-sm text-[#9F2D18]">
+                  {renderError}
+                </p>
+              )}
+
               <div className="mt-3 text-right leading-tight">
                 <span className="block text-[10px] text-[#4A4740]">Create your own QR code</span>
                 <span className="block text-[11px] font-semibold text-[#000000]">marvedge.com ↗</span>
               </div>
             </div>
-            <div className="flex flex-wrap justify-center gap-2">
-              <DownloadBtn onClick={downloadPng} disabled={!!qrError}>PNG</DownloadBtn>
-              <Btn variant="ghost" onClick={() => { if (plainSvg) void downloadSvg(); }} disabled={!plainSvg || !!qrError}>SVG</Btn>
+            <div className="grid w-full min-w-0 gap-4 rounded-2xl border border-[#D6CCB5] bg-white p-4">
+              <Field label="File format">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {(["png", "svg", "jpeg", "pdf"] as const).map((format) => (
+                    <button
+                      key={format}
+                      type="button"
+                      disabled={exportBusy}
+                      aria-pressed={exportFormat === format}
+                      onClick={() => {
+                        setExportFormat(format);
+                        setExportError("");
+                      }}
+                      className={`cursor-pointer rounded-xl border px-2 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:opacity-50 ${
+                        exportFormat === format
+                          ? "border-black bg-[#E8DFCA]/60 text-black"
+                          : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740]"
+                      }`}
+                    >
+                      {format.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+
+              <Field label="Export resolution">
+                <select
+                  aria-label="Export resolution"
+                  value={exportResolution}
+                  disabled={exportBusy}
+                  className={inputCls}
+                  onChange={(e) => {
+                    setExportResolution(Number(e.target.value));
+                    setExportError("");
+                  }}
+                >
+                  {QR_EXPORT_RESOLUTIONS.map((resolution) => (
+                    <option key={resolution} value={resolution}>
+                      {resolution} px
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              <p className="text-xs leading-relaxed text-[#4A4740]">
+                Resolution refers to the nominal QR matrix size.
+                Margins, frames and branding affect the final dimensions.
+                Output is limited to 4096 pixels per side.
+              </p>
+
+              <Field label="Presentation">
+                <select
+                  aria-label="Export presentation"
+                  value={exportPresentation}
+                  disabled={exportBusy}
+                  className={inputCls}
+                  onChange={(e) => {
+                    const next = e.target.value;
+
+                    if (next === "branded" || next === "standalone") {
+                      setExportPresentation(next);
+                      setExportError("");
+                    }
+                  }}
+                >
+                  <option value="branded">Marvedge branded card</option>
+                  <option value="standalone">Standalone QR code</option>
+                </select>
+              </Field>
+
+              <p className="text-xs text-[#4A4740]">
+                {exportPresentation === "branded"
+                  ? "Includes the Marvedge heading, QR card and footer."
+                  : "Exports only the customized QR design without the Marvedge card."}
+              </p>
+
+              {exportFormat === "jpeg" && (
+                <Field label={`JPEG quality: ${exportQuality}%`}>
+                  <input
+                    type="range"
+                    aria-label="JPEG quality"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={exportQuality}
+                    disabled={exportBusy}
+                    className={rangeCls}
+                    onChange={(e) => {
+                      setExportQuality(Number(e.target.value));
+                      setExportError("");
+                    }}
+                  />
+                </Field>
+              )}
+
+              <Field label="Filename">
+                <input
+                  type="text"
+                  aria-label="Export filename"
+                  value={exportFilename}
+                  maxLength={120}
+                  disabled={exportBusy}
+                  placeholder="qr-code"
+                  className={inputCls}
+                  onChange={(e) => {
+                    setExportFilename(e.target.value);
+                    setExportError("");
+                  }}
+                />
+              </Field>
+
+              <p className="break-all text-xs text-[#4A4740]">
+                Output: {getQrExportFilename(exportFilename, exportFormat)}
+              </p>
+
+              {transparent && (
+                <p className="rounded-lg border border-[#D6CCB5] bg-[#FAF7F0] p-3 text-xs leading-relaxed text-[#4A4740]">
+                  {supportsQrExportTransparency(exportFormat, exportPresentation)
+                    ? "The transparent background will be preserved. Scan against a light surface."
+                    : "This format or presentation requires an opaque background. A white QR background will be used."}
+                </p>
+              )}
+
+              {exportFormat === "svg" && (
+                <p className="text-xs text-[#4A4740]">
+                  SVG preserves vector QR shapes, gradients and finder patterns.
+                  Uploaded logos are embedded as raster images.
+                </p>
+              )}
+
+              {exportFormat === "pdf" && (
+                <p className="text-xs text-[#4A4740]">
+                  PDF contains a high-resolution QR image on a white page.
+                  The QR image is raster-based rather than vector-based.
+                </p>
+              )}
+
+              <Btn
+                busy={exportBusy}
+                disabled={!canDownload || exportBusy}
+                onClick={() => void handleQrExport()}
+              >
+                {!exportBusy && <Download className="h-4 w-4" aria-hidden="true" />}
+                {exportBusy
+                  ? "Preparing download..."
+                  : `Download ${exportFormat.toUpperCase()}`}
+              </Btn>
+
+              {exportSuccess?.key === exportSettingsKey && (
+                <div
+                  role="status"
+                  className="grid gap-1 rounded-xl border border-[#D6CCB5] bg-[#FAF7F0] p-3"
+                >
+                  <p className="flex items-center gap-2 text-sm font-semibold text-[#000000]">
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                    Export prepared and download requested
+                  </p>
+
+                  <p className="break-all text-xs text-[#4A4740]">
+                    {exportSuccess.filename}
+                  </p>
+
+                  <p className="text-xs text-[#4A4740]">
+                    {exportSuccess.format === "pdf"
+                      ? "Embedded image: "
+                      : "Output dimensions: "}
+                    {exportSuccess.width} × {exportSuccess.height} px
+                  </p>
+                </div>
+              )}
             </div>
-            {!plainSvg && <p className="text-center text-xs text-[#4A4740]">SVG export is available for the classic square style without a frame or logo.</p>}
+
             {qrError && <p role="alert" className="text-center text-sm text-red-700">{qrError}</p>}
             {exportError && <p role="alert" className="text-center text-sm text-red-700">{exportError}</p>}
             <p className="text-center text-xs text-[#4A4740]">Updates live as you type — scan it with your phone to test.</p>
             <Btn
               variant="ghost"
               onClick={() => {
-                setMode("print");
+                switchMode("print");
                 trackQrEvent("qr_mode_selected", { mode: "print" });
               }}
             >
@@ -991,7 +1303,7 @@ function Sheet(p: SheetProps) {
 
 /** Print-layout section for the QR Generator — reuses the designed code (content,
  *  shape, corners, colors, logo) and adds paper, border and copies-per-sheet settings. */
-export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
+export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level, renderOptions, active = true }: {
   value: string;
   fg: string;
   bg: string;
@@ -999,6 +1311,8 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
   corner: QrCorner;
   logo: HTMLImageElement | null;
   level: "L" | "M" | "Q" | "H";
+  renderOptions?: QrRenderOptions;
+  active?: boolean;
 }) {
   const [paper, setPaper] = useState<PaperId>("a4");
   const [landscape, setLandscape] = useState(false);
@@ -1015,7 +1329,48 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
   const [fitNote, setFitNote] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [png, setPng] = useState<string | null>(null);
+  const [generatedPng, setGeneratedPng] = useState<string | null>(null);
+  const [renderError, setRenderError] = useState("");
+  const [renderedKey, setRenderedKey] = useState("");
+
+  const printOptions = useMemo<QrRenderOptions>(() => {
+    const design: QrRenderOptions = renderOptions ?? {
+      fg,
+      bg,
+      shape,
+      corner,
+      logo,
+      level,
+      size: 800,
+      frame: "none",
+    };
+
+    return {
+      ...design,
+      size: 1200,
+      frame: "none",
+      level: design.logo ? "H" : design.level,
+      transparent: false,
+      bg: design.transparent ? "#FFFFFF" : design.bg,
+      pixelRatio: 2,
+    };
+  }, [renderOptions, fg, bg, shape, corner, logo, level]);
+
+  const previewKey = JSON.stringify([
+    value,
+    {
+      ...printOptions,
+      logo: printOptions.logo?.src ?? null,
+    },
+  ]);
+
+  const png =
+    active &&
+    value.trim() &&
+    !renderError &&
+    renderedKey === previewKey
+      ? generatedPng
+      : null;
   const [moduleCount, setModuleCount] = useState(25);
   const [mounted, setMounted] = useState(false);
   const previewHostRef = useRef<HTMLDivElement>(null);
@@ -1023,6 +1378,7 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
   useEffect(() => setMounted(true), []);
 
   useEffect(() => {
+    if (!active) return;
     const el = previewHostRef.current;
     if (!el) return;
     const update = () => {
@@ -1034,27 +1390,62 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [active]);
 
   useEffect(() => {
     const c = canvasRef.current;
-    if (!c || !value.trim()) { setPng(null); return; }
+
+    setGeneratedPng(null);
+    setRenderedKey("");
+    setRenderError("");
+    setModuleCount(25);
+
+    if (!c) return;
+
+    c.width = 1;
+    c.height = 1;
+
+    if (!active) return;
+
+    if (!value.trim()) {
+      setRenderError("Complete valid QR content in Design mode before printing.");
+      return;
+    }
+
     try {
-      const qr = QRCode.create(value, { errorCorrectionLevel: logo ? "H" : level });
-      setModuleCount(qr.modules.size);
-      drawQr(c, value, {
-        fg,
-        bg,
-        size: 800,
-        level: logo ? "H" : level,
-        shape,
-        corner,
-        frame: "none",
-        logo,
+      const qr = QRCode.create(value, {
+        errorCorrectionLevel: printOptions.level,
       });
-      setPng(c.toDataURL("image/png"));
-    } catch { /* invalid content — keep last render */ }
-  }, [value, fg, bg, shape, corner, logo, level]);
+
+      // Include any additional quiet-zone modules in the
+      // density estimate while preserving the existing fit API.
+      const additionalMargin = Math.max(
+        0,
+        (printOptions.margin ?? 4) - 4,
+      );
+
+      setModuleCount(qr.modules.size + additionalMargin * 2);
+
+      drawQr(c, value, printOptions);
+
+      const nextPng = c.toDataURL("image/png");
+
+      if (!nextPng.startsWith("data:image/png;base64,")) {
+        throw new Error("Print image generation failed.");
+      }
+
+      setGeneratedPng(nextPng);
+      setRenderedKey(previewKey);
+    } catch {
+      c.width = 1;
+      c.height = 1;
+      setGeneratedPng(null);
+      setRenderedKey("");
+      setRenderError(
+        "Unable to generate the print QR. Check the content and design settings.",
+      );
+    }
+  }, [active, value, printOptions, previewKey]);
 
   const p = PAPERS.find((x) => x.id === paper)!;
   const paperW = landscape ? p.h : p.w;
@@ -1074,6 +1465,8 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
   });
   const { fits, fitsW, fitsH, availW, availH, totalGridW, totalGridH, minSafeQrMm, maxFittingQrMm, canShrinkToFit } =
     metrics;
+
+  const canPrint = active && !!png && fits && !renderError;
 
   const handleFitToPage = () => {
     if (!canShrinkToFit) return;
@@ -1178,6 +1571,43 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
         <p className="text-center text-xs tabular-nums text-[#4A4740]">
           {p.label} {landscape ? "landscape" : "portrait"} · {cols * rows} code{cols * rows > 1 ? "s" : ""} · {qrMm} mm each
         </p>
+        <div className="grid w-full gap-2 rounded-xl border border-[#D6CCB5] bg-white p-3 text-xs leading-relaxed text-[#4A4740]">
+          <p className="font-semibold text-black">
+            Inherited QR design
+          </p>
+          <p>
+            Error correction: {printOptions.level} · Quiet zone: {printOptions.margin ?? 4} modules
+          </p>
+          <p>
+            Colors, gradients, eye colors, shapes and logo size
+            are inherited from Design mode.
+          </p>
+          <p>
+            The selected physical QR size includes its quiet zone.
+            Print layout uses independent borders instead of decorative QR frames.
+          </p>
+          {renderOptions?.transparent && (
+            <p>
+              Transparent backgrounds are converted to white for printing.
+            </p>
+          )}
+          {qrMm < minSafeQrMm && (
+            <p role="alert" className="font-semibold text-[#9F2D18]">
+              Recommended minimum size for this QR density: {minSafeQrMm} mm.
+              Increase the size and test a printed sample before making multiple copies.
+            </p>
+          )}
+          <p>
+            Scan a test copy before printing in bulk.
+          </p>
+        </div>
+
+        {renderError && (
+          <p role="alert" className="w-full rounded-xl border border-[#D95338]/30 bg-[#D95338]/10 p-3 text-sm text-[#9F2D18]">
+            {renderError}
+          </p>
+        )}
+
         {!fits && (
           <div role="alert" className="grid w-full min-w-0 gap-2 break-words rounded-xl border border-[#D95338]/30 bg-[#D95338]/10 px-4 py-3 text-xs font-medium text-[#9F2D18]">
             <div className="flex min-w-0 items-start gap-2">
@@ -1262,10 +1692,11 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
         )}
         <Btn
           onClick={() => {
+            if (!canPrint) return;
             trackQrEvent("qr_print_requested", { mode: "print" });
             window.print();
           }}
-          disabled={!png || !fits}
+          disabled={!canPrint}
         >
           <Printer className="h-4 w-4" aria-hidden="true" />
           Print this sheet
@@ -1273,7 +1704,7 @@ export function QrPrintLayout({ value, fg, bg, shape, corner, logo, level }: {
         <p className="text-center text-xs text-[#4A4740]">In the print dialog choose “Actual size / 100%” so the millimetre sizes stay exact.</p>
       </div>
 
-      {mounted && createPortal(
+      {mounted && canPrint && createPortal(
         <div className="qr-print-portal hidden print:block">
           <style>{`
             .qr-print-portal { display: none; }
