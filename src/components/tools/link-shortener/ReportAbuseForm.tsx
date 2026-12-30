@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert } from "lucide-react";
+import { extractShortCode } from "@/lib/links/reserved";
 
 interface ReportAbuseFormProps {
   initialCode?: string;
@@ -33,8 +34,16 @@ export function ReportAbuseForm({ initialCode = "" }: ReportAbuseFormProps) {
     setError(null);
     setSubmittedMessage(null);
 
-    if (!target.trim()) {
+    const trimmedTarget = target.trim();
+    if (!trimmedTarget) {
       setError("Please enter a short link URL or code.");
+      return;
+    }
+
+    if (!extractShortCode(trimmedTarget)) {
+      setError(
+        "Please enter a valid short link URL (e.g. https://marvedge.com/go/abc123) or short code (3–40 letters, numbers, - or _).",
+      );
       return;
     }
 
@@ -44,7 +53,7 @@ export function ReportAbuseForm({ initialCode = "" }: ReportAbuseFormProps) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          target: target.trim(),
+          target: trimmedTarget,
           reason,
           details: details.trim() || undefined,
           contact: contact.trim() || undefined,
@@ -61,7 +70,11 @@ export function ReportAbuseForm({ initialCode = "" }: ReportAbuseFormProps) {
         return;
       }
       if (!res.ok || !data?.ok) {
-        setError("Could not submit report. Please check your inputs and try again.");
+        setError(
+          data?.error === "invalid_target" && data.message
+            ? data.message
+            : "Could not submit report. Please check your inputs and try again.",
+        );
         return;
       }
 

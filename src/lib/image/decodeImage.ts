@@ -28,6 +28,8 @@ export interface DecodeImageOptions {
   maxFileSizeBytes?: number;
   /** Optional decoded-pixel limit. Header dimensions are checked before decode when available. */
   maxPixelCount?: number;
+  /** Optional maximum width or height per side in pixels. Header dimensions are checked before decode when available. */
+  maxDimension?: number;
 }
 
 interface ImageDimensions {
@@ -187,6 +189,24 @@ function validateOptions(options: DecodeImageOptions): void {
   ) {
     throw new RangeError("maxPixelCount must be a positive safe integer.");
   }
+
+  if (
+    options.maxDimension !== undefined &&
+    (!Number.isSafeInteger(options.maxDimension) || options.maxDimension <= 0)
+  ) {
+    throw new RangeError("maxDimension must be a positive safe integer.");
+  }
+}
+
+function formatBytesLimit(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    const mb = bytes / (1024 * 1024);
+    return Number.isInteger(mb) ? `${mb} MB` : `${mb.toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${bytes} bytes`;
 }
 
 /** Check whether a declared MIME type matches or is a recognized alias for the detected MIME type. */
@@ -233,7 +253,9 @@ export async function decodeImage(
   }
 
   if (options.maxFileSizeBytes !== undefined && file.size > options.maxFileSizeBytes) {
-    throw new Error("The selected image exceeds the allowed file size.");
+    throw new Error(
+      `The selected image exceeds the allowed file size limit (${formatBytesLimit(options.maxFileSizeBytes)} maximum).`,
+    );
   }
 
   let headerBytes: Uint8Array;
@@ -256,10 +278,25 @@ export async function decodeImage(
     throw new Error("The file content does not match its declared image format.");
   }
 
-  if (options.maxPixelCount !== undefined) {
+  if (options.maxPixelCount !== undefined || options.maxDimension !== undefined) {
     const dimensions = readImageDimensions(headerBytes, mimeType);
-    if (dimensions && dimensions.width * dimensions.height > options.maxPixelCount) {
-      throw new Error("The decoded image exceeds the allowed pixel count.");
+    if (dimensions) {
+      if (
+        options.maxDimension !== undefined &&
+        (dimensions.width > options.maxDimension || dimensions.height > options.maxDimension)
+      ) {
+        throw new Error(
+          `Image dimensions (${dimensions.width} × ${dimensions.height} px) exceed the maximum allowed dimension (${options.maxDimension.toLocaleString("en-US")} px per side).`,
+        );
+      }
+      if (
+        options.maxPixelCount !== undefined &&
+        dimensions.width * dimensions.height > options.maxPixelCount
+      ) {
+        throw new Error(
+          `The decoded image (${dimensions.width} × ${dimensions.height} px) exceeds the allowed pixel count limit (${options.maxPixelCount.toLocaleString("en-US")} pixels max).`,
+        );
+      }
     }
   }
 
@@ -280,12 +317,25 @@ export async function decodeImage(
       throw new Error("The decoded image has invalid dimensions.");
     }
 
+    if (
+      options.maxDimension !== undefined &&
+      (bitmap.width > options.maxDimension || bitmap.height > options.maxDimension)
+    ) {
+      throw new Error(
+        `Image dimensions (${bitmap.width} × ${bitmap.height} px) exceed the maximum allowed dimension (${options.maxDimension.toLocaleString("en-US")} px per side).`,
+      );
+    }
+
     const pixelCount = bitmap.width * bitmap.height;
     if (
       !Number.isSafeInteger(pixelCount) ||
       (options.maxPixelCount !== undefined && pixelCount > options.maxPixelCount)
     ) {
-      throw new Error("The decoded image exceeds the allowed pixel count.");
+      throw new Error(
+        options.maxPixelCount !== undefined
+          ? `The decoded image (${bitmap.width} × ${bitmap.height} px) exceeds the allowed pixel count limit (${options.maxPixelCount.toLocaleString("en-US")} pixels max).`
+          : "The decoded image exceeds the allowed pixel count.",
+      );
     }
 
     return bitmap;

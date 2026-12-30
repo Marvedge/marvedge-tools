@@ -56,11 +56,17 @@ import {
   correctImageOrientation,
   canvasToBlob,
   downloadBlob,
+  DEFAULT_IMAGE_DECODE_LIMITS,
+  validateSingleImageUpload,
+  validateBatchImageUpload,
   compressSingleImage,
   compressBatch,
   isCompressedItem,
   createZipArchive,
   calculateSavings,
+  calculateBatchSavings,
+  inferCompressionFormat,
+  supportsWebpEncoding,
   resolveUniqueFilenames,
   convertBatch,
   createConvertedZipArchive,
@@ -79,6 +85,7 @@ import {
   PREDEFINED_CROP_ASPECTS,
   isResizedItem,
   type CompressionFormat,
+  type CompressionDefaultFormat,
   type CompressedItem,
   type BatchItemInput,
   type PngOptimizationLevel,
@@ -116,7 +123,11 @@ function disambiguateItems(items: FileItem[]): FileItem[] {
   const successItems = items.filter((it): it is FileItem & { output: ProcessedItem } => Boolean(it.output));
   if (successItems.length <= 1) return items;
 
-  const names = successItems.map((it) => `${baseName(it.file.name)}-compressed.${extFor(it.output.format)}`);
+  const names = successItems.map((it) =>
+    it.output.retainedOriginal
+      ? `${baseName(it.file.name)}.${extFor(it.output.format)}`
+      : `${baseName(it.file.name)}-compressed.${extFor(it.output.format)}`
+  );
   const uniqueNames = resolveUniqueFilenames(names);
 
   const nameMap = new Map<string, string>();
@@ -141,14 +152,30 @@ function disambiguateItems(items: FileItem[]): FileItem[] {
 /* ---------- Image Compressor ---------- */
 export function ImageCompressor() {
   const [fileItems, setFileItems] = useState<FileItem[]>([]);
-  const [globalFormat, setGlobalFormat] = useState<CompressionFormat>("image/webp");
+  const [globalFormat, setGlobalFormat] = useState<CompressionDefaultFormat>("auto");
+  const [webpSupported, setWebpSupported] = useState<boolean>(true);
   const [globalQuality, setGlobalQuality] = useState(70);
   const [globalPngLevel, setGlobalPngLevel] = useState<PngOptimizationLevel>("default");
   const [busy, setBusy] = useState(false);
   const [sampling, setSampling] = useState(false);
   const [zipping, setZipping] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [zipError, setZipError] = useState<string | null>(null);
   const fileItemsRef = useRef<FileItem[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    supportsWebpEncoding()
+      .then((ok) => {
+        if (active) setWebpSupported(ok);
+      })
+      .catch(() => {
+        if (active) setWebpSupported(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Keep ref synchronized for reliable unmount cleanup
   useEffect(() => {
@@ -170,12 +197,19 @@ export function ImageCompressor() {
 
   const handleFiles = (newFiles: File[]) => {
     if (newFiles.length === 0) return;
+
+    const { accepted, batchError } = validateBatchImageUpload(newFiles);
+    if (accepted.length === 0) {
+      setUploadError(batchError ?? "No valid image files selected (maximum 25 MB per file).");
+      return;
+    }
+
     revokeAllUrls();
 
-    const created: FileItem[] = newFiles.map((file, idx) => ({
+    const created: FileItem[] = accepted.map((file, idx) => ({
       id: `file-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
       file,
-      format: globalFormat,
+      format: globalFormat === "auto" ? inferCompressionFormat(file) : globalFormat,
       quality: globalQuality,
       pngLevel: globalPngLevel,
       busy: false,
@@ -183,6 +217,7 @@ export function ImageCompressor() {
     }));
 
     setFileItems(created);
+    setUploadError(batchError);
     setZipError(null);
   };
 
@@ -190,7 +225,7 @@ export function ImageCompressor() {
     setFileItems((prev) =>
       prev.map((item) => ({
         ...item,
-        format: globalFormat,
+        format: globalFormat === "auto" ? inferCompressionFormat(item.file) : globalFormat,
         quality: globalQuality,
         pngLevel: globalPngLevel,
       }))
@@ -297,42 +332,52 @@ export function ImageCompressor() {
 
       const results = await compressBatch(batchInputs);
 
-      setFileItems((prev) => {
-        const next = prev.map((it, idx) => {
-          const res = results[idx];
-          if (it.compressedUrl) {
-            URL.revokeObjectURL(it.compressedUrl);
-          }
+      const urlMap = new Map<string, { compressedUrl: string; output: ProcessedItem }>();
+      const errorMap = new Map<string, string>();
 
-          if (!res || !isCompressedItem(res)) {
-            return {
-              ...it,
-              busy: false,
-              error: res?.error || "Failed to compress image.",
-            };
-          }
-
-          const compressedUrl = URL.createObjectURL(res.blob);
-          const { savedBytes, percentReduction, isSmaller } = calculateSavings(
-            res.originalSize,
-            res.compressedSize
-          );
-
-          const processed: ProcessedItem = {
+      current.forEach((it, idx) => {
+        if (it.compressedUrl) {
+          URL.revokeObjectURL(it.compressedUrl);
+        }
+        const res = results[idx];
+        if (!res || !isCompressedItem(res)) {
+          errorMap.set(it.id, res?.error || "Failed to compress image.");
+          return;
+        }
+        const compressedUrl = URL.createObjectURL(res.blob);
+        const { savedBytes, percentReduction, isSmaller } = calculateSavings(
+          res.originalSize,
+          res.compressedSize
+        );
+        urlMap.set(it.id, {
+          compressedUrl,
+          output: {
             ...res,
             originalUrl: it.originalUrl,
             compressedUrl,
             savedBytes,
             percentReduction,
             isSmaller,
-          };
+          },
+        });
+      });
 
+      setFileItems((prev) => {
+        const next = prev.map((it) => {
+          const success = urlMap.get(it.id);
+          if (success) {
+            return {
+              ...it,
+              busy: false,
+              compressedUrl: success.compressedUrl,
+              output: success.output,
+              error: undefined,
+            };
+          }
           return {
             ...it,
             busy: false,
-            compressedUrl,
-            output: processed,
-            error: undefined,
+            error: errorMap.get(it.id) || "Failed to compress image.",
           };
         });
 
@@ -363,9 +408,7 @@ export function ImageCompressor() {
     }
   };
 
-  const totalSaved = successfulOutputs.reduce((acc, it) => acc + it.savedBytes, 0);
-  const totalOriginal = successfulOutputs.reduce((acc, it) => acc + it.originalSize, 0);
-  const overallPercent = totalOriginal > 0 ? Math.round((totalSaved / totalOriginal) * 100) : 0;
+  const batchTotals = calculateBatchSavings(successfulOutputs);
   const failureCount = fileItems.filter((it) => Boolean(it.error)).length;
 
   return (
@@ -374,18 +417,11 @@ export function ImageCompressor() {
         accept="image/jpeg,image/png,image/webp"
         multiple
         label="Drop JPG, PNG or WebP images"
+        hint="Up to 25 MB per image · max 20 images / 100 MB per batch · processed on your device"
         onFiles={handleFiles}
-        sample={{
-          label: "Try a sample photo",
-          busy: sampling,
-          onPick: async () => {
-            setSampling(true);
-            const f = await loadSample("photo");
-            handleFiles([f]);
-            setSampling(false);
-          },
-        }}
       />
+
+      <ErrorNote msg={uploadError} />
 
       {fileItems.length > 0 && (
         <div className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-4 text-[#000000]">
@@ -416,19 +452,26 @@ export function ImageCompressor() {
             <Field
               label="Default format"
               hint={
-                globalFormat === "image/jpeg"
-                  ? "JPG fills transparent areas with opaque white"
-                  : globalFormat === "image/png"
-                    ? "PNG uses lossless optimization"
-                    : "WebP provides optimal lossy compression"
+                !webpSupported
+                  ? "WebP encoding is unavailable in this browser; WebP targets will fall back safely to JPG or PNG."
+                  : globalFormat === "auto"
+                    ? "Keeps each uploaded image in its original JPG, PNG or WebP format"
+                    : globalFormat === "image/jpeg"
+                      ? "JPG fills transparent areas with opaque white"
+                      : globalFormat === "image/png"
+                        ? "PNG uses lossless optimization"
+                        : "WebP provides compact lossy & transparent compression"
               }
             >
               <select
                 className={inputCls}
                 value={globalFormat}
-                onChange={(e) => setGlobalFormat(e.target.value as CompressionFormat)}
+                onChange={(e) => setGlobalFormat(e.target.value as CompressionDefaultFormat)}
               >
-                <option value="image/webp">WebP (recommended / smallest)</option>
+                <option value="auto">Keep original format (recommended)</option>
+                <option value="image/webp">
+                  {webpSupported ? "WebP (lossy / alpha)" : "WebP (auto JPG/PNG fallback)"}
+                </option>
                 <option value="image/jpeg">JPG</option>
                 <option value="image/png">PNG (lossless)</option>
               </select>
@@ -445,10 +488,40 @@ export function ImageCompressor() {
                   onChange={(e) => setGlobalPngLevel(e.target.value as PngOptimizationLevel)}
                 >
                   <option value="default">Default (balanced adaptive filtering)</option>
-                  <option value="maximum">Maximum (5-filter + alpha reduction)</option>
+                  <option value="maximum">Maximum (5-filter + palette/alpha reduction)</option>
                   <option value="fast">Fast (basic filtering)</option>
                 </select>
               </Field>
+            ) : globalFormat === "auto" ? (
+              <div className="space-y-3">
+                <Field
+                  label={`JPG / WebP Quality: ${globalQuality}%`}
+                  hint="Lower quality yields smaller file size"
+                >
+                  <input
+                    type="range"
+                    min={10}
+                    max={95}
+                    value={globalQuality}
+                    onChange={(e) => setGlobalQuality(+e.target.value)}
+                    className={rangeCls}
+                  />
+                </Field>
+                <Field
+                  label="PNG Lossless Optimization"
+                  hint="Applies when input is PNG (preserves 100% pixel data)"
+                >
+                  <select
+                    className={inputCls}
+                    value={globalPngLevel}
+                    onChange={(e) => setGlobalPngLevel(e.target.value as PngOptimizationLevel)}
+                  >
+                    <option value="default">Default (balanced adaptive filtering)</option>
+                    <option value="maximum">Maximum (5-filter + palette/alpha reduction)</option>
+                    <option value="fast">Fast (basic filtering)</option>
+                  </select>
+                </Field>
+              </div>
             ) : (
               <Field
                 label={`Default Quality: ${globalQuality}%`}
@@ -472,7 +545,27 @@ export function ImageCompressor() {
         <>
           {successfulOutputs.length > 0 && (
             <p className="rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] px-4 py-3 text-sm font-semibold tabular-nums text-[#000000]">
-              Saved {fmtBytes(totalSaved)} ({overallPercent}% smaller) across {successfulOutputs.length} image{successfulOutputs.length > 1 ? "s" : ""}.
+              {batchTotals.savedBytes > 0 ? (
+                <>
+                  Saved {fmtBytes(batchTotals.savedBytes)} ({batchTotals.percentReduction}% smaller) across {successfulOutputs.length} image{successfulOutputs.length > 1 ? "s" : ""}
+                  {batchTotals.retainedCount > 0
+                    ? ` (${batchTotals.retainedCount} kept original to avoid bloat)`
+                    : ""}
+                  .
+                </>
+              ) : batchTotals.increasedBytes > 0 ? (
+                <>
+                  No net size reduction across {successfulOutputs.length} image{successfulOutputs.length > 1 ? "s" : ""} ({fmtBytes(batchTotals.increasedBytes)} larger overall).
+                </>
+              ) : (
+                <>
+                  Original size preserved ({fmtBytes(batchTotals.totalOriginal)}) across {successfulOutputs.length} image{successfulOutputs.length > 1 ? "s" : ""}
+                  {batchTotals.retainedCount > 0
+                    ? ` — ${batchTotals.retainedCount} original${batchTotals.retainedCount > 1 ? "s" : ""} retained to prevent size increase`
+                    : ""}
+                  .
+                </>
+              )}
             </p>
           )}
 
@@ -512,7 +605,7 @@ export function ImageCompressor() {
                         })
                       }
                     >
-                      <option value="image/webp">WebP</option>
+                      <option value="image/webp">{webpSupported ? "WebP" : "WebP (fallback)"}</option>
                       <option value="image/jpeg">JPG</option>
                       <option value="image/png">PNG</option>
                     </select>
@@ -597,7 +690,7 @@ export function ImageCompressor() {
 
                       <div className="flex flex-col items-center">
                         <span className="text-[10px] font-bold tracking-wider text-[#4A4740] uppercase">
-                          Compressed
+                          {item.output.retainedOriginal ? "Kept original" : "Compressed"}
                         </span>
                         <img
                           src={item.output.compressedUrl}
@@ -616,11 +709,16 @@ export function ImageCompressor() {
                       <p data-testid="compressed-name" className="truncate font-semibold text-[#000000]">{item.output.name}</p>
                       <p className="mt-0.5 text-xs text-[#4A4740]">
                         {item.output.width} × {item.output.height} px · {extFor(item.output.format).toUpperCase()}
+                        {item.output.retainedOriginal ? " · Original retained" : ""}
                       </p>
                       <p className="mt-1 text-xs tabular-nums">
                         {item.output.isSmaller ? (
                           <span className="font-semibold text-[#000000]">
                             {item.output.percentReduction}% smaller (saved {fmtBytes(item.output.savedBytes)})
+                          </span>
+                        ) : item.output.retainedOriginal ? (
+                          <span className="text-[#4A4740]">
+                            {item.output.note ?? "Original file retained because re-encoding would not reduce size."}
                           </span>
                         ) : (
                           <span className="text-[#4A4740]">
@@ -633,6 +731,11 @@ export function ImageCompressor() {
                           </span>
                         )}
                       </p>
+                      {!item.output.retainedOriginal && item.output.note && (
+                        <p className="mt-0.5 text-[11px] text-[#4A4740]">
+                          {item.output.note}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center self-end sm:self-center">
@@ -965,6 +1068,7 @@ export function ImageResizer() {
   const [batchResults, setBatchResults] = useState<BatchUiItem[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchZipping, setBatchZipping] = useState(false);
+  const [batchUploadError, setBatchUploadError] = useState<string | null>(null);
   const [batchZipError, setBatchZipError] = useState<string | null>(null);
 
   const outRef = useRef<SingleResizerOutput | null>(null);
@@ -1146,8 +1250,13 @@ export function ImageResizer() {
 
   const pickSingle = async (f: File) => {
     setSingleError(null);
+    const uploadCheck = validateSingleImageUpload(f);
+    if (!uploadCheck.valid) {
+      setSingleError(uploadCheck.error ?? "Invalid image file (maximum 25 MB).");
+      return;
+    }
     try {
-      const bitmap = await decodeImage(f);
+      const bitmap = await decodeImage(f, DEFAULT_IMAGE_DECODE_LIMITS);
       try {
         const orientedCanvas = correctImageOrientation(bitmap);
         setImg(orientedCanvas);
@@ -1398,14 +1507,24 @@ export function ImageResizer() {
   // Batch Handlers
   const handleBatchFiles = (newFiles: File[]) => {
     if (newFiles.length === 0) return;
+
+    const { accepted, batchError } = validateBatchImageUpload(newFiles);
+    if (accepted.length === 0) {
+      setBatchUploadError(
+        batchError ?? "No valid image files selected (maximum 25 MB per file)."
+      );
+      return;
+    }
+
     revokeBatchItemUrls(batchResultsRef.current, true);
     setBatchResults(
-      newFiles.map((file, idx) => ({
+      accepted.map((file, idx) => ({
         id: `batch-${Date.now()}-${idx}`,
         file,
         originalUrl: URL.createObjectURL(file),
       }))
     );
+    setBatchUploadError(batchError);
     setBatchZipError(null);
   };
 
@@ -1556,24 +1675,11 @@ export function ImageResizer() {
           <ErrorNote msg={singleError} />
           {!img ? (
             <Dropzone
-              accept="image/*"
+              accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
               label="Drop an image to resize or crop"
+              hint="JPG, PNG, WebP, AVIF or BMP up to 25 MB (max 16,384 px / 50 MP) · processed on your device"
               onFiles={async ([f]) => {
                 if (f) await pickSingle(f);
-              }}
-              sample={{
-                label: "Try a sample passport photo",
-                busy: sampling,
-                onPick: async () => {
-                  setSampling(true);
-                  try {
-                    await pickSingle(await loadSample("portrait"));
-                  } catch (err) {
-                    setSingleError(err instanceof Error ? err.message : "Failed to load sample image.");
-                  } finally {
-                    setSampling(false);
-                  }
-                },
               }}
             />
           ) : (
@@ -1921,26 +2027,14 @@ export function ImageResizer() {
             </div>
           </div>
 
+          <ErrorNote msg={singleError} />
           {!img ? (
             <Dropzone
-              accept="image/*"
+              accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
               label={`Drop your ${selectedIndiaPreset.type === "photo" ? "photograph" : "signature"} to format for ${selectedIndiaPreset.title}`}
+              hint="JPG, PNG, WebP, AVIF or BMP up to 25 MB · processed on your device"
               onFiles={async ([f]) => {
                 if (f) await pickSingle(f);
-              }}
-              sample={{
-                label: "Try a sample portrait photo",
-                busy: sampling,
-                onPick: async () => {
-                  setSampling(true);
-                  try {
-                    await pickSingle(await loadSample("portrait"));
-                  } catch (err) {
-                    setSingleError(err instanceof Error ? err.message : "Failed to load sample image.");
-                  } finally {
-                    setSampling(false);
-                  }
-                },
               }}
             />
           ) : (
@@ -1982,13 +2076,12 @@ export function ImageResizer() {
                 {/* Compliance Verification Card */}
                 <div
                   aria-live="polite"
-                  className={`rounded-2xl border p-4 text-xs transition-colors ${
-                    indiaValidation.officialComplianceVerified
-                      ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-950"
-                      : indiaValidation.valid
-                        ? "border-amber-600/35 bg-amber-500/10 text-amber-950"
-                        : "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
-                  }`}
+                  className={`rounded-2xl border p-4 text-xs transition-colors ${indiaValidation.officialComplianceVerified
+                    ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-950"
+                    : indiaValidation.valid
+                      ? "border-amber-600/35 bg-amber-500/10 text-amber-950"
+                      : "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                    }`}
                 >
                   <div className="flex items-center gap-2 font-bold text-sm">
                     {indiaValidation.officialComplianceVerified ? (
@@ -2135,26 +2228,14 @@ export function ImageResizer() {
       {mode === "batch" && (
         <div className="grid gap-6">
           <Dropzone
-            accept="image/*"
+            accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
             multiple
             label="Drop multiple images to batch resize"
+            hint="Up to 25 MB per image · max 20 images / 100 MB per batch · processed on your device"
             onFiles={handleBatchFiles}
-            sample={{
-              label: "Try a sample portrait photo",
-              busy: sampling,
-              onPick: async () => {
-                setSampling(true);
-                try {
-                  const s = await loadSample("portrait");
-                  handleBatchFiles([s]);
-                } catch (err) {
-                  setBatchZipError(err instanceof Error ? err.message : "Failed to load sample image.");
-                } finally {
-                  setSampling(false);
-                }
-              },
-            }}
           />
+
+          <ErrorNote msg={batchUploadError} />
 
           {batchResults.length > 0 && (
             <div className="grid gap-4">
@@ -2384,9 +2465,16 @@ export function FormatConverter() {
 
   const handleFiles = (newFiles: File[]) => {
     if (newFiles.length === 0) return;
+
+    const { accepted, batchError } = validateBatchImageUpload(newFiles);
+    if (accepted.length === 0) {
+      setBatchError(batchError ?? "No valid image files selected (maximum 25 MB per file).");
+      return;
+    }
+
     revokeConverterItemUrls(itemsRef.current, true);
 
-    const created: ConverterFileItem[] = newFiles.map((file, idx) => ({
+    const created: ConverterFileItem[] = accepted.map((file, idx) => ({
       id: `conv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
       file,
       originalUrl: URL.createObjectURL(file),
@@ -2394,7 +2482,7 @@ export function FormatConverter() {
     }));
 
     setItems(created);
-    setBatchError(null);
+    setBatchError(batchError);
     setZipError(null);
   };
 
@@ -2482,10 +2570,10 @@ export function FormatConverter() {
         prev.map((item) =>
           item.status === "converting"
             ? {
-                ...item,
-                status: "error",
-                error: err instanceof Error ? err.message : "Failed to convert image.",
-              }
+              ...item,
+              status: "error",
+              error: err instanceof Error ? err.message : "Failed to convert image.",
+            }
             : item
         )
       );
@@ -2520,23 +2608,8 @@ export function FormatConverter() {
         accept={SUPPORTED_IMAGE_MIME_TYPES.join(",")}
         multiple
         label="Drop JPG, PNG, WebP, AVIF or BMP images to convert"
+        hint="Up to 25 MB per image · max 20 images / 100 MB per batch · processed on your device"
         onFiles={handleFiles}
-        sample={{
-          label: "Try sample images",
-          busy: sampling,
-          onPick: async () => {
-            setSampling(true);
-            setBatchError(null);
-            try {
-              const [a, b] = await Promise.all([loadSample("photo"), loadSample("logo")]);
-              handleFiles([a, b]);
-            } catch (err) {
-              setBatchError(err instanceof Error ? err.message : "Could not load sample images.");
-            } finally {
-              setSampling(false);
-            }
-          },
-        }}
       />
 
       {items.length > 0 && (
@@ -2549,11 +2622,10 @@ export function FormatConverter() {
                   type="button"
                   aria-pressed={to === m}
                   onClick={() => handleFormatChange(m)}
-                  className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${
-                    to === m
-                      ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
-                      : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
-                  }`}
+                  className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] ${to === m
+                    ? "border-[#000000] bg-[#000000] text-[#FFFFFF]"
+                    : "border-[#D6CCB5] bg-[#FAF7F0] text-[#4A4740] hover:border-[#7895B2] hover:bg-[#FFFFFF] hover:text-[#000000]"
+                    }`}
                 >
                   {getExtensionForFormat(m).toUpperCase()}
                 </button>
@@ -2590,11 +2662,10 @@ export function FormatConverter() {
             <div
               key={item.id}
               data-testid="converter-card"
-              className={`flex flex-wrap items-center gap-3 rounded-2xl border p-3.5 text-sm ${
-                item.status === "error"
-                  ? "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
-                  : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
-              }`}
+              className={`flex flex-wrap items-center gap-3 rounded-2xl border p-3.5 text-sm ${item.status === "error"
+                ? "border-[#D95338]/30 bg-[#D95338]/10 text-[#9F2D18]"
+                : "border-[#D6CCB5] bg-[#FAF7F0] text-[#000000]"
+                }`}
             >
               {item.convertedUrl ? (
                 <img

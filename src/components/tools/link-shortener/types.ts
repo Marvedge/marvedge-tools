@@ -5,6 +5,13 @@ export interface StoredCreatorLink {
   createdAt?: string;
 }
 
+export interface PasswordAccessRequest {
+  id: string;
+  email: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
 export interface LinkStats {
   code: string;
   url: string;
@@ -15,5 +22,8 @@ export interface LinkStats {
   hasPassword?: boolean;
   lastClickedAt: string | null;
   failedPasswordAttempts?: number;
+  maxPasswordAttempts?: number;
   tooManyPasswordAttempts?: boolean;
+  passwordRequestsCount?: number;
+  passwordRequests?: PasswordAccessRequest[];
 }

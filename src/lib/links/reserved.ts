@@ -73,6 +73,42 @@ export function validateSlugFormat(slug: string): boolean {
 }
 
 /**
+ * Extracts a short code from either a raw slug (`abc123`), a relative path (`/go/abc123`),
+ * or a full http(s) URL (`https://marvedge.com/go/abc123`).
+ */
+export function extractShortCode(target: string): string | null {
+  if (typeof target !== "string") return null;
+  const trimmed = target.trim();
+  if (!trimmed) return null;
+
+  if (validateSlugFormat(trimmed)) {
+    return trimmed;
+  }
+
+  // Relative /go/<code>
+  const relMatch = trimmed.match(/^\/go\/([A-Za-z0-9_-]{3,40})(?:[/?#]|$)/);
+  if (relMatch?.[1]) {
+    return relMatch[1];
+  }
+
+  // Full http(s) URL with /go/<code> path
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    const pathMatch = parsed.pathname.match(/^\/go\/([A-Za-z0-9_-]{3,40})(?:\/|$)/);
+    if (pathMatch?.[1]) {
+      return pathMatch[1];
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+/**
  * Checks whether a slug is reserved for system routes, tools, or brand protection.
  * Matching is case-insensitive.
  */

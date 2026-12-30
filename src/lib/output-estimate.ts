@@ -112,10 +112,11 @@ export function estimateGifCompressorSize(input: GifCompressorEstimateInput): Ou
   const bitDepth = Math.max(2, Math.ceil(Math.log2(Math.max(2, colors))));
   const colorFactor = 0.55 + (bitDepth / 8) * 0.45; // 64 colors (~6-bit) -> ~0.89x; 256 -> ~1.0x
 
-  // Account for re-encoding overhead (per-frame palettes in gifenc can keep minimum floor)
-  const rawEstimate = originalBytes * scaleFactor * frameFactor * colorFactor;
+  // Account for transparent-delta LZW + palette optimization; never predict >= originalBytes
+  const rawEstimate = originalBytes * scaleFactor * frameFactor * colorFactor * 0.85;
   const minFloor = Math.min(originalBytes * 0.15, 16 * 1024);
-  const estimatedBytes = Math.round(Math.max(minFloor, rawEstimate));
+  const maxCeiling = Math.max(1, Math.floor(originalBytes * 0.92));
+  const estimatedBytes = Math.round(Math.min(maxCeiling, Math.max(minFloor, rawEstimate)));
 
   const outW = Math.max(1, Math.round(sourceWidth * (scalePct / 100)));
   const outH = Math.max(1, Math.round(sourceHeight * (scalePct / 100)));
@@ -131,7 +132,7 @@ export interface AspectRatioEstimateInput {
   durationSec?: number | null;
   outWidth: number;
   outHeight: number;
-  fillMode: "blur" | "pad" | "crop";
+  fillMode: "blur" | "pad" | "gradient" | "crop";
   hasAudio?: boolean;
   /** Default MediaRecorder target video bitrate in VideoAspectRatioChanger (4 Mbps) */
   videoBitrateBps?: number;
@@ -139,8 +140,8 @@ export interface AspectRatioEstimateInput {
 
 /**
  * Estimates exported video file size from `recordVideo()`'s 4 Mbps target bitrate,
- * fill style visual complexity (solid color bars compress more efficiently than blurred
- * backgrounds or full-frame crop), and clip duration.
+ * fill style visual complexity (solid color bars and gradients compress more efficiently
+ * than blurred backgrounds or full-frame crop), and clip duration.
  */
 export function estimateAspectRatioVideoSize(input: AspectRatioEstimateInput): OutputEstimate {
   const {
@@ -162,7 +163,7 @@ export function estimateAspectRatioVideoSize(input: AspectRatioEstimateInput): O
 
   // MediaRecorder VP8/VP9/H.264 VBR typically settles below nominal ceiling for flat bars
   const modeComplexity =
-    fillMode === "pad" ? 0.72 : fillMode === "blur" ? 0.9 : 0.94;
+    fillMode === "pad" ? 0.72 : fillMode === "gradient" ? 0.8 : fillMode === "blur" ? 0.9 : 0.94;
   // Normalize pixel density mildly vs 1080x1920 (2.07 MP)
   const mpRatio = Math.min(1.08, Math.max(0.75, (outWidth * outHeight) / 2_073_600));
   const effectiveVideoBps = videoBitrateBps * modeComplexity * mpRatio;

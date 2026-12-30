@@ -1,6 +1,8 @@
 "use client";
 
+
 import { useEffect, useRef, useState } from "react";
+import { Undo2, Redo2, Upload, RotateCcw } from "lucide-react";
 import {
   encodeVideoToGif,
   probeVideo,
@@ -37,6 +39,7 @@ import {
   CancelNote,
   Dropzone,
   DownloadBtn,
+  SuccessMessage,
   ErrorNote,
   EstimatedOutputSize,
   Field,
@@ -49,6 +52,7 @@ import {
   fmtBytes,
   inputCls,
   rangeCls,
+  useScrollToResult,
 } from "./ui";
 import { estimateGifCompressorSize } from "@/lib/output-estimate";
 import {
@@ -220,10 +224,62 @@ export function GifCompressor() {
   const [progress, setProgress] = useState(0);
   const [progressStatus, setProgressStatus] = useState("");
   const [res, setRes] = useState<Res | null>(null);
+  const resultRef = useScrollToResult(res?.url);
   const [err, setErr] = useState<string | null>(null);
   const [cancelMsg, setCancelMsg] = useState<string | null>(null);
   const [sampling, setSampling] = useState(false);
   const cancelRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [history, setHistory] = useState<Array<{ scale: number; skip: number; colors: number }>>([
+    { scale: 75, skip: 1, colors: 64 },
+  ]);
+  const [historyIndex, setHistoryIndex] = useState(0);
+
+  const applySettings = (next: { scale?: number; skip?: number; colors?: number }) => {
+    const updated = {
+      scale: next.scale ?? scale,
+      skip: next.skip ?? skip,
+      colors: next.colors ?? colors,
+    };
+    setScale(updated.scale);
+    setSkip(updated.skip);
+    setColors(updated.colors);
+    setHistory((prev) => [...prev.slice(0, historyIndex + 1), updated]);
+    setHistoryIndex((idx) => idx + 1);
+  };
+
+  const canUndo = historyIndex > 0;
+  const canRedo = historyIndex < history.length - 1;
+
+  const undo = () => {
+    if (!canUndo) return;
+    const prevIdx = historyIndex - 1;
+    const entry = history[prevIdx];
+    setHistoryIndex(prevIdx);
+    setScale(entry.scale);
+    setSkip(entry.skip);
+    setColors(entry.colors);
+  };
+
+  const redo = () => {
+    if (!canRedo) return;
+    const nextIdx = historyIndex + 1;
+    const entry = history[nextIdx];
+    setHistoryIndex(nextIdx);
+    setScale(entry.scale);
+    setSkip(entry.skip);
+    setColors(entry.colors);
+  };
+
+  const nextSession = () => {
+    choose(null);
+    const initial = { scale: 75, skip: 1, colors: 64 };
+    setScale(initial.scale);
+    setSkip(initial.skip);
+    setColors(initial.colors);
+    setHistory([initial]);
+    setHistoryIndex(0);
+  };
 
   // Revoke blob URLs on component unmount or replacement to prevent memory leaks
   useEffect(() => {
@@ -519,6 +575,11 @@ export function GifCompressor() {
       if (blob.size === 0) {
         throw new Error("Compressed GIF output is empty. Please try different settings.");
       }
+      if (blob.size >= file.size) {
+        throw new Error(
+          `This GIF is already highly optimized (${fmtBytes(file.size)}). With current settings, output was ${fmtBytes(blob.size)} — lower Size, Colors, or Frame Skip to make it smaller.`,
+        );
+      }
       setProgress(100);
       setProgressStatus("Your GIF is ready to download!");
       setRes({
@@ -554,25 +615,25 @@ export function GifCompressor() {
   const saved = res && file ? Math.round((1 - res.blob.size / file.size) * 100) : 0;
   return (
     <Panel>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/gif"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) choose(f);
+          e.target.value = "";
+        }}
+      />
       {!file && (
         <Dropzone
           accept="image/gif"
-          label="Drop a GIF to compress"
+          label="Drop a GIF. Make it lighter, keep it brilliant."
+          hint="Animated GIF (.gif) · Up to 50 MB"
+          maxBytes={50 * 1024 * 1024}
           onFiles={([f]) => choose(f)}
-          sample={{
-            label: "Try a sample GIF",
-            busy: sampling,
-            onPick: async () => {
-              setSampling(true);
-              try {
-                choose(await loadSample("gif"));
-              } catch {
-                setErr("Couldn't load the sample GIF.");
-              }
-              setSampling(false);
-            },
-            note: "A dummy animation so you can see the size drop before using your own.",
-          }}
+          showUploadButton
         />
       )}
       {file && origUrl && (
@@ -601,7 +662,7 @@ export function GifCompressor() {
               <span className="truncate text-[#000000]">Original: {file.name}</span>
               <span className="tabular-nums">
                 {fmtBytes(file.size)}
-                {origDims ? ` · ${origDims.w}×${origDims.h} px` : ""}
+                {origDims ? ` · ${origDims.w}×${origDims.h} px` : ""} · Max: 50 MB
               </span>
             </div>
           </div>
@@ -632,9 +693,7 @@ export function GifCompressor() {
                             key={preset.label}
                             type="button"
                             onClick={() => {
-                              setScale(preset.s);
-                              setSkip(preset.k);
-                              setColors(preset.c);
+                              applySettings({ scale: preset.s, skip: preset.k, colors: preset.c });
                             }}
                             className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
                               active
@@ -646,6 +705,30 @@ export function GifCompressor() {
                           </button>
                         );
                       })}
+                      <div className="ml-auto flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={undo}
+                          disabled={!canUndo || busy}
+                          title="Undo setting change"
+                          aria-label="Undo"
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#000000] transition-colors hover:border-[#000000] disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Undo2 className="h-3 w-3" aria-hidden="true" />
+                          Undo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={redo}
+                          disabled={!canRedo || busy}
+                          title="Redo setting change"
+                          aria-label="Redo"
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#000000] transition-colors hover:border-[#000000] disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Redo2 className="h-3 w-3" aria-hidden="true" />
+                          Redo
+                        </button>
+                      </div>
                     </div>
                     {!matchesPreset && (
                       <span className="rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4A4740]">
@@ -666,7 +749,7 @@ export function GifCompressor() {
                 max={100}
                 step={5}
                 value={scale}
-                onChange={(e) => setScale(+e.target.value)}
+                onChange={(e) => applySettings({ scale: +e.target.value })}
                 className={rangeCls}
               />
             </Field>
@@ -676,7 +759,7 @@ export function GifCompressor() {
                 min={1}
                 max={4}
                 value={skip}
-                onChange={(e) => setSkip(+e.target.value)}
+                onChange={(e) => applySettings({ skip: +e.target.value })}
                 className={rangeCls}
               />
             </Field>
@@ -687,7 +770,7 @@ export function GifCompressor() {
                 max={256}
                 step={16}
                 value={colors}
-                onChange={(e) => setColors(+e.target.value)}
+                onChange={(e) => applySettings({ colors: +e.target.value })}
                 className={rangeCls}
               />
             </Field>
@@ -720,9 +803,22 @@ export function GifCompressor() {
                   Cancel
                 </button>
               )}
-              <Btn variant="ghost" onClick={() => choose(null)}>
-                Choose another GIF
-              </Btn>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#000000] transition-colors hover:border-[#000000]"
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                Choose Another File
+              </button>
+              <button
+                type="button"
+                onClick={nextSession}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-3 py-1.5 text-xs font-semibold text-[#4A4740] transition-colors hover:border-[#000000] hover:text-[#000000]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Next Session
+              </button>
             </div>
 
             {busy && (
@@ -754,7 +850,7 @@ export function GifCompressor() {
               </div>
             )}
             {!busy && res && progress === 100 && (
-              <SuccessNote msg={getSuccessMessage("gif-compressor")} />
+              <SuccessMessage message="Your compressed GIF is ready. Preview and download it below." />
             )}
           </div>
         </div>
@@ -773,7 +869,9 @@ export function GifCompressor() {
               and try again.
             </p>
           )}
-          <ResultBox res={res} kind="gif" />
+          <div ref={resultRef}>
+            <ResultBox res={res} kind="gif" />
+          </div>
         </>
       )}
     </Panel>

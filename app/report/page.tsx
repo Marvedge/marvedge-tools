@@ -22,7 +22,7 @@ async function ReportContent({ searchParams }: Props) {
 
 export default function ReportAbusePage({ searchParams }: Props) {
   return (
-    <main className="min-h-screen bg-[#FAF7F0] px-4 py-12 text-[#000000]">
+    <div className="min-h-screen bg-[#FAF7F0] px-4 py-12 text-[#000000]">
       <div className="mx-auto max-w-lg rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-6 shadow-xs sm:p-8">
         <div className="mb-6">
           <Link
@@ -44,6 +44,6 @@ export default function ReportAbusePage({ searchParams }: Props) {
           <ReportContent searchParams={searchParams} />
         </Suspense>
       </div>
-    </main>
+    </div>
   );
 }

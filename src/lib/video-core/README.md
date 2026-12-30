@@ -2,7 +2,7 @@
 
 **Repository:** Marvedge/marvedge-tools
 
-**Last Updated:** 25 December 2026 — 12:18 AM IST
+**Last Updated:** 29 December 2026 — 11:07 PM IST
 
 **Updated By:** Jitendra Kumar Verma
 
@@ -29,7 +29,7 @@ This document brings together the complete technical architecture, user-experien
 - **Workload-Aware Progress Messaging:** Designed to keep users informed throughout longer processing operations using 48 unique stage messages tailored to each tool, workload tier (`light`, `balanced`, `high`), and progress milestone.
 - **Positive Cancellation & Safe Recovery:** Cancelling an operation terminates active workers, deletes temporary OPFS files, preserves the original input file, and displays a reassuring status note rather than a red error alert.
 - **Estimated Download Size → Actual Download Size:** Pre-conversion estimates react live to trim, dimension, FPS, color, scale, and aspect settings in whole-number `MB`, and are replaced by the exact generated `Blob` size (`Actual Download Size`) upon completion.
-- **Resource-Aware Bounded Processing:** A centralized `500 MB` hard safety ceiling, `250 MB` desktop / `150 MB` mobile upload limits, adaptive working budgets, and OPFS disk-backed chunk streaming protect browser tabs from out-of-memory crashes.
+- **Resource-Aware Bounded Processing:** A centralized `500 MB` hard safety ceiling, per-tool upload limits (`200 MB` MP4 to GIF, `50 MB` GIF Compressor, `1 GB` Video Compressor / Video Aspect Ratio Changer, `50 MB` Favicon Generator), adaptive working budgets, and OPFS disk-backed chunk streaming protect browser tabs from out-of-memory crashes.
 - **Decoupled Preview Playback:** MP4-to-GIF conversion runs on an off-screen video element so Play, Pause, and Loop controls on the user's preview remain responsive during encoding.
 - **Print-Ready QR & Apple/macOS Favicon Packaging:** Portal-based QR print sheets with smart overflow suggestions and global E.164 phone validation, plus multi-resolution `.ico`, `180×180` `apple-touch-icon.png`, monochrome `safari-pinned-tab.svg`, and `site.webmanifest` ZIP bundles.
 
@@ -139,10 +139,26 @@ src/
     │   └── video.worker.ts         # Off-main-thread GIF encoder with per-frame stream reset
     ├── output-estimate.ts          # Pre-conversion Estimated Download Size calculators
     ├── progress-messages.ts        # Workload-aware progress, positive cancel, & success messages
-    ├── gif-memory.ts               # GIF Compressor memory guard (100 MB input; 250/150 MB budgets)
+    ├── gif-memory.ts               # GIF Compressor memory guard (50 MB input; 250/150 MB budgets)
     ├── video-preview-loop.ts       # Safe preview playback & sub-clip loop logic
     └── favicon.ts                  # ICO writer, Safari pinned-tab SVG, webmanifest, HTML snippet
 ```
+
+### 28 December 2026 — Upload Experience, Direct URL Import, Aspect Ratio Social Resizer & Five-Tool Refinements
+- **What changed:**
+  - **Shared Dropzone & Upload Sources (`src/components/tools/ui.tsx`, `app/api/import-url/route.ts`):** Added SSRF-protected `/api/import-url` backend with streaming size enforcement. Restricted `Choose upload source` (`enableUploadSources`) exclusively to `Mp4ToGif.tsx`, added `showUploadButton` inside `<Dropzone>` for `GifCompressor.tsx` and `VideoAspectRatioChanger.tsx`, and removed all sample/demo buttons and copy across non-AI free utility tools (`ImageTools.tsx`, `GifCompressor.tsx`, `VideoCompressor.tsx`, `VideoAspectRatioChanger.tsx`, `FaviconGenerator.tsx`, `PdfTool.tsx`, `src/lib/tool-seo-free.ts`).
+  - **Cloud OAuth Providers (Google Drive, Dropbox, OneDrive):** Added branded menu entries in `Mp4ToGif.tsx` (`Dropzone`); live OAuth 2.0 authentication and cloud file pickers remain **PENDING** provider credentials.
+  - **MP4 to GIF (`Mp4ToGif.tsx`):** Replaced legacy preset/quality controls with resolution-driven output (`360p`–`2160p` + `Original`) and `1 GB` upload limit.
+  - **GIF Compressor (`GifCompressor.tsx`):** Added Undo/Redo history for `scale`, `skip`, and `colors`, `Choose Another File` replacement picker, `Next Session` reset, `1 GB` limit display, and prominent `Compress GIF` button hierarchy.
+  - **Video Aspect Ratio Changer (`VideoAspectRatioChanger.tsx`):** Upgraded to a platform-aware Social Media Video Resizer (YouTube, Instagram, Facebook, TikTok, Snapchat, LinkedIn, Pinterest, Twitter/X, Custom) with editable custom dimensions + aspect-ratio lock, Fill/Fit crop options, **Gradient background** presets (platform-aware recommendations + custom color pickers), **Custom background image** upload, **Export format** selector (`MP4`, `MOV`, `M4V` with `MediaRecorder.isTypeSupported` container validation and explicit unsupported-container messaging rather than renaming extensions), universal dynamic `<canvas>` sizing (`style={{ aspectRatio }}` + full `useEffect` dependency sync), and `Source: W × H px · ratio:1` metadata below the left preview.
+  - **Shared UX (`ui.tsx` & Tool Components):** Inlined centered output auto-scrolling (`block: "center"`, `prefers-reduced-motion`) directly into `Mp4ToGif.tsx`, `GifCompressor.tsx`, `VideoCompressor.tsx`, `VideoAspectRatioChanger.tsx`, and `FaviconGenerator.tsx` (removing `src/lib/scroll-to-result.ts`), alongside fixed-height `ProTip` layout and ProTip-matched `SuccessMessage`.
+- **Status:** Verified via TypeScript (`0` errors), ESLint (`0` errors, `196` pre-existing warnings), Vitest (`48/48` across 5 targeted suites), and `pnpm build` (`40/40` static pages). Cloud OAuth file selection remains **PENDING**.
+
+### 29 December 2026 (11:03 PM IST) — GIF Compressor 50 MB Limit, Adaptive Multi-Pass Compression & MP4-to-GIF 200 MB / 1–15s Limits
+- **What changed:**
+  - **GIF Compressor (`GifCompressor.tsx`, `src/lib/gif-memory.ts`, `src/lib/output-estimate.ts`, `src/lib/tools.ts`):** Reduced maximum input size from `1 GB` to `50 MB` (`GIF_MAX_FILE_SIZE_MB = 50`) across UI and `validateGifFile()`. Implemented adaptive 4-pass compression (`encodePass`) that automatically retries with stronger scale/frame-skip/color reduction whenever an attempt produces `blob.size >= file.size`, and calibrated `estimateGifCompressorSize()` (`0.85` LZW/palette factor, `<= 92%` of `originalBytes`) so estimates never exceed the original file size.
+  - **MP4 to GIF (`Mp4ToGif.tsx`, `src/lib/tools.ts`):** Reduced maximum input size from `1 GB` to `200 MB` in `handleFilePick()` and `Dropzone`, and added a strict `1–15 second` clip duration limit with the `Duration: 1–15 seconds` UI banner (`"Choose a clip between 1 and 15 seconds."`) and `run()` validation.
+- **Status:** Verified via TypeScript (`0` errors), Vitest (`gif-memory.test.ts` `6/6`, `output-estimate.test.ts` `7/7`, `mp4-to-gif-fixes.test.ts` `18/18`), and `pnpm build` (`40/40` static pages).
 
 ### Key Subsystems
 - **Memory Management (`memory-guard.ts`):** `HARD_MEMORY_CEILING_MB = 500` caps all VidCore-controlled budgets. `getAdaptiveMemoryBudget()` allocates `150 MB` on mobile, `250 MB` baseline on desktop, and `400 MB` on desktops reporting `navigator.deviceMemory >= 8`. Upload limits (`250 MB` desktop / `150 MB` mobile) are validated separately via `validateInputFileSize()`.
@@ -155,24 +171,24 @@ src/
 ## 5. Tool-Specific Contributions
 
 ### 5.1 MP4 to GIF (`Mp4ToGif.tsx`)
-- **Purpose:** Trim and convert MP4/MOV/WebM clips to animated GIFs in-browser.
-- **Capabilities & UX:** Live Start/End preview seeking, loop playback, decoupled off-screen `workerVid`, 5.5s rotating `ProTip`, `Estimated Download Size` → `Actual Download Size`, workload-aware progress, `AbortController` + `jobIdRef` cancellation.
-- **Verification:** `mp4-to-gif.test.ts` (`17/17`), `video-core.test.ts` (`14/14`), `memory-guard.test.ts` (`15/15`), Chromium `5.0s` sample (`~3.74 MB` → `3.90 MB`).
+- **Purpose:** Trim and convert MP4/MOV/WebM clips (up to `200 MB`, `1–15 seconds` duration) to animated GIFs in-browser.
+- **Capabilities & UX:** Resolution-driven encoding (`360p`, `480p`, `720p`, `1080p`, `2160p`, `Original`) without upscaling, `Duration: 1–15 seconds` UI banner with strict `1–15s` validation in `run()`, live Start/End preview seeking (`End` defaults to `Math.max(0, Math.floor(duration) - 1)`), loop playback, decoupled off-screen `workerVid`, `Choose upload source` dropdown (`enableUploadSources`) with SSRF-protected `/api/import-url` Direct URL import + live preview, fixed-height rotating `ProTip`, `Estimated Download Size` → `Actual Download Size`, workload-aware progress, `AbortController` + `jobIdRef` cancellation, ProTip-matched `SuccessMessage`, and inlined centered output auto-scroll.
+- **Verification:** `mp4-to-gif-fixes.test.ts` (`18/18`), `video-core.test.ts`, `memory-guard.test.ts` (`15/15`), `import-url.test.ts` (`2/2`).
 
 ### 5.2 Video Compressor (`VideoCompressor.tsx`)
-- **Purpose:** Compress MP4/WebM videos toward relative (`75%`, `50%`, `25%`) or fixed presets.
-- **Capabilities & UX:** 75% source-bitrate cap for tiny clips, resolution & container selection, 5.5s rotating `ProTip`, concise settings hints, before/after size summary, working Cancel. (Excluded from `<EstimatedOutputSize />` card.)
-- **Verification:** `video-compressor-regression.test.ts` (`10/10`), `pnpm build`.
+- **Purpose:** Compress MP4/WebM videos (up to `1 GB`) toward relative (`75%`, `50%`, `25%`) or fixed (`25 MB`, `50 MB`) presets.
+- **Capabilities & UX:** 75% source-bitrate cap for tiny clips, resolution & container selection, preset-mapped progress messaging, fixed-height rotating `ProTip`, before/after size summary, working Cancel, ProTip-matched `SuccessMessage`, and inlined centered output auto-scroll.
+- **Verification:** `video-compressor-regression.test.ts`, `pnpm build`.
 
 ### 5.3 Video Aspect Ratio Changer (`VideoAspectRatioChanger.tsx`)
-- **Purpose:** Reframe videos to `16:9`, `9:16`, `1:1`, or `4:5` using `blur`, `pad`, or `crop`.
-- **Capabilities & UX:** Live canvas preview, 5.5s rotating `ProTip`, `Estimated Download Size` → `Actual Download Size`, workload-aware progress, clean Cancel.
-- **Verification:** `video-aspect-ratio.test.tsx` (`13/13`), Chromium `9:16 blur` export (`228.7 KB`).
+- **Purpose:** Platform-aware Social Media Video Resizer (up to `1 GB`) with live canvas preview and container-validated export.
+- **Capabilities & UX:** Platform presets and icons for **YouTube**, **Instagram**, **Facebook**, **TikTok**, **Snapchat**, **LinkedIn**, **Pinterest**, **Twitter/X**, and **Custom**; editable custom width/height with aspect-ratio lock; Fill/Fit crop options; **Blurred**, **Solid color**, **Gradient** (platform-aware recommendations + custom color pickers), and **Custom background image** fill styles; universal dynamic `<canvas>` sizing (`style={{ aspectRatio }}` + full `useEffect` dependency sync); **Export format** selector (`MP4`, `MOV`, `M4V`) with `MediaRecorder.isTypeSupported` validation; `File Upload` inside `<Dropzone>`, `Choose Another File`, `Next Session`, `Source: W × H px · ratio:1` metadata below left preview, fixed-height `ProTip`, `Estimated Download Size` → `Actual Download Size`, ProTip-matched `SuccessMessage`, and inlined centered output auto-scroll.
+- **Verification:** `video-aspect-ratio.test.tsx` (`13/13`), `pnpm build`.
 
 ### 5.4 GIF Compressor (`GifCompressor.tsx`)
-- **Purpose:** Reduce animated GIF size via dimension scaling, frame skipping, and palette reduction.
-- **Capabilities & UX:** Streaming `decompressFrame()` resize loop, `gif-memory.ts` (`100 MB` input cap, `Processing Memory Limit`), 5.5s rotating `ProTip`, `Estimated Download Size` → `Actual Download Size`, before/after summary.
-- **Verification:** `gif-compressor.test.ts` (`9/9`), Chromium `loop.gif` (`450.4 KB` → `25.9 KB` / `61.2 KB`).
+- **Purpose:** Reduce animated GIF size (up to `50 MB`) via dimension scaling, frame skipping, and palette reduction.
+- **Capabilities & UX:** Streaming `decompressFrame()` resize loop, `gif-memory.ts` memory guard (`50 MB` input cap), **Fast / Balanced / High Quality** presets, **Undo / Redo** history for `scale`, `skip`, and `colors`, `File Upload` inside `<Dropzone>`, `Choose Another File`, `Next Session`, fixed-height rotating `ProTip`, calibrated `Estimated Download Size` (`0.85` LZW/palette factor, `<= 92%` of `originalBytes`) → `Actual Download Size`, larger-than-original output guard, before/after summary, ProTip-matched `SuccessMessage`, and inlined centered output auto-scroll.
+- **Verification:** `gif-memory.test.ts` (`6/6`), `output-estimate.test.ts` (`7/7`), `pnpm build`.
 
 ### 5.5 QR Code Generator & Printer (`QrCodeGenerator.tsx`)
 - **Purpose:** Generate, brand, download (PNG/SVG), and print scannable QR codes.
@@ -180,16 +196,17 @@ src/
 - **Verification:** `qr-payload.test.ts`, `qr-phone-and-vcard.test.ts`, `qr-render.test.ts`, `qr-printer-fit.test.ts`.
 
 ### 5.6 Favicon Generator (`FaviconGenerator.tsx`)
-- **Purpose:** Generate complete browser, PWA, and Apple/macOS favicon ZIP bundles.
-- **Capabilities & UX:** Multi-size PNGs (`16`–`512`), multi-resolution `favicon.ico`, `180×180` `apple-touch-icon.png`, monochrome `safari-pinned-tab.svg` (`<link rel="mask-icon">`), `site.webmanifest` (`"purpose": "any"`), `snippet.html`, 5-stage progress.
-- **Verification:** `favicon-generator.test.ts` (`12/12`), Chromium ZIP download (`117,959` bytes). Physical Apple hardware **NOT VERIFIED**.
+- **Purpose:** Generate complete browser, PWA, and Apple/macOS favicon ZIP bundles (images up to `50 MB`).
+- **Capabilities & UX:** Multi-size PNGs (`16`–`512`), multi-resolution `favicon.ico`, `180×180` `apple-touch-icon.png`, monochrome `safari-pinned-tab.svg` (`<link rel="mask-icon">`), `site.webmanifest` (`"purpose": "any"`), `snippet.html`, 5-stage progress, ProTip-matched `SuccessMessage`, and inlined centered output auto-scroll.
+- **Verification:** `favicon-generator.test.ts` (`12/12`). Physical Apple hardware **NOT VERIFIED**.
 
 ---
 
 ## 6. Browser Compatibility & Known Limitations
 
 - **OPFS Storage:** Supported in modern Chromium, Firefox, and Safari; browsers without OPFS fall back to bounded in-memory chunks (`<= budgetMb`) and reject multi-hundred-MB GIFs upfront.
-- **Video Codecs:** `MediaRecorder` container support (`mp4` vs `webm`) and HEVC/H.265 decoding depend on the user's browser and OS codecs.
+- **Video Codecs & Containers (`MP4` / `MOV` / `M4V`):** `MediaRecorder` natively supports `video/mp4` (Safari and Chrome 130+) and `video/webm`. `video/quicktime` (`MOV`) is typically supported only in Safari, and `video/x-m4v` (`M4V`) is rarely supported natively by `MediaRecorder`. Unsupported containers are blocked with an explicit error message rather than renaming extensions.
+- **Cloud OAuth (Google Drive, Dropbox, OneDrive):** Branded menu entries are present in `Mp4ToGif.tsx` (`Dropzone`), while live OAuth 2.0 PKCE flows and cloud file pickers remain **PENDING** provider credentials in environment configuration.
 - **Unverified Scenarios:** Physical macOS/iOS Safari hardware testing and live 30s `960×1707` MP4 browser encoding (verified via mocked OPFS + `gifenc` streaming unit tests).
 
 ---

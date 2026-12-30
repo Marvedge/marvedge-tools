@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import TermsPage from "../../app/terms/page";
 import AbusePolicyPage from "../../app/abuse-policy/page";
+import ReportAbusePage from "../../app/report/page";
+import NotFound from "../../app/not-found";
 import { ReportAbuseForm } from "@/components/tools/link-shortener/ReportAbuseForm";
 import { LinkShortener } from "@/components/tools/LinkShortener";
 import { CreatorLinkManager } from "@/components/tools/link-shortener/CreatorLinkManager";
@@ -78,5 +80,14 @@ describe("Terms, Abuse Policy, and Report pages (T-00040)", () => {
     );
     expect(container.textContent).toMatch(/Manage Your Short Links/i);
     expect(container.textContent).toMatch(/No saved links on this device/i);
+  });
+
+  it("does not render nested <main> landmarks on /terms, /abuse-policy, /report, or 404 (B0053)", () => {
+    expect(renderHtml(<TermsPage />).querySelectorAll("main")).toHaveLength(0);
+    expect(renderHtml(<AbusePolicyPage />).querySelectorAll("main")).toHaveLength(0);
+    expect(
+      renderHtml(<ReportAbusePage searchParams={Promise.resolve({})} />).querySelectorAll("main"),
+    ).toHaveLength(0);
+    expect(renderHtml(<NotFound />).querySelectorAll("main")).toHaveLength(0);
   });
 });

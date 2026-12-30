@@ -47,7 +47,7 @@ function StatusBadge({ status }: { status: ToolStatusValue }) {
 
 export function ToolEditorialSections({
   seo,
-  tool: _tool,
+  tool,
 }: {
   seo: ToolSeoData;
   tool: Tool;
@@ -283,7 +283,11 @@ export function ToolEditorialSections({
         <div className="mt-6 flex flex-col gap-4 rounded-2xl border border-[#D6CCB5] bg-[#FFFFFF] p-6 shadow-xs sm:p-7">
           <div className="flex items-center gap-2.5 text-sm font-semibold text-[#000000]">
             <ShieldCheck className="h-5 w-5 text-emerald-600" aria-hidden="true" />
-            <span>Files remain strictly on your local machine</span>
+            <span>
+              {tool.slug === "link-shortener"
+                ? "Short links are stored on the server for redirects; passwords are hashed"
+                : "Files remain strictly on your local machine"}
+            </span>
           </div>
           <div className="space-y-3 text-xs leading-relaxed text-[#4A4740] sm:text-sm">
             {seo.privacy.paragraphs.map((p, i) => (

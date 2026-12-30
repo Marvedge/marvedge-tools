@@ -23,8 +23,8 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
         "Every frame is decoded by your browser video engine and quantized into an indexed GIF locally, so private product footage stays on your machine.",
       steps: [
         {
-          title: "Drop a video or load the sample clip",
-          body: "Drag an MP4, MOV, or WebM recording into the workspace, or click Try a sample clip to test with a 5-second recording right away.",
+          title: "Drop a video",
+          body: "Drag an MP4, MOV, or WebM recording into the workspace to get started right away.",
         },
         {
           title: "Trim to a tight loop and set resolution",
@@ -218,7 +218,7 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
       steps: [
         {
           title: "Drop one or multiple JPG, PNG, or WebP files",
-          body: "Drag photos, UI screenshots, or hero banners into the dropzone, or click Try a sample photo to preview savings immediately.",
+          body: "Drag photos, UI screenshots, or hero banners into the dropzone to preview savings immediately.",
         },
         {
           title: "Pick output format and tune quality",
@@ -773,8 +773,8 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
         "Unlike naive frame-blitting compressors, Marvedge reserves a transparent palette slot for unchanged pixels between frames, slashing bytes cleanly on UI animations.",
       steps: [
         {
-          title: "Upload an animated GIF or try the sample",
-          body: "Drop any .gif file into the dropzone to reveal compression controls, or click Try a sample GIF to benchmark byte savings immediately.",
+          title: "Upload an animated GIF",
+          body: "Drop any .gif file into the dropzone to reveal compression controls immediately.",
         },
         {
           title: "Adjust resolution, frame skip, and colors",
@@ -959,8 +959,8 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
         "Target exact file size limits for visa, passport, or government portals. The binary size solver finds the highest sharp quality under your KB limit.",
       steps: [
         {
-          title: "Upload your photo or test the sample passport",
-          body: "Drop any JPG, PNG, or WebP portrait or product image. You can also click Try a sample passport photo to preview sizing and KB limits cleanly.",
+          title: "Upload your photo",
+          body: "Drop any JPG, PNG, or WebP portrait or product image to start resizing cleanly.",
         },
         {
           title: "Pick a country/portal preset or type custom width & height",
@@ -1510,8 +1510,8 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
         "Modern browsers, iOS home screens, and Android PWAs expect specific icon dimensions across devices.",
       steps: [
         {
-          title: "Drop your brand mark or load the sample logo",
-          body: "Upload a PNG, SVG, WebP, or JPG logo (square padding works cleanest), or click Try a sample logo to preview the full pipeline first.",
+          title: "Drop your brand mark",
+          body: "Upload a PNG, SVG, WebP, or JPG logo (square padding works cleanest) to start generating your favicon package.",
         },
         {
           title: "Check the 16px browser tab preview and tune corner radius",
@@ -1688,8 +1688,8 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
         "Turn one desktop demo recording into vertical mobile clips or social feed videos without heavy timeline editing software.",
       steps: [
         {
-          title: "Drop a video or load the sample recording",
-          body: "Select an MP4, MOV, or WebM clip from your desktop or phone, or click Try a sample clip to test all four aspect ratios cleanly.",
+          title: "Drop a video",
+          body: "Select an MP4, MOV, or WebM clip from your desktop or phone to reframe it cleanly.",
         },
         {
           title: "Pick target aspect ratio and fill treatment",
@@ -1868,7 +1868,7 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
     howItWorks: {
       heading: "How to create a custom, expiring, or password-locked link",
       intro:
-        "Keep everyday links friction-free, or toggle security and expiration controls before clicking Shorten Link.",
+        "Keep everyday links friction-free, or toggle security and expiration controls before clicking Shorten Now.",
       steps: [
         {
           title: "Paste your destination URL",
@@ -1876,11 +1876,11 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
         },
         {
           title: "Toggle optional slug, password, expiration, or QR",
-          body: "Pick Custom Link for a readable `/go/slug` (3-40 letters, numbers, hyphens, or underscores), Password Protection (min 4 characters), Set Expiration (1h, 24h, 7d, 30d, or custom date), or Generate QR Code.",
+          body: "Pick Custom Link for a readable `/go/slug` (3-40 letters, numbers, hyphens, or underscores), Password Protection (min 8 characters), Set Expiration (1h, 24h, 7d, 30d, or custom date), or Generate QR Code.",
         },
         {
           title: "Create link, copy URL, and save paired QR",
-          body: "Click Shorten Link to generate your active short link immediately, check active policy status (`Never expires` or formatted expiration timestamp), Copy URL, and download `qr-code.png` if toggled.",
+          body: "Click Shorten Now to generate your active short link immediately, check active policy status (`Never expires` or formatted expiration timestamp), Copy URL, and download `qr-code.png` if toggled.",
         },
       ],
     },
@@ -1928,7 +1928,7 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
         },
         {
           label: "Password minimum",
-          value: "4+ characters",
+          value: "8+ characters",
           detail: "Required cleanly on visitor interstitial before forwarding to target URL.",
         },
         {
@@ -2017,8 +2017,8 @@ export const freeToolSeo: Record<string, ToolSeoData> = {
           fix: "Custom names must be 3 to 40 characters using only letters, numbers, hyphens (`-`), or underscores (`_`) with no spaces or slashes. Try appending a year or team code if a generic word is already claimed.",
         },
         {
-          issue: "Password shorter than 4 characters error",
-          fix: "Enter at least 4 characters when Password Protection is active, or toggle Password Protection off if you want direct 1-click redirects.",
+          issue: "Password shorter than 8 characters error",
+          fix: "Enter at least 8 characters when Password Protection is active (we recommend mixing upper/lowercase letters, numbers, and symbols), or toggle Password Protection off for direct 1-click redirects.",
         },
         {
           issue: "Expiry must be in the future error",

@@ -64,17 +64,23 @@ export function getPasswordStrength(password: string): PasswordStrengthResult {
 }
 
 export function PasswordInput({
+  id,
   value,
   onChange,
   placeholder,
   minLength = MIN_LINK_PASSWORD_LENGTH,
+  maxLength = 100,
+  autoComplete,
   className = "",
   ariaLabel = "Password",
 }: {
+  id?: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   minLength?: number;
+  maxLength?: number;
+  autoComplete?: string;
   className?: string;
   ariaLabel?: string;
 }) {
@@ -83,9 +89,12 @@ export function PasswordInput({
   return (
     <div className="relative">
       <input
+        id={id}
         type={visible ? "text" : "password"}
         aria-label={ariaLabel}
         minLength={minLength}
+        maxLength={maxLength}
+        autoComplete={autoComplete}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder ?? `At least ${minLength} characters`}

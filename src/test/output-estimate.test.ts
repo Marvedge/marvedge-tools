@@ -192,6 +192,12 @@ describe("Calibrated Live Output Size Estimators", () => {
         outHeight: 1920,
         fillMode: "pad",
       });
+      const gradientEst = estimateAspectRatioVideoSize({
+        durationSec: 5,
+        outWidth: 1080,
+        outHeight: 1920,
+        fillMode: "gradient",
+      });
       const squareEst = estimateAspectRatioVideoSize({
         durationSec: 5,
         outWidth: 1080,
@@ -201,6 +207,8 @@ describe("Calibrated Live Output Size Estimators", () => {
 
       expect(blurEst.available).toBe(true);
       expect(padEst.estimatedBytes!).toBeLessThan(blurEst.estimatedBytes!);
+      expect(gradientEst.estimatedBytes!).toBeGreaterThan(padEst.estimatedBytes!);
+      expect(gradientEst.estimatedBytes!).toBeLessThan(blurEst.estimatedBytes!);
       expect(squareEst.estimatedBytes!).toBeLessThan(blurEst.estimatedBytes!);
     });
   });

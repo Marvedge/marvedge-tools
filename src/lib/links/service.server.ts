@@ -81,11 +81,35 @@ async function trySetResponseHeader(
   deps?.responseHeaders?.set(name, value);
 }
 
+export const AUTO_DISABLE_PASSWORD_ATTEMPTS = 10;
+
+export interface PasswordAccessRequestItem {
+  id: string;
+  email: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function normalizeRequesterEmail(raw: string | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/[\x00-\x1F\x7F]+/g, "").trim().toLowerCase().slice(0, 254);
+  if (!cleaned || !SIMPLE_EMAIL_RE.test(cleaned)) return null;
+  return cleaned;
+}
+
 async function countPasswordAttemptsSinceReset(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   db: any,
   code: string,
-): Promise<{ failedCount: number; rateLimitedCount: number; total: number }> {
+): Promise<{
+  failedCount: number;
+  rateLimitedCount: number;
+  total: number;
+  requestCount: number;
+  requests: PasswordAccessRequestItem[];
+}> {
   try {
     const lastReset = await db.auditLog?.findFirst?.({
       where: { linkId: code, eventType: "password.reset" },
@@ -94,22 +118,63 @@ async function countPasswordAttemptsSinceReset(
     });
     const createdAtFilter = lastReset?.createdAt ? { createdAt: { gt: lastReset.createdAt } } : {};
 
-    const [failedRaw, rateLimitedRaw] = await Promise.all([
+    const [failedRaw, rateLimitedRaw, requestRaw, requestRows] = await Promise.all([
       db.auditLog?.count?.({
         where: { linkId: code, eventType: "password.failed", ...createdAtFilter },
       }),
       db.auditLog?.count?.({
         where: { linkId: code, eventType: "password.rate_limited", ...createdAtFilter },
       }),
+      db.auditLog?.count?.({
+        where: { linkId: code, eventType: "password.requested", ...createdAtFilter },
+      }),
+      db.auditLog?.findMany?.({
+        where: { linkId: code, eventType: "password.requested", ...createdAtFilter },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        select: { id: true, metadata: true, createdAt: true },
+      }),
     ]);
 
     const failedCount = typeof failedRaw === "number" && Number.isFinite(failedRaw) ? failedRaw : 0;
     const rateLimitedCount =
       typeof rateLimitedRaw === "number" && Number.isFinite(rateLimitedRaw) ? rateLimitedRaw : 0;
+    const requestCount =
+      typeof requestRaw === "number" && Number.isFinite(requestRaw) ? requestRaw : 0;
 
-    return { failedCount, rateLimitedCount, total: failedCount + rateLimitedCount };
+    const requests: PasswordAccessRequestItem[] = Array.isArray(requestRows)
+      ? requestRows.map(
+          (row: {
+            id?: unknown;
+            metadata?: unknown;
+            createdAt?: Date | string | null;
+          }) => {
+            const meta =
+              row.metadata && typeof row.metadata === "object"
+                ? (row.metadata as Record<string, unknown>)
+                : {};
+            const email =
+              typeof meta["requester_email"] === "string" ? meta["requester_email"] : null;
+            const note = typeof meta["note"] === "string" ? meta["note"] : null;
+            return {
+              id: typeof row.id === "string" ? row.id : `${code}-${String(row.createdAt ?? "")}`,
+              email,
+              note,
+              createdAt: toIsoOrNull(row.createdAt) ?? "",
+            };
+          },
+        )
+      : [];
+
+    return {
+      failedCount,
+      rateLimitedCount,
+      total: failedCount + rateLimitedCount,
+      requestCount,
+      requests,
+    };
   } catch {
-    return { failedCount: 0, rateLimitedCount: 0, total: 0 };
+    return { failedCount: 0, rateLimitedCount: 0, total: 0, requestCount: 0, requests: [] };
   }
 }
 
@@ -424,7 +489,7 @@ export type ResolveShortLinkResult =
   | { status: "password_pending_review" }
   | { status: "expired" }
   | { status: "missing" }
-  | { status: "wrong" }
+  | { status: "wrong"; attemptsRemaining?: number; maxAttempts?: number }
   | { status: "disabled" }
   | { status: "blocked" }
   | { status: "pending_review"; url: string }
@@ -544,7 +609,6 @@ export async function resolveShortLinkService(
     }
 
     // Rate-limit password attempt (fail-closed)
-    const AUTO_DISABLE_PASSWORD_ATTEMPTS = 10;
     const maybeAutoDisableForPasswordAttempts = async (): Promise<boolean> => {
       try {
         const { total } = await countPasswordAttemptsSinceReset(db, input.code);
@@ -622,7 +686,16 @@ export async function resolveShortLinkService(
         return { status: "disabled" };
       }
       await trySetResponseHeader("X-Robots-Tag", "noindex", deps);
-      return { status: "wrong" };
+      const remaining =
+        typeof rlPw.remaining === "number" && Number.isFinite(rlPw.remaining)
+          ? Math.max(0, rlPw.remaining)
+          : undefined;
+      return {
+        status: "wrong",
+        ...(remaining !== undefined
+          ? { attemptsRemaining: remaining, maxAttempts: LIMITS.password.limit }
+          : {}),
+      };
     }
 
     // Best-effort upgrade of legacy/low-iteration hash
@@ -802,9 +875,16 @@ export async function handleGoPostService(
     }
 
     if (res.status === "wrong") {
+      const headers: Record<string, string> = { "X-Robots-Tag": "noindex" };
+      if (typeof res.attemptsRemaining === "number") {
+        headers["X-Attempts-Remaining"] = String(res.attemptsRemaining);
+      }
+      if (typeof res.maxAttempts === "number") {
+        headers["X-Attempts-Limit"] = String(res.maxAttempts);
+      }
       return new Response("Invalid password", {
         status: 401,
-        headers: { "X-Robots-Tag": "noindex" },
+        headers,
       });
     }
 
@@ -831,10 +911,217 @@ export async function handleGoPostService(
     });
   }
 
+  if (action === "request_password") {
+    const rawEmail = String(formData.get("requesterEmail") || "");
+    const rawNote = String(formData.get("note") || "");
+    const normalizedEmail = normalizeRequesterEmail(rawEmail);
+    if (!normalizedEmail) {
+      return new Response("Please enter a valid email address.", {
+        status: 400,
+        headers: {
+          "X-Go-Action": "request_password_error",
+          "X-Go-Error": "invalid_email",
+          "X-Robots-Tag": "noindex",
+        },
+      });
+    }
+    const res = await requestPasswordAccessService(
+      { code, email: normalizedEmail, note: rawNote },
+      { ...deps, req },
+    );
+    if (!res.ok) {
+      if (res.error === "rate_limited") {
+        return new Response("Too many password requests. Please try again later.", {
+          status: 429,
+          headers: {
+            "X-Go-Action": "request_password_error",
+            "Retry-After": String(res.retryAfter ?? LIMITS.passwordRequest.windowSeconds),
+            "X-Robots-Tag": "noindex",
+          },
+        });
+      }
+      if (res.error === "invalid_email") {
+        return new Response("Please enter a valid email address.", {
+          status: 400,
+          headers: {
+            "X-Go-Action": "request_password_error",
+            "X-Go-Error": "invalid_email",
+            "X-Robots-Tag": "noindex",
+          },
+        });
+      }
+      return new Response("Could not submit password request.", {
+        status: 500,
+        headers: { "X-Go-Action": "request_password_error", "X-Robots-Tag": "noindex" },
+      });
+    }
+    return new Response("Password request recorded.", {
+      status: 200,
+      headers: { "X-Go-Action": "request_password_sent", "X-Robots-Tag": "noindex" },
+    });
+  }
+
+  if (action === "reset_password") {
+    const creatorToken = String(formData.get("creatorToken") || "").trim();
+    const removePassword = formData.get("removePassword") === "1";
+    const reenable = formData.get("reenable") === "1";
+    const newPassword = String(formData.get("newPassword") || "");
+    const confirmPassword = String(formData.get("confirmPassword") || "");
+
+    if (!creatorToken) {
+      return new Response("Creator key is required.", {
+        status: 400,
+        headers: {
+          "X-Go-Action": "reset_password_error",
+          "X-Go-Error": "missing_token",
+          "X-Robots-Tag": "noindex",
+        },
+      });
+    }
+
+    if (!removePassword) {
+      if (newPassword.length < 8 || newPassword.length > 100) {
+        return new Response("Password must be 8–100 characters.", {
+          status: 400,
+          headers: {
+            "X-Go-Action": "reset_password_error",
+            "X-Go-Error": "invalid_password",
+            "X-Robots-Tag": "noindex",
+          },
+        });
+      }
+      if (newPassword !== confirmPassword) {
+        return new Response("Passwords do not match.", {
+          status: 400,
+          headers: {
+            "X-Go-Action": "reset_password_error",
+            "X-Go-Error": "password_mismatch",
+            "X-Robots-Tag": "noindex",
+          },
+        });
+      }
+    }
+
+    const res = await updateLinkService(
+      {
+        code,
+        creatorToken,
+        password: removePassword ? null : newPassword,
+        ...(reenable ? { status: "active" as const } : {}),
+      },
+      { ...deps, req },
+    );
+
+    if (!res.ok) {
+      const statusMap: Record<string, number> = {
+        unauthorized: 401,
+        not_found: 404,
+        forbidden_status_transition: 403,
+        rate_limited: 429,
+        invalid_request: 400,
+      };
+      return new Response(res.error, {
+        status: statusMap[res.error] ?? 400,
+        headers: {
+          "X-Go-Action": "reset_password_error",
+          "X-Go-Error": res.error,
+          "X-Robots-Tag": "noindex",
+        },
+      });
+    }
+
+    return new Response("Password updated.", {
+      status: 200,
+      headers: {
+        "X-Go-Action": "reset_password_ok",
+        ...(removePassword ? { "X-Go-Removed": "1" } : {}),
+        "X-Robots-Tag": "noindex",
+      },
+    });
+  }
+
   return new Response("Invalid request action", {
     status: 400,
     headers: { "X-Robots-Tag": "noindex" },
   });
+}
+
+// ---------------------------------------------------------------------------
+// 2c. requestPasswordAccessService
+// ---------------------------------------------------------------------------
+
+export interface RequestPasswordAccessResult {
+  ok: boolean;
+  error?: "invalid_email" | "rate_limited" | "server_error";
+  retryAfter?: number;
+}
+
+/**
+ * Records a sanitized, rate-limited password access request from a visitor.
+ * Neutral against enumeration: always returns ok: true for missing/unprotected links.
+ */
+export async function requestPasswordAccessService(
+  input: { code: string; email?: string; note?: string },
+  deps?: ServiceDeps,
+): Promise<RequestPasswordAccessResult> {
+  const db = await getAdminDb(deps);
+  const req = await resolveRequest(deps);
+  const rl = deps?.rateLimitFn ?? rateLimit;
+
+  let requesterEmail: string | null = null;
+  if (input.email !== undefined && input.email.trim().length > 0) {
+    requesterEmail = normalizeRequesterEmail(input.email);
+    if (!requesterEmail) {
+      return { ok: false, error: "invalid_email" };
+    }
+  }
+
+  const ip = req ? getClientIp(req) : null;
+  const ipHash = ip ? hashIp(ip) : "anonymous";
+
+  const rlRes = await rl(
+    `pwreq:${input.code}:${ipHash}`,
+    LIMITS.passwordRequest.windowSeconds,
+    LIMITS.passwordRequest.limit,
+    { failClosed: true, db },
+  );
+  if (!rlRes.allowed) {
+    return { ok: false, error: "rate_limited", retryAfter: rlRes.retryAfter };
+  }
+
+  const row = await db.shortLink.findUnique({
+    where: { code: input.code },
+    select: { code: true, status: true, passwordHash: true },
+  });
+
+  if (!row || row.status === "blocked" || !row.passwordHash) {
+    // Non-enumerating neutral success
+    return { ok: true };
+  }
+
+  const cleanNote = (input.note ?? "")
+    .replace(/[\x00-\x1F\x7F]+/g, " ")
+    .trim()
+    .slice(0, 200);
+
+  const metadata: Record<string, unknown> = {};
+  if (requesterEmail) metadata["requester_email"] = requesterEmail;
+  if (cleanNote) metadata["note"] = cleanNote;
+
+  await recordAuditEvent(
+    {
+      actorType: "anonymous",
+      eventType: "password.requested",
+      linkId: input.code,
+      requestId: getOrCreateRequestId(req),
+      ipHash,
+      level: "info",
+      metadata,
+    },
+    db,
+  );
+
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -859,7 +1146,10 @@ export type GetLinkInfoResult =
         hasPassword: boolean;
         lastClickedAt: string | null;
         failedPasswordAttempts?: number;
+        maxPasswordAttempts?: number;
         tooManyPasswordAttempts?: boolean;
+        passwordRequestsCount?: number;
+        passwordRequests?: PasswordAccessRequestItem[];
       };
     }
   | { ok: false; error: "not_found" | "unauthorized" | "rate_limited" };
@@ -899,12 +1189,14 @@ export async function getLinkInfoService(
 
   let failedPasswordAttempts = 0;
   let tooManyPasswordAttempts = false;
+  let passwordRequestsCount = 0;
+  let passwordRequests: PasswordAccessRequestItem[] = [];
   if (row.passwordHash) {
-    const { failedCount, rateLimitedCount } = await countPasswordAttemptsSinceReset(
-      db,
-      input.code,
-    );
+    const { failedCount, rateLimitedCount, requestCount, requests } =
+      await countPasswordAttemptsSinceReset(db, input.code);
     failedPasswordAttempts = failedCount;
+    passwordRequestsCount = requestCount;
+    passwordRequests = requests;
     tooManyPasswordAttempts = rateLimitedCount > 0 || failedCount >= LIMITS.password.limit;
   }
 
@@ -920,7 +1212,10 @@ export async function getLinkInfoService(
       hasPassword: Boolean(row.passwordHash),
       lastClickedAt: toIsoOrNull(row.lastClickedAt),
       failedPasswordAttempts,
+      maxPasswordAttempts: AUTO_DISABLE_PASSWORD_ATTEMPTS,
       tooManyPasswordAttempts,
+      passwordRequestsCount,
+      passwordRequests,
     },
   };
 }

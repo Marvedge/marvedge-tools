@@ -19,7 +19,7 @@ export default function Error({
   }, [error]);
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
+    <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
       <h2 className="text-2xl font-semibold">Something went wrong</h2>
 
       <p className="max-w-md text-sm text-gray-600">
@@ -33,6 +33,6 @@ export default function Error({
       >
         Try again
       </button>
-    </main>
+    </div>
   );
 }

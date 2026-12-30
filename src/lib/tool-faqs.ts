@@ -441,7 +441,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "How does the link expiration feature work?",
-      a: "You can set links to expire automatically after 24 hours, 7 days, 30 days, or on a specific calendar date. Once expired, the link safely disables itself and ceases redirection.",
+      a: "You can set links to expire automatically after 1 hour, 24 hours, 7 days, 30 days, or on a specific calendar date. Once expired, the link safely disables itself and ceases redirection.",
     },
     {
       q: "Can I password-protect sensitive short links?",
@@ -473,7 +473,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "Is there a limit on how many links I can create?",
-      a: "Free creation is unlimited for standard use cases with instant clipboard copy.",
+      a: "Link creation is free with fair-use rate limits (up to 5 links per minute and 10 per hour per IP) to prevent automated abuse.",
     },
   ],
 

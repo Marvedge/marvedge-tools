@@ -83,6 +83,31 @@ describe("public reporting API: POST /api/links/report", () => {
     expect(extractShortCode("/go/my-link?foo=1")).toBe("my-link");
     expect(extractShortCode("https://marvedge.com/go/Test_99")).toBe("Test_99");
     expect(extractShortCode("not a valid url")).toBeNull();
+    expect(extractShortCode("!!!invalid-url-test!!!")).toBeNull();
+    expect(extractShortCode("<script>alert(1)</script>")).toBeNull();
+    expect(extractShortCode("javascript:alert(1)")).toBeNull();
+  });
+
+  it("rejects malformed non-link report targets with 400 invalid_target (B0052)", async () => {
+    const db = createReportMockDb();
+    const deps = {
+      db,
+      publicSiteUrl: "https://marvedge.com",
+      getIdentityFn: () => ({ kind: "ip" as const, hash: "iphash-invalid" }),
+      rateLimitFn: async () => ({ allowed: true, remaining: 4, retryAfter: 0 }),
+    };
+
+    for (const badTarget of ["!!!invalid-url-test!!!", "<script>alert(1)</script>", "not a url"]) {
+      const res = await handlePublicReportPost(
+        makeReportRequest({ target: badTarget, reason: "spam" }),
+        deps,
+      );
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { ok?: boolean; error?: string };
+      expect(body.ok).toBe(false);
+      expect(body.error).toBe("invalid_target");
+    }
+    expect(db._abuseReports).toHaveLength(0);
   });
 
   it("rejects unsupported methods with 405", async () => {

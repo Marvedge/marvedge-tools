@@ -125,11 +125,15 @@ describe("VIDEO_CONFIG & validateVideoFile — Upload Limits & Memory Safeguards
 
 describe("paintAspectFrame — Preview & Export Rendering", () => {
   it("renders blur, pad (solid color bars), and crop modes consistently", () => {
+    const linearGradient = { addColorStop: vi.fn() };
+    const radialGradient = { addColorStop: vi.fn() };
     const ctx = {
       drawImage: vi.fn(),
       fillRect: vi.fn(),
       save: vi.fn(),
       restore: vi.fn(),
+      createLinearGradient: vi.fn(() => linearGradient),
+      createRadialGradient: vi.fn(() => radialGradient),
       filter: "none",
       fillStyle: "#000000",
     } as unknown as CanvasRenderingContext2D;
@@ -146,6 +150,73 @@ describe("paintAspectFrame — Preview & Export Rendering", () => {
     expect(ctx.fillStyle).toBe("#123456");
     expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 1080, 1080);
     expect(ctx.drawImage).toHaveBeenCalledTimes(1);
+
+    vi.clearAllMocks();
+    paintAspectFrame(ctx, vid, 1080, 1080, "gradient", "#000000", {
+      gradient: {
+        colors: ["#FF512F", "#DD2476"],
+        type: "linear",
+        angle: 45,
+      },
+    });
+    expect(ctx.createLinearGradient).toHaveBeenCalledOnce();
+    expect(linearGradient.addColorStop).toHaveBeenNthCalledWith(
+      1,
+      0,
+      "#FF512F",
+    );
+    expect(linearGradient.addColorStop).toHaveBeenNthCalledWith(
+      2,
+      1,
+      "#DD2476",
+    );
+    expect(ctx.fillStyle).toBe(linearGradient);
+
+    vi.clearAllMocks();
+    paintAspectFrame(ctx, vid, 1080, 1080, "gradient", "#000000", {
+      gradient: {
+        colors: ["#FF512F", "#DD2476"],
+        type: "radial",
+        angle: 45,
+      },
+    });
+    expect(ctx.createRadialGradient).toHaveBeenCalledOnce();
+    expect(radialGradient.addColorStop).toHaveBeenCalledTimes(2);
+    expect(ctx.fillStyle).toBe(radialGradient);
+
+    vi.clearAllMocks();
+    paintAspectFrame(ctx, vid, 1080, 1080, "gradient", "#000000", {
+      gradFrom: "#112233",
+      gradTo: "#445566",
+    });
+    expect(ctx.createLinearGradient).toHaveBeenCalledOnce();
+    expect(linearGradient.addColorStop).toHaveBeenNthCalledWith(
+      1,
+      0,
+      "#112233",
+    );
+    expect(linearGradient.addColorStop).toHaveBeenNthCalledWith(
+      2,
+      1,
+      "#445566",
+    );
+
+    vi.clearAllMocks();
+    const bgImage = {
+      complete: true,
+      naturalWidth: 640,
+      naturalHeight: 480,
+    } as HTMLImageElement;
+    paintAspectFrame(ctx, vid, 1080, 1080, "image", "#000000", { bgImage });
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+    expect(ctx.drawImage).toHaveBeenNthCalledWith(
+      1,
+      bgImage,
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+    );
 
     vi.clearAllMocks();
     paintAspectFrame(ctx, vid, 1080, 1350, "crop", "#000000");
@@ -192,8 +263,7 @@ describe("AspectRatio Component — Original UI & Video Lifecycle", () => {
   it("renders the original upload dropzone and sample clip trigger", () => {
     const { container, unmount } = renderComponent(<AspectRatio />);
 
-    expect(container.textContent).toContain("Drop a video to reframe");
-    expect(findButtonByText(container, /Try a sample clip/i)).toBeInTheDocument();
+    expect(container.textContent).toContain("Choose your frame. Make every video fit perfectly.");
 
     unmount();
   });
@@ -250,7 +320,7 @@ describe("AspectRatio Component — Original UI & Video Lifecycle", () => {
     triggerFileInput(input, makeSizedFile("demo.mp4", 5 * 1024 * 1024));
     await flushPromises();
 
-    expect(container.textContent).toContain("Source: 1920×1080");
+    expect(container.textContent).toContain("Source: 1920 × 1080 px");
 
     for (const ratioKey of Object.keys(ASPECT_RATIOS)) {
       const btn = findButtonByText(container, new RegExp(`^${ratioKey}$`));
@@ -260,7 +330,9 @@ describe("AspectRatio Component — Original UI & Video Lifecycle", () => {
       expect(btn.getAttribute("aria-pressed")).toBe("true");
     }
 
-    const select = container.querySelector("select") as HTMLSelectElement;
+    const select = Array.from(container.querySelectorAll("select")).find((s) =>
+      Array.from(s.options).some((o) => o.value === "pad"),
+    ) as HTMLSelectElement;
     act(() => {
       select.value = "pad";
       select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -274,9 +346,9 @@ describe("AspectRatio Component — Original UI & Video Lifecycle", () => {
     expect(container.querySelector('input[aria-label="Bar color"]')).not.toBeInTheDocument();
 
     act(() => {
-      findButtonByText(container, /Choose another video/i).click();
+      findButtonByText(container, /Next Session/i).click();
     });
-    expect(container.textContent).toContain("Drop a video to reframe");
+    expect(container.textContent).toContain("Choose your frame. Make every video fit perfectly.");
     expect(revokeObjectURLSpy).toHaveBeenCalled();
 
     unmount();
