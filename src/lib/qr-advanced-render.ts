@@ -579,9 +579,10 @@ export function drawQr(canvas: HTMLCanvasElement, value: string, o: QrRenderOpti
       ctx.restore();
     }
   }
+  const finderCorner = o.logo && o.corner === "square" ? "rounded" : o.corner;
   const box = (x: number, y: number, s: number) => {
     ctx.beginPath();
-    ctx.roundRect(x, y, s, s, cornerRadii(o.corner, s));
+    ctx.roundRect(x, y, s, s, cornerRadii(finderCorner, s));
     ctx.fill();
   };
   const finder = (r0: number, c0: number) => {
@@ -598,7 +599,7 @@ export function drawQr(canvas: HTMLCanvasElement, value: string, o: QrRenderOpti
       y + cell,
       s - cell * 2,
       s - cell * 2,
-      cornerRadii(o.corner, s - cell * 2),
+      cornerRadii(finderCorner, s - cell * 2),
     );
 
     paintBackgroundPath();

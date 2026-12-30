@@ -404,12 +404,14 @@ export function renderSvgMatrix(value: string, options: QrRenderOptions): SvgMat
   const renderFinder = (row: number, col: number): string => {
     const x = ox + col * cell;
     const y = oy + row * cell;
+    const finderCorner =
+      options.logo && options.corner === "square" ? "rounded" : options.corner;
 
-    const outerPath = svgCornerPath(options.corner, x, y, cell * 7);
+    const outerPath = svgCornerPath(finderCorner, x, y, cell * 7);
 
-    const innerCutout = svgCornerPath(options.corner, x + cell, y + cell, cell * 5);
+    const innerCutout = svgCornerPath(finderCorner, x + cell, y + cell, cell * 5);
 
-    const innerPath = svgCornerPath(options.corner, x + cell * 2, y + cell * 2, cell * 3);
+    const innerPath = svgCornerPath(finderCorner, x + cell * 2, y + cell * 2, cell * 3);
 
     return [
       `<g class="qr-finder">`,
