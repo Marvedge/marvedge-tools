@@ -1,8 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Plus, Trash2 } from "lucide-react";
-import { drawQr, rr, type QrCorner, type QrShape } from "@/lib/qr-render";
+import { drawQr, rr, type QrCorner, type QrShape, type QrRenderOptions } from "@/lib/qr-advanced-render";
+import {
+  createQrLayoutRenderOptions,
+  getQrCollageGeometry,
+  QR_COLLAGE_LIMITS,
+} from "@/lib/qr-layout";
 import { validateQrCapacity, type QrErrorCorrectionLevel } from "@/lib/qr-payload";
 import { Btn, Field, download, inputCls, rangeCls } from "./ui";
 
@@ -30,14 +35,16 @@ export function validateCollageItems(
 }
 
 /** Collage mode: several QR codes sharing the designed dot/corner style, laid out in a grid with printer-style borders. */
-export function QrCollage({ value, fg, bg, shape, corner, logo, level = "Q" }: {
+export function QrCollage({ value, fg, bg, shape, corner, logo, level = "Q", renderOptions, active = true }: {
   value: string; fg: string; bg: string; shape: QrShape; corner: QrCorner; logo: HTMLImageElement | null; level?: QrErrorCorrectionLevel;
+  renderOptions?: QrRenderOptions;
+  active?: boolean;
 }) {
   const idSeqRef = useRef(1);
   const makeId = () => `qr-item-${idSeqRef.current++}`;
 
   const [items, setItems] = useState<Item[]>(() => [
-    { id: "qr-item-init-1", value, caption: "Website", fg },
+    { id: "qr-item-init-1", value, caption: "Designed QR", fg },
     { id: "qr-item-init-2", value: "https://marvedge.com/blog", caption: "Blog", fg: "#0f766e" },
     { id: "qr-item-init-3", value: "mailto:hello@marvedge.com", caption: "Email us", fg: "#be123c" },
     { id: "qr-item-init-4", value: "tel:+10000000000", caption: "Call", fg: "#1e1b4b" },
@@ -51,33 +58,125 @@ export function QrCollage({ value, fg, bg, shape, corner, logo, level = "Q" }: {
   const [radius, setRadius] = useState(24);
   const [title, setTitle] = useState("Scan to connect");
   const [exportError, setExportError] = useState("");
+  const [renderError, setRenderError] = useState("");
+  const [renderedKey, setRenderedKey] = useState("");
   const ref = useRef<HTMLCanvasElement>(null);
   const tmpCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const effectiveLevel: QrErrorCorrectionLevel = logo ? "H" : level;
-  const itemErrors = validateCollageItems(items, effectiveLevel);
+  const design = useMemo<QrRenderOptions>(() => renderOptions ?? {
+    fg,
+    bg,
+    shape,
+    corner,
+    logo,
+    level,
+    size: cell,
+    frame: "none",
+  }, [renderOptions, fg, bg, shape, corner, logo, level, cell]);
+
+  const effectiveLevel: QrErrorCorrectionLevel =
+    design.logo ? "H" : design.level;
+
+  const itemErrors = useMemo(
+    () => validateCollageItems(items, effectiveLevel),
+    [items, effectiveLevel],
+  );
+
   const invalidCount = Object.keys(itemErrors).length;
+
+  const geometryResult = useMemo(
+    () => getQrCollageGeometry({
+      itemCount: items.length,
+      columns: cols,
+      cellSize: cell,
+      gap,
+      borderOn,
+      borderWidth: borderW,
+      hasTitle: !!title,
+    }),
+    [items.length, cols, cell, gap, borderOn, borderW, title],
+  );
+
+  const previewKey = JSON.stringify([
+    items,
+    cols,
+    cell,
+    gap,
+    borderOn,
+    borderW,
+    borderColor,
+    radius,
+    title,
+    {
+      ...design,
+      logo: design.logo?.src ?? null,
+    },
+  ]);
+
+  const canDownload =
+    active &&
+    invalidCount === 0 &&
+    geometryResult.ok &&
+    !renderError &&
+    renderedKey === previewKey;
+
+  const canAddDesignedCode =
+    !!value.trim() &&
+    !validateQrCapacity(value, effectiveLevel);
 
   const update = (id: string, patch: Partial<Item>) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...patch } : x)));
 
   useEffect(() => {
     const c = ref.current;
+
+    setRenderedKey("");
+    setRenderError("");
+    setExportError("");
+
     if (!c) return;
-    const n = Math.max(1, items.length);
-    const cc = Math.min(cols, n);
-    const rows = Math.ceil(n / cc);
-    const pad = borderOn ? borderW + 14 : 10;
-    const capH = 44;
-    const boxW = cell + pad * 2;
-    const boxH = boxW + capH;
-    const outerPad = Math.max(24, gap);
-    const top = title ? 104 : outerPad;
-    const footerH = 54;
-    c.width = cc * boxW + Math.max(0, cc - 1) * gap + outerPad * 2;
-    c.height = top + rows * boxH + Math.max(0, rows - 1) * gap + footerH + 16;
-    const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "#FAF7F0";
-    ctx.fillRect(0, 0, c.width, c.height);
+
+    c.width = 1;
+    c.height = 1;
+
+    if (!active) {
+      if (tmpCanvasRef.current) {
+        tmpCanvasRef.current.width = 1;
+        tmpCanvasRef.current.height = 1;
+        tmpCanvasRef.current = null;
+      }
+
+      return;
+    }
+
+    if (invalidCount > 0 || !geometryResult.ok) return;
+
+    const {
+      columns: cc,
+      padding: pad,
+      boxWidth: boxW,
+      boxHeight: boxH,
+      outerPadding: outerPad,
+      top,
+      width,
+      height,
+    } = geometryResult.geometry;
+
+    try {
+      c.width = width;
+      c.height = height;
+
+      const ctx = c.getContext("2d");
+
+      if (!ctx) {
+        throw new Error("Canvas rendering is unavailable.");
+      }
+
+      ctx.clearRect(0, 0, width, height);
+
+      if (!design.transparent) {
+        ctx.fillStyle = "#FAF7F0";
+        ctx.fillRect(0, 0, width, height);
+      }
 
     if (title) {
       ctx.fillStyle = "#000000";
@@ -97,10 +196,12 @@ export function QrCollage({ value, fg, bg, shape, corner, logo, level = "Q" }: {
       const x = outerPad + (i % cc) * (boxW + gap);
       const y = top + Math.floor(i / cc) * (boxH + gap);
 
-      // Clean white QR card surface
-      ctx.fillStyle = bg;
-      rr(ctx, x, y, boxW, boxW, borderOn ? radius : 16);
-      ctx.fill();
+      // Preserve the card surface unless transparency is selected.
+      if (!design.transparent) {
+        ctx.fillStyle = design.bg;
+        rr(ctx, x, y, boxW, boxW, borderOn ? radius : 16);
+        ctx.fill();
+      }
 
       if (borderOn) {
         ctx.strokeStyle = borderColor;
@@ -114,12 +215,17 @@ export function QrCollage({ value, fg, bg, shape, corner, logo, level = "Q" }: {
         ctx.stroke();
       }
 
-      if (it.value.trim() && !itemErrors[it.id]) {
-        try {
-          drawQr(tmp, it.value, { fg: it.fg, bg, size: cell, level: effectiveLevel, shape, corner, frame: "none", logo });
-          ctx.drawImage(tmp, x + pad, y + pad, cell, cell);
-        } catch { /* handled via itemErrors */ }
-      }
+      const itemOptions = createQrLayoutRenderOptions(design, {
+        mode: "collage",
+        size: cell,
+        foreground: it.fg,
+      });
+
+      drawQr(tmp, it.value, itemOptions);
+
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(tmp, x + pad, y + pad, cell, cell);
+      ctx.imageSmoothingEnabled = true;
 
       if (it.caption) {
         ctx.fillStyle = it.fg;
@@ -147,7 +253,16 @@ export function QrCollage({ value, fg, bg, shape, corner, logo, level = "Q" }: {
     ctx.fillStyle = "#000000";
     ctx.font = "600 13px Inter, -apple-system, sans-serif";
     ctx.fillText("marvedge.com ↗", fx, fy);
-  }, [items, cols, cell, gap, borderOn, borderW, borderColor, radius, title, bg, fg, shape, corner, logo, effectiveLevel, itemErrors]);
+      setRenderedKey(previewKey);
+    } catch {
+      c.width = 1;
+      c.height = 1;
+      setRenderedKey("");
+      setRenderError(
+        "Unable to render the complete collage. Check the QR content and layout settings.",
+      );
+    }
+  }, [active, items, cell, gap, borderOn, borderW, borderColor, radius, title, design, invalidCount, geometryResult, previewKey]);
 
   return (
     <div className="grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
@@ -157,7 +272,7 @@ export function QrCollage({ value, fg, bg, shape, corner, logo, level = "Q" }: {
           {items.map((it) => (
             <div key={it.id} className="grid gap-1.5 rounded-2xl border border-[#D6CCB5] bg-[#FAF7F0] p-3">
               <div className="grid items-center gap-2 sm:grid-cols-[1fr_140px_auto_auto]">
-                <input className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")} value={it.value} onChange={(e) => update(it.id, { value: e.target.value })} placeholder="https://…" aria-label="QR content" />
+                <input className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")} value={it.value} onChange={(e) => update(it.id, { value: e.target.value })} placeholder="https://…" aria-label="QR content" aria-invalid={!!itemErrors[it.id]} />
                 <input className={inputCls.replace("bg-[#FAF7F0]", "bg-[#FFFFFF]")} value={it.caption} onChange={(e) => update(it.id, { caption: e.target.value })} placeholder="Caption" aria-label="Caption" />
                 <input type="color" value={it.fg} onChange={(e) => update(it.id, { fg: e.target.value })} aria-label="Code color" className="h-10 w-12 cursor-pointer rounded-lg border border-[#D6CCB5] bg-[#FFFFFF]" />
                 <button
@@ -176,16 +291,27 @@ export function QrCollage({ value, fg, bg, shape, corner, logo, level = "Q" }: {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => setItems((xs) => [...xs, { id: makeId(), value, caption: "", fg }])}
-              disabled={items.length >= 24}
+              onClick={() => {
+                if (!canAddDesignedCode) return;
+                const id = makeId();
+                setItems((xs) => xs.length >= QR_COLLAGE_LIMITS.maxItems
+                  ? xs
+                  : [...xs, { id, value, caption: "", fg }]);
+              }}
+              disabled={!canAddDesignedCode || items.length >= QR_COLLAGE_LIMITS.maxItems}
               className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-4 py-2 text-xs font-semibold text-[#000000] transition-colors hover:border-[#000000]/40 hover:bg-[#FFFFFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:opacity-50"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />Add my designed code
             </button>
             <button
               type="button"
-              onClick={() => setItems((xs) => [...xs, { id: makeId(), value: "", caption: "", fg }])}
-              disabled={items.length >= 24}
+              onClick={() => {
+                const id = makeId();
+                setItems((xs) => xs.length >= QR_COLLAGE_LIMITS.maxItems
+                  ? xs
+                  : [...xs, { id, value: "", caption: "", fg }]);
+              }}
+              disabled={items.length >= QR_COLLAGE_LIMITS.maxItems}
               className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#D6CCB5] bg-[#FAF7F0] px-4 py-2 text-xs font-semibold text-[#000000] transition-colors hover:border-[#000000]/40 hover:bg-[#FFFFFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7895B2] disabled:opacity-50"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />Add blank
@@ -231,14 +357,66 @@ export function QrCollage({ value, fg, bg, shape, corner, logo, level = "Q" }: {
 
       <div className="grid min-w-0 content-start justify-items-center gap-4 rounded-3xl border border-[#D6CCB5] bg-[#FAF7F0] p-6">
         <h3 className="font-serif text-xl font-normal tracking-tight text-[#000000]">Collage preview</h3>
-        <canvas ref={ref} className="h-auto max-w-full rounded-lg border border-[#D6CCB5] shadow-sm" />
-        <p className="text-center text-xs text-[#4A4740]">Uses the dot and corner style from the Design tab.</p>
+        <canvas
+          ref={ref}
+          hidden={!canDownload}
+          className="h-auto max-w-full rounded-lg border border-[#D6CCB5] shadow-sm"
+          style={design.transparent ? {
+            backgroundColor: "#FFFFFF",
+            backgroundImage: "conic-gradient(#E5E7EB 25%, #FFFFFF 0 50%, #E5E7EB 0 75%, #FFFFFF 0)",
+            backgroundSize: "16px 16px",
+          } : undefined}
+        />
+                <div className="grid w-full gap-2 rounded-xl border border-[#D6CCB5] bg-white p-3 text-xs leading-relaxed text-[#4A4740]">
+          <p className="font-semibold text-black">Inherited QR design</p>
+          <p>
+            Shapes, eye colors, gradients, logo size and quiet zone
+            are inherited from Design mode.
+          </p>
+          <p>
+            Error correction: {effectiveLevel} · Quiet zone: {design.margin ?? 4} modules
+          </p>
+          <p>
+            Individual colors control solid QR modules and captions.
+            Gradient designs share the selected gradient.
+          </p>
+          {design.transparent && (
+            <p>
+              Transparent PNG enabled. Place the collage on a light
+              background for reliable scanning.
+            </p>
+          )}
+          {geometryResult.ok && (
+            <p>
+              Canvas: {geometryResult.geometry.width} × {geometryResult.geometry.height} px
+              · Raw pixel memory: {(geometryResult.geometry.estimatedRgbaBytes / 1048576).toFixed(2)} MiB
+            </p>
+          )}
+          <p>Scan every QR code before sharing the collage.</p>
+        </div>
+
+        {!geometryResult.ok && (
+          <p role="alert" className="text-center text-xs text-red-700">
+            {geometryResult.error}
+          </p>
+        )}
+
+        {renderError && (
+          <p role="alert" className="text-center text-xs text-red-700">
+            {renderError}
+          </p>
+        )}
         <Btn
+          disabled={!canDownload}
           onClick={() => {
-            if (!ref.current) return;
+            if (!canDownload || !ref.current) return;
             setExportError("");
             try {
-              download(ref.current.toDataURL("image/png"), "qr-collage.png");
+              const png = ref.current.toDataURL("image/png");
+              if (!png.startsWith("data:image/png;base64,")) {
+                throw new Error("Collage PNG generation failed.");
+              }
+              download(png, "qr-collage.png");
             } catch {
               setExportError("Could not export collage PNG. Please try again.");
             }

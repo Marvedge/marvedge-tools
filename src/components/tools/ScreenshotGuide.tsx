@@ -262,6 +262,7 @@ export function ScreenshotGuide() {
   const [draggedShotIdx, setDraggedShotIdx] = useState<number | null>(null);
   const [activeDragStep, setActiveDragStep] = useState<number | null>(null);
   const [expandedPropsStep, setExpandedPropsStep] = useState<number | null>(null);
+  const [hexColorDrafts, setHexColorDrafts] = useState<Record<number, string>>({});
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
   const [botToken, setBotToken] = useState("");
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
@@ -1742,7 +1743,14 @@ export function ScreenshotGuide() {
                                       <button
                                         key={cKey}
                                         type="button"
-                                        onClick={() => updateStepAnnotation(idx, { color: cKey })}
+                                        onClick={() => {
+                                          updateStepAnnotation(idx, { color: cKey });
+                                          setHexColorDrafts((prev) => {
+                                            const next = { ...prev };
+                                            delete next[idx];
+                                            return next;
+                                          });
+                                        }}
                                         className={`h-5 w-5 rounded-full ${c.bg} transition-all relative ${
                                           isActive
                                             ? "ring-2 ring-offset-1 ring-[#1A1917] scale-110 shadow-xs"
@@ -1780,12 +1788,73 @@ export function ScreenshotGuide() {
                                       <input
                                         type="color"
                                         value={activeHex}
-                                        onChange={(e) => updateStepAnnotation(idx, { color: e.target.value })}
+                                        onChange={(e) => {
+                                          const hex = e.target.value.toUpperCase();
+                                          updateStepAnnotation(idx, { color: hex });
+                                          setHexColorDrafts((prev) => {
+                                            const next = { ...prev };
+                                            delete next[idx];
+                                            return next;
+                                          });
+                                        }}
                                         className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                                         title="Pick custom color"
                                       />
                                     </div>
                                   </div>
+                                </div>
+                                {/* Manual HEX Color Input */}
+                                <div className="flex items-center gap-1.5">
+                                  <label
+                                    htmlFor={`hotspot-hex-${idx}`}
+                                    className="text-[11px] font-semibold text-[#4A4740]"
+                                  >
+                                    HEX
+                                  </label>
+                                  <input
+                                    id={`hotspot-hex-${idx}`}
+                                    type="text"
+                                    value={hexColorDrafts[idx] ?? activeHex}
+                                    onChange={(e) => {
+                                      const draft = e.target.value;
+
+                                      setHexColorDrafts((prev) => ({
+                                        ...prev,
+                                        [idx]: draft,
+                                      }));
+
+                                      if (/^#[0-9A-Fa-f]{6}$/.test(draft)) {
+                                        updateStepAnnotation(idx, {
+                                          color: draft.toUpperCase(),
+                                        });
+                                      }
+                                    }}
+                                    onBlur={() => {
+                                      const draft = hexColorDrafts[idx];
+
+                                      if (
+                                        draft !== undefined &&
+                                        !/^#[0-9A-Fa-f]{6}$/.test(draft)
+                                      ) {
+                                        setHexColorDrafts((prev) => {
+                                          const next = { ...prev };
+                                          delete next[idx];
+                                          return next;
+                                        });
+                                      }
+                                    }}
+                                    onKeyDown={(e) => e.stopPropagation()}
+                                    placeholder="#FF5733"
+                                    maxLength={7}
+                                    aria-label="Hotspot HEX color"
+                                    aria-invalid={
+                                      hexColorDrafts[idx] !== undefined &&
+                                      !/^#[0-9A-Fa-f]{6}$/.test(
+                                        hexColorDrafts[idx],
+                                      )
+                                    }
+                                    className="w-[90px] rounded-md border border-[#D6CCB5] bg-white px-2 py-1 font-mono text-[11px] text-[#1A1917] focus:border-blue-600 focus:outline-none"
+                                  />
                                 </div>
 
                                 {/* Properties Drawer Toggle */}

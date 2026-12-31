@@ -1,172 +1,163 @@
-# QR Code Generator & Printer
+# QR Code Generator, Printer and Collage
 
 ## 1. Overview
 
-The QR Code Generator & Printer allows users to create customized QR codes for different types of information. Users can customize QR appearance, download QR codes, create printable sheets, and generate QR collages.
+Route: `/qr-code-generator`
 
-**Tool route:** `/qr-code-generator`
+Browser-based QR generation with 24 content categories, advanced customization, four export formats, printable sheets and QR collages.
 
-## 2. Supported QR Code Types
+## 2. Supported Categories
 
-### 2.1 URL
-Creates a QR code that opens a website when scanned.
-
-Steps:
-1. Select URL.
-2. Enter the website address.
-3. Scan the generated QR code to open the website.
-
-### 2.2 Text
-Encodes plain text into a QR code.
-
-Steps:
-1. Select Text.
-2. Enter the required text.
-3. Scan the QR code to read the encoded content.
-
-### 2.3 Wi-Fi
-Creates a QR code containing wireless network details.
-
-Inputs:
-- Network name (SSID)
-- Password
-- Security type: WPA, WEP, or None
-
-Steps:
-1. Select Wi-Fi.
-2. Enter the network name and password.
-3. Select the security type.
-4. Scan the QR code with a compatible device to connect.
-
-Avoid sharing real Wi-Fi passwords during demonstrations.
-
-### 2.4 Email
-Creates a QR code containing an email address, subject, and message.
-
-### 2.5 Phone
-Creates a QR code containing a telephone number. Include the country code when appropriate.
-
-### 2.6 vCard
-Creates a QR code containing contact information:
-- Full name
-- Company
-- Phone
-- Email
-- Website
-
-## 3. Design and Customization
-
-### 3.1 Colors
-Users can customize:
-- QR code foreground color
-- QR code background color
-
-Preset colors and custom color selection are available.
-
-### 3.2 QR Shapes
-Available dot styles:
-- Square
-- Rounded
-- Dots
-- Diamond
-- Star
-- Classy
-- Fluid
-- Bars
-
-### 3.3 Corner Styles
-Available corner styles:
-- Square
-- Rounded
-- Circle
-- Leaf
-
-### 3.4 Frames
-Available frame options:
-- No frame
-- Border
-- Scan-me banner
-- Badge ring
-
-### 3.5 Size
-The QR code size can be adjusted using the slider.
-
-| Property | Value |
+| Category | Content |
 |---|---|
-| Minimum | 128 px |
-| Maximum | 1024 px |
-| Step | 32 px |
-| Default | 512 px |
+| Website | HTTP or HTTPS URL |
+| List of Links | Single URL or public landing page |
+| vCard | Contact information |
+| Business | Contact details or business page |
+| Phone | International phone number |
+| Email | Recipient, subject and message |
+| SMS | Phone number and message |
+| Facebook | Facebook URL |
+| Instagram | Instagram URL |
+| Social Media | Single URL or public landing page |
+| WhatsApp | International number and message |
+| Video | Public video URL |
+| Images | Public image URL |
+| MP3 | Public audio URL |
+| PDF | Public document URL |
+| Menu | Public menu URL |
+| Coupon | Coupon details or URL |
+| Review | Public review URL |
+| Forms | Public form URL |
+| WiFi | Network credentials and security |
+| Location | Latitude and longitude |
+| Event | Calendar event |
+| Apps | Public application URL |
+| Plain Text | Direct text |
 
-### 3.6 Logo
-Users can upload an image logo and place it in the center of the QR code. The error correction level automatically switches to H while a logo is present.
+Category-specific input values are retained during the current session.
 
-### 3.7 Error Correction
-Users can select an error correction level. When a logo is uploaded, the level is locked to H until the logo is removed.
+## 3. Validation
 
-## 4. Export Options
+- Required fields and supported URL protocols.
+- International phone validation using existing country selectors.
+- Email, WiFi, geographic coordinates and event dates.
+- QR encoding capacity and logo file validation.
+- Invalid content and failed renders prevent downloads.
 
-### 4.1 PNG
-1. Generate the QR code.
-2. Customize its design.
-3. Select PNG.
-4. The image downloads as `qr-code.png`.
+Media categories require existing accessible URLs. Multiple clickable links require an existing landing page.
 
-### 4.2 SVG
-1. Generate the QR code.
-2. Use the classic square design.
-3. Keep square corners selected.
-4. Remove any frame and logo.
-5. Select SVG.
+## 4. Customization
 
-The file downloads as `qr-code.svg`.
+- Solid foreground and background colors.
+- Linear and radial gradients with rotation controls.
+- Independent inner and outer finder colors.
+- Eight module shapes and four corner styles.
+- Four frame options.
+- Transparent backgrounds and contrast warnings.
+- Quiet-zone margins from 4 to 16 modules.
+- Logo sizing from 8% to 22%.
+- Error correction levels L, M, Q and H.
+- Automatic H error correction when a logo is present.
+- Live preview and adjustable preview size.
 
-**SVG restriction:** SVG export is available only when the module shape is square, the corner style is square, no frame is applied, and no logo is uploaded. PNG remains available for customized designs.
+## 5. Export Formats
 
-## 5. Printing and QR Collage
+| Format | Description |
+|---|---|
+| PNG | Raster image |
+| SVG | Vector QR artwork with embedded raster logo |
+| JPEG | Opaque raster image |
+| PDF | Raster QR image on a white PDF page |
 
-### Print a Sheet
-The print mode provides options for preparing QR codes for printing, including paper size, orientation, margins, layout, and captions.
+SVG supports advanced customized designs.
 
-### QR Collage
-The collage mode allows users to arrange multiple QR codes in a grid with customization options such as captions, colors, columns, and spacing.
+Resolution presets: 256, 512, 1024, 2048 and 4096 pixels.
 
-## 6. Live Preview
+Final dimensions depend on frames, margins and branding, with a maximum output dimension of 4096 pixels.
 
-The QR preview updates as users change the QR content or design settings. Users can scan the preview using a compatible mobile device to verify the encoded information.
+Branded presentation is the default. Standalone presentation is optional.
 
-## 7. Manual Testing
+Transparency is supported for standalone PNG and SVG. JPEG, PDF and branded exports use opaque backgrounds.
 
-The following test cases should be verified in the target repository:
+Custom filenames and JPEG quality are supported.
 
-| Test Case | Expected Result | Status |
-|---|---|---|
-| URL QR generation and scanning | Opens the encoded website | Pending |
-| Text QR generation and scanning | Displays the encoded text | Pending |
-| Wi-Fi QR generation and scanning | Recognizes the network | Pending |
-| Email QR generation | Encodes email details | Pending |
-| Phone QR generation | Encodes the phone number | Pending |
-| vCard QR generation | Encodes contact information | Pending |
-| Foreground and background colors | Preview reflects selected colors | Pending |
-| Shape and corner customization | Preview reflects selected styles | Pending |
-| Frame customization | Selected frame appears in preview | Pending |
-| Logo upload | Logo appears in the QR code | Pending |
-| Size adjustment | Preview responds to size changes | Pending |
-| PNG export | Downloads a PNG image | Pending |
-| SVG export | Downloads SVG for supported designs | Pending |
-| SVG restriction | Disabled for unsupported designs | Pending |
-| Print mode | Opens the print layout | Pending |
-| QR collage | Creates a multi-code layout | Pending |
+The live preview remains branded even when standalone export is selected.
 
-## 8. Known Limitations
+## 6. Printing
 
-1. SVG export is limited to the classic square design with square corners, no frame, and no logo.
-2. PNG export remains available for customized designs.
-3. Error correction is automatically set to H when a logo is uploaded.
-4. QR codes should be scanned and verified before distributing printed copies.
+Existing paper configuration, layout fitting, density-aware sizing recommendations and branding are preserved.
 
-## 9. Summary
+Print mode inherits applicable advanced QR design settings and uses an opaque background.
 
-The QR Code Generator & Printer supports multiple QR content types, design customization, PNG and SVG downloads, print layouts, and QR collages.
+Invalid content, rendering failures and layouts that do not fit prevent printing.
 
-This documentation describes the functionality identified in the target repository. Manual test statuses should be updated after testing the target application.
+## 7. Collage
+
+- Up to 24 QR items.
+- Individual content, captions and foreground colors.
+- Configurable columns, cell size, spacing and borders.
+- Inherited advanced design settings.
+- PNG export and Marvedge branding.
+- Maximum canvas dimensions of 4096 by 4096 pixels.
+
+Invalid items and oversized layouts prevent export.
+
+Print and collage settings survive mode switching during the current session.
+
+## 8. Architecture
+
+| File | Responsibility |
+|---|---|
+| QrCodeGenerator.tsx | Generator UI and printing |
+| QrContentForm.tsx | Category-specific forms |
+| QrCollage.tsx | Collage rendering |
+| qr-types.ts | Typed content definitions |
+| qr-config.ts | Category configuration |
+| qr-advanced-payload.ts | Payload generation |
+| qr-advanced-render.ts | Canvas rendering |
+| qr-svg.ts | SVG rendering |
+| qr-export.ts | Export generation |
+| qr-advanced-card.ts | Branded composition |
+| qr-layout.ts | Layout and geometry limits |
+| analytics.ts | QR analytics event typing |
+
+Existing shared QR utilities remain available for compatibility.
+
+No new database migration or external hosting dependency is required.
+
+## 9. Verification
+
+Automated tests cover payloads, phone validation, rendering, export formats, QR decoding, branding, layout geometry and lifecycle contracts.
+
+Repository verification commands:
+
+- pnpm typecheck
+- pnpm lint
+- pnpm run test:links
+- pnpm test
+- pnpm build
+
+Manual verification should cover all categories, customization controls, downloads, print layouts, collage, responsive behavior and representative physical-device scans.
+
+## 10. Known Limitations
+
+- No new media hosting or dynamic landing-page service.
+- Public URL availability is not guaranteed.
+- Multiple clickable links require an existing landing page.
+- PDF export contains raster artwork.
+- Transparent QR codes require a suitable background.
+- Dense or highly decorative designs may reduce scan reliability.
+- Large branded exports may reduce artwork size to fit output limits.
+- State is session-local.
+- PDF tests verify generation and parsing, not rendered-page decoding.
+- Collage decoding tests use individual cropped QR regions.
+- Lifecycle source contracts do not replace browser interaction tests.
+
+## 11. Privacy and Usage
+
+QR content can be read by anyone who scans or decodes it.
+
+Avoid distributing sensitive credentials or confidential information without authorization.
+
+Verify final QR codes before printing or distribution.
