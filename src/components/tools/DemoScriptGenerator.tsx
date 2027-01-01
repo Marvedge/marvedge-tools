@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Loader2, RotateCcw, Sparkles } from "lucide-react";
 import { checkAiStatus, runDemoScriptTool } from "@/lib/ai.functions";
 import type { GatewayStatus } from "@/lib/ai/gateway.server";
@@ -66,11 +66,64 @@ const ACT_CARDS: Array<{ key: keyof ParsedDemoScript; badge: string; title: stri
   },
 ];
 
+function renderInlineMarkdown(line: string) {
+  const parts = line.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-[#000000]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+function renderFormattedAct(text: string) {
+  const lines = text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .filter((line, idx) => {
+      if (idx === 0 && /^\s*#{1,4}\s*Act\s*[123]\b/i.test(line)) {
+        return false;
+      }
+      return true;
+    });
+
+  return (
+    <div className="space-y-2 text-sm leading-relaxed text-[#1A1A1A]">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={idx} className="h-1" aria-hidden="true" />;
+        const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+        if (headingMatch?.[1]) {
+          return (
+            <h5 key={idx} className="pt-1 text-sm font-semibold text-[#000000]">
+              {renderInlineMarkdown(headingMatch[1])}
+            </h5>
+          );
+        }
+        return <p key={idx}>{renderInlineMarkdown(line)}</p>;
+      })}
+    </div>
+  );
+}
+
+function CharCount({ current, max }: { current: number; max: number }) {
+  return (
+    <span className="mt-1 block text-right font-mono text-[10px] text-[#78716C]">
+      {current} / {max.toLocaleString()}
+    </span>
+  );
+}
+
 export function DemoScriptGenerator() {
   const [form, setForm] = useState<DemoScriptInput>(INITIAL_FORM);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [script, setScript] = useState<ParsedDemoScript | null>(null);
+  const [generatedProductName, setGeneratedProductName] = useState("");
   const [aiStatus, setAiStatus] = useState<GatewayStatus | null>(null);
   const [botToken, setBotToken] = useState("");
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
@@ -110,6 +163,7 @@ export function DemoScriptGenerator() {
         return;
       }
       setScript({ act1: res.data.act1, act2: res.data.act2, act3: res.data.act3 });
+      setGeneratedProductName(parsed.data.productName);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to generate demo script. Please try again.");
     } finally {
@@ -128,23 +182,23 @@ export function DemoScriptGenerator() {
 
   const handleExportTxt = () => {
     if (!script) return;
-    const text = formatDemoScriptAsText(script, form.productName);
+    const text = formatDemoScriptAsText(script, generatedProductName);
     download(
       new Blob([text], { type: "text/plain;charset=utf-8" }),
-      `${sanitizeExportFilename(form.productName)}.txt`,
+      `${sanitizeExportFilename(generatedProductName)}.txt`,
     );
   };
 
   const handleExportMd = () => {
     if (!script) return;
-    const md = formatDemoScriptAsMarkdown(script, form.productName);
+    const md = formatDemoScriptAsMarkdown(script, generatedProductName);
     download(
       new Blob([md], { type: "text/markdown;charset=utf-8" }),
-      `${sanitizeExportFilename(form.productName)}.md`,
+      `${sanitizeExportFilename(generatedProductName)}.md`,
     );
   };
 
-  const fullScriptText = script ? formatDemoScriptAsText(script, form.productName) : "";
+  const fullScriptText = script ? formatDemoScriptAsText(script, generatedProductName) : "";
 
   return (
     <Panel>
@@ -168,112 +222,163 @@ export function DemoScriptGenerator() {
           </button>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Product name *">
-            <input
-              type="text"
-              required
-              maxLength={DEMO_SCRIPT_LIMITS.productNameMax}
-              value={form.productName}
-              onChange={(e) => updateField("productName", e.target.value)}
-              placeholder="e.g. PulseDesk"
-              className={inputCls}
-            />
-          </Field>
+        <div className="grid min-w-0 gap-4 md:grid-cols-2">
+          <div className="min-w-0">
+            <Field label="Product name *">
+              <input
+                type="text"
+                required
+                maxLength={DEMO_SCRIPT_LIMITS.productNameMax}
+                value={form.productName}
+                onChange={(e) => updateField("productName", e.target.value)}
+                placeholder="e.g. PulseDesk"
+                className={inputCls}
+              />
+            </Field>
+            <CharCount current={form.productName.length} max={DEMO_SCRIPT_LIMITS.productNameMax} />
+          </div>
 
-          <Field label="Target audience">
-            <input
-              type="text"
-              maxLength={DEMO_SCRIPT_LIMITS.targetAudienceMax}
-              value={form.targetAudience ?? ""}
-              onChange={(e) => updateField("targetAudience", e.target.value)}
-              placeholder="e.g. Support leads at growing SaaS teams"
-              className={inputCls}
+          <div className="min-w-0">
+            <Field label="Target audience">
+              <input
+                type="text"
+                maxLength={DEMO_SCRIPT_LIMITS.targetAudienceMax}
+                value={form.targetAudience ?? ""}
+                onChange={(e) => updateField("targetAudience", e.target.value)}
+                placeholder="e.g. Support leads at growing SaaS teams"
+                className={inputCls}
+              />
+            </Field>
+            <CharCount
+              current={(form.targetAudience ?? "").length}
+              max={DEMO_SCRIPT_LIMITS.targetAudienceMax}
             />
-          </Field>
+          </div>
         </div>
 
-        <Field label="Product description">
-          <textarea
-            rows={2}
-            maxLength={DEMO_SCRIPT_LIMITS.productDescriptionMax}
-            value={form.productDescription ?? ""}
-            onChange={(e) => updateField("productDescription", e.target.value)}
-            placeholder="What is the product and what does it do in plain language?"
-            className={inputCls}
+        <div className="min-w-0">
+          <Field label="Product description">
+            <textarea
+              rows={3}
+              maxLength={DEMO_SCRIPT_LIMITS.productDescriptionMax}
+              value={form.productDescription ?? ""}
+              onChange={(e) => updateField("productDescription", e.target.value)}
+              placeholder="What is the product and what does it do in plain language?"
+              className={`${inputCls} min-h-[84px] resize-y`}
+            />
+          </Field>
+          <CharCount
+            current={(form.productDescription ?? "").length}
+            max={DEMO_SCRIPT_LIMITS.productDescriptionMax}
           />
-        </Field>
-
-        <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Problem the product solves">
-            <textarea
-              rows={3}
-              maxLength={DEMO_SCRIPT_LIMITS.problemSolvedMax}
-              value={form.problemSolved ?? ""}
-              onChange={(e) => updateField("problemSolved", e.target.value)}
-              placeholder="What frustration or bottleneck does your audience face today?"
-              className={inputCls}
-            />
-          </Field>
-
-          <Field label="Key features and benefits">
-            <textarea
-              rows={3}
-              maxLength={DEMO_SCRIPT_LIMITS.keyFeaturesMax}
-              value={form.keyFeatures ?? ""}
-              onChange={(e) => updateField("keyFeatures", e.target.value)}
-              placeholder="List the core features to demonstrate and the practical benefit of each."
-              className={inputCls}
-            />
-          </Field>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Unique selling points / differentiators">
-            <textarea
-              rows={2}
-              maxLength={DEMO_SCRIPT_LIMITS.uniqueSellingPointsMax}
-              value={form.uniqueSellingPoints ?? ""}
-              onChange={(e) => updateField("uniqueSellingPoints", e.target.value)}
-              placeholder="What sets this product apart from alternatives?"
-              className={inputCls}
+        <div className="grid min-w-0 gap-4 md:grid-cols-2">
+          <div className="min-w-0">
+            <Field label="Problem the product solves">
+              <textarea
+                rows={3}
+                maxLength={DEMO_SCRIPT_LIMITS.problemSolvedMax}
+                value={form.problemSolved ?? ""}
+                onChange={(e) => updateField("problemSolved", e.target.value)}
+                placeholder="What frustration or bottleneck does your audience face today?"
+                className={`${inputCls} min-h-[88px] resize-y`}
+              />
+            </Field>
+            <CharCount
+              current={(form.problemSolved ?? "").length}
+              max={DEMO_SCRIPT_LIMITS.problemSolvedMax}
             />
-          </Field>
+          </div>
 
-          <Field label="Supporting evidence or examples (optional)">
-            <textarea
-              rows={2}
-              maxLength={DEMO_SCRIPT_LIMITS.supportingEvidenceMax}
-              value={form.supportingEvidence ?? ""}
-              onChange={(e) => updateField("supportingEvidence", e.target.value)}
-              placeholder="Real customer examples, verified benchmarks, or concrete demo scenarios."
-              className={inputCls}
+          <div className="min-w-0">
+            <Field label="Key features and benefits">
+              <textarea
+                rows={3}
+                maxLength={DEMO_SCRIPT_LIMITS.keyFeaturesMax}
+                value={form.keyFeatures ?? ""}
+                onChange={(e) => updateField("keyFeatures", e.target.value)}
+                placeholder="List the core features to demonstrate and the practical benefit of each."
+                className={`${inputCls} min-h-[88px] resize-y`}
+              />
+            </Field>
+            <CharCount
+              current={(form.keyFeatures ?? "").length}
+              max={DEMO_SCRIPT_LIMITS.keyFeaturesMax}
             />
-          </Field>
+          </div>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Desired call to action">
-            <input
-              type="text"
-              maxLength={DEMO_SCRIPT_LIMITS.callToActionMax}
-              value={form.callToAction ?? ""}
-              onChange={(e) => updateField("callToAction", e.target.value)}
-              placeholder="e.g. Book a live walkthrough or start a free trial"
-              className={inputCls}
+        <div className="grid min-w-0 gap-4 md:grid-cols-2">
+          <div className="min-w-0">
+            <Field label="Unique selling points / differentiators">
+              <textarea
+                rows={3}
+                maxLength={DEMO_SCRIPT_LIMITS.uniqueSellingPointsMax}
+                value={form.uniqueSellingPoints ?? ""}
+                onChange={(e) => updateField("uniqueSellingPoints", e.target.value)}
+                placeholder="What sets this product apart from alternatives?"
+                className={`${inputCls} min-h-[84px] resize-y`}
+              />
+            </Field>
+            <CharCount
+              current={(form.uniqueSellingPoints ?? "").length}
+              max={DEMO_SCRIPT_LIMITS.uniqueSellingPointsMax}
             />
-          </Field>
+          </div>
 
-          <Field label="Additional instructions (optional)">
-            <input
-              type="text"
-              maxLength={DEMO_SCRIPT_LIMITS.additionalInstructionsMax}
-              value={form.additionalInstructions ?? ""}
-              onChange={(e) => updateField("additionalInstructions", e.target.value)}
-              placeholder="e.g. 2-minute video pace, warm conversational tone"
-              className={inputCls}
+          <div className="min-w-0">
+            <Field label="Supporting evidence or examples (optional)">
+              <textarea
+                rows={3}
+                maxLength={DEMO_SCRIPT_LIMITS.supportingEvidenceMax}
+                value={form.supportingEvidence ?? ""}
+                onChange={(e) => updateField("supportingEvidence", e.target.value)}
+                placeholder="Real customer examples, verified benchmarks, or concrete demo scenarios."
+                className={`${inputCls} min-h-[84px] resize-y`}
+              />
+            </Field>
+            <CharCount
+              current={(form.supportingEvidence ?? "").length}
+              max={DEMO_SCRIPT_LIMITS.supportingEvidenceMax}
             />
-          </Field>
+          </div>
+        </div>
+
+        <div className="grid min-w-0 gap-4 md:grid-cols-2">
+          <div className="min-w-0">
+            <Field label="Desired call to action">
+              <input
+                type="text"
+                maxLength={DEMO_SCRIPT_LIMITS.callToActionMax}
+                value={form.callToAction ?? ""}
+                onChange={(e) => updateField("callToAction", e.target.value)}
+                placeholder="e.g. Book a live walkthrough or start a free trial"
+                className={inputCls}
+              />
+            </Field>
+            <CharCount
+              current={(form.callToAction ?? "").length}
+              max={DEMO_SCRIPT_LIMITS.callToActionMax}
+            />
+          </div>
+
+          <div className="min-w-0">
+            <Field label="Additional instructions (optional)">
+              <input
+                type="text"
+                maxLength={DEMO_SCRIPT_LIMITS.additionalInstructionsMax}
+                value={form.additionalInstructions ?? ""}
+                onChange={(e) => updateField("additionalInstructions", e.target.value)}
+                placeholder="e.g. 2-minute video pace, warm conversational tone"
+                className={inputCls}
+              />
+            </Field>
+            <CharCount
+              current={(form.additionalInstructions ?? "").length}
+              max={DEMO_SCRIPT_LIMITS.additionalInstructionsMax}
+            />
+          </div>
         </div>
 
         <ErrorNote msg={err} />
@@ -297,6 +402,11 @@ export function DemoScriptGenerator() {
             {busy ? "Generating Script…" : "Generate Script"}
           </Btn>
         </div>
+
+        <p className="text-xs text-[#4A4740]">
+          AI-generated scripts may contain inaccuracies; review all product claims before recording
+          or publishing. Fair-use rate limits apply per session.
+        </p>
       </form>
 
       {script && (
@@ -307,7 +417,8 @@ export function DemoScriptGenerator() {
                 Three-Act Demo Script
               </h3>
               <p className="text-xs text-[#4A4740]">
-                Ready to speak for <span className="font-semibold">{form.productName}</span>
+                Ready to speak for{" "}
+                <span className="font-semibold">{generatedProductName || "your product"}</span>
               </p>
             </div>
 
@@ -338,9 +449,7 @@ export function DemoScriptGenerator() {
                   </div>
                   <CopyBtn text={script[key]} />
                 </div>
-                <div className="whitespace-pre-wrap text-sm leading-relaxed text-[#1A1A1A]">
-                  {script[key]}
-                </div>
+                {renderFormattedAct(script[key])}
               </article>
             ))}
           </div>

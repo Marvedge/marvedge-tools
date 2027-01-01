@@ -4,6 +4,7 @@ import { wrapUntrustedField } from "./prompt-guard";
 export const DEMO_SCRIPT_LIMITS = {
   productNameMin: 2,
   productNameMax: 120,
+  minDetailsLength: 10,
   productDescriptionMax: 2000,
   targetAudienceMax: 500,
   problemSolvedMax: 1500,
@@ -77,16 +78,21 @@ export const demoScriptInputSchema = z
     ),
   })
   .refine(
-    (data) =>
-      Boolean(
-        data.productDescription ||
-          data.problemSolved ||
-          data.keyFeatures ||
-          data.uniqueSellingPoints,
-      ),
+    (data) => {
+      const combined = [
+        data.productDescription,
+        data.problemSolved,
+        data.keyFeatures,
+        data.uniqueSellingPoints,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+      return combined.length >= DEMO_SCRIPT_LIMITS.minDetailsLength;
+    },
     {
       message:
-        "Provide at least a product description, problem solved, key features, or unique selling points so the script uses real product details.",
+        "Provide at least a product description, problem solved, key features, or unique selling points (10+ characters combined) so the script uses real product details.",
     },
   );
 
@@ -129,9 +135,9 @@ export function parseDemoScriptOutput(raw: string): ParsedDemoScript {
     throw new Error("AI service returned an empty demo script.");
   }
 
-  // Primary: exact ---ACT_1--- / ---ACT_2--- / ---ACT_3--- delimiters
+  // Primary: ---ACT_1--- / ---ACT_2--- / ---ACT_3--- delimiters (tolerant of optional spaces)
   const delimiterMatch = normalized.match(
-    /---ACT_1---\s*([\s\S]*?)\s*---ACT_2---\s*([\s\S]*?)\s*---ACT_3---\s*([\s\S]*)$/i,
+    /---+\s*ACT[_\s-]*1\s*---+\s*([\s\S]*?)\s*---+\s*ACT[_\s-]*2\s*---+\s*([\s\S]*?)\s*---+\s*ACT[_\s-]*3\s*---+\s*([\s\S]*)$/i,
   );
   if (delimiterMatch) {
     const act1 = cleanActSection(delimiterMatch[1] ?? "");
@@ -142,14 +148,27 @@ export function parseDemoScriptOutput(raw: string): ParsedDemoScript {
     }
   }
 
-  // Fallback: markdown / heading-based Act 1 / Act 2 / Act 3 markers
+  // Fallback 1: markdown / heading-based Act 1 / Act 2 / Act 3 markers
   const headingMatch = normalized.match(
-    /(?:^|\n)(?:#{1,3}\s*|\*\*)?Act\s*1\b[^\n]*\n([\s\S]*?)(?:\n(?:#{1,3}\s*|\*\*)?Act\s*2\b[^\n]*\n)([\s\S]*?)(?:\n(?:#{1,3}\s*|\*\*)?Act\s*3\b[^\n]*\n)([\s\S]*)$/i,
+    /(?:^|\n)\s*(?:#{1,4}\s*|\*\*)?Act\s*1\b[^\n]*\n([\s\S]*?)(?:\n\s*(?:#{1,4}\s*|\*\*)?Act\s*2\b[^\n]*\n)([\s\S]*?)(?:\n\s*(?:#{1,4}\s*|\*\*)?Act\s*3\b[^\n]*\n)([\s\S]*)$/i,
   );
   if (headingMatch) {
-    const act1 = cleanActSection(`## Act 1: Hook\n${headingMatch[1] ?? ""}`);
-    const act2 = cleanActSection(`## Act 2: Product Walkthrough\n${headingMatch[2] ?? ""}`);
-    const act3 = cleanActSection(`## Act 3: Call to Action\n${headingMatch[3] ?? ""}`);
+    const act1 = cleanActSection(headingMatch[1] ?? "");
+    const act2 = cleanActSection(headingMatch[2] ?? "");
+    const act3 = cleanActSection(headingMatch[3] ?? "");
+    if (act1 && act2 && act3) {
+      return { act1, act2, act3 };
+    }
+  }
+
+  // Fallback 2: labeled Hook / Product Walkthrough / Call to Action headings
+  const labelMatch = normalized.match(
+    /(?:^|\n)\s*(?:#{1,4}\s*|\*\*|\d+[.)]\s*)?(?:The\s+)?Hook\b[^\n]*\n([\s\S]*?)(?:\n\s*(?:#{1,4}\s*|\*\*|\d+[.)]\s*)?(?:Product\s+)?Walkthrough\b[^\n]*\n)([\s\S]*?)(?:\n\s*(?:#{1,4}\s*|\*\*|\d+[.)]\s*)?(?:Call\s+to\s+Action|Closing\s+CTA)\b[^\n]*\n)([\s\S]*)$/i,
+  );
+  if (labelMatch) {
+    const act1 = cleanActSection(labelMatch[1] ?? "");
+    const act2 = cleanActSection(labelMatch[2] ?? "");
+    const act3 = cleanActSection(labelMatch[3] ?? "");
     if (act1 && act2 && act3) {
       return { act1, act2, act3 };
     }
@@ -160,24 +179,40 @@ export function parseDemoScriptOutput(raw: string): ParsedDemoScript {
   );
 }
 
+function stripMarkdownForPlainText(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/\*(.+?)\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/`(.+?)`/g, "$1")
+    .trim();
+}
+
 export function formatDemoScriptAsText(script: ParsedDemoScript, productName: string): string {
-  const title = sanitizeDemoScriptField(productName) || "Product Demo Script";
+  const cleanName = sanitizeDemoScriptField(productName);
+  const title = cleanName ? `${cleanName} — 3-Act Product Demo Script` : "3-Act Product Demo Script";
   return [
-    `${title} — 3-Act Product Demo Script`,
-    "=".repeat(Math.min(60, title.length + 28)),
+    title,
+    "=".repeat(Math.min(60, title.length)),
     "",
-    script.act1,
+    "ACT 1: HOOK",
+    stripMarkdownForPlainText(script.act1).replace(/^Act\s*1\b[^\n]*\n?/i, "").trim(),
     "",
-    script.act2,
+    "ACT 2: PRODUCT WALKTHROUGH",
+    stripMarkdownForPlainText(script.act2).replace(/^Act\s*2\b[^\n]*\n?/i, "").trim(),
     "",
-    script.act3,
+    "ACT 3: CALL TO ACTION",
+    stripMarkdownForPlainText(script.act3).replace(/^Act\s*3\b[^\n]*\n?/i, "").trim(),
   ].join("\n");
 }
 
 export function formatDemoScriptAsMarkdown(script: ParsedDemoScript, productName: string): string {
-  const title = sanitizeDemoScriptField(productName) || "Product Demo Script";
+  const cleanName = sanitizeDemoScriptField(productName);
+  const title = cleanName ? `# ${cleanName} — Product Demo Script` : "# Product Demo Script";
   return [
-    `# ${title} — Product Demo Script`,
+    title,
     "",
     script.act1,
     "",

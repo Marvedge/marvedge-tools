@@ -1277,188 +1277,182 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
   },
 
   "demo-script-generator": {
-    seoTitle: "AI Product Demo Script & Scene Generator | Marvedge",
+    seoTitle: "AI Product Demo Script Generator | Marvedge",
     metaDescription:
-      "Turn product specs and buyer personas into a structured Demo outline, numbered Scenes pairing screen actions with spoken narration, and a Closing CTA.",
+      "Turn your product details into a spoken three-act demo script with Act 1 (Hook), Act 2 (Product Walkthrough), and Act 3 (Call to Action).",
     primaryKeyword: "product demo script generator",
     applicationCategory: "BusinessApplication",
     definitionLead:
-      "Marvedge Demo Script Generator writes structured product demo scripts tailored to B2B buyers and product launches. Enter your product summary, features to highlight, target viewer persona, and length (60 seconds, 2 minutes, or 3 minutes) to get a crisp Demo outline, numbered Scenes mapping on-screen actions to spoken lines, and a Closing CTA.",
-    lastUpdated: "November 2026",
-    lastUpdatedIso: "2026-11-12",
+      "Marvedge Demo Script Generator writes spoken three-act product demo scripts tailored to your audience. Enter your product name, description, problem solved, key features, differentiators, and desired call to action to generate Act 1 (Hook), Act 2 (Product Walkthrough), and Act 3 (Call to Action) using only the details you provide.",
+    lastUpdated: "December 2026",
+    lastUpdatedIso: "2026-12-29",
     capabilities: [
-      "Structured Demo outline block",
-      "Numbered Action + Narration scenes",
-      "60s, 2-min & 3-min pacing presets",
-      "Benefit-driven Closing CTA",
+      "Three-act spoken demo script",
+      "Act 1 Hook, Act 2 Walkthrough, Act 3 CTA",
+      "Copy, .txt, and .md exports",
+      "Sample PulseDesk loader included",
     ],
     howItWorks: {
       heading: "How to write a conversion-focused product demo script",
       intro:
-        "Random unscripted feature clicking puts prospects to sleep. Lock on-screen visuals cleanly to concise spoken benefits before recording.",
+        "Random unscripted feature clicking loses viewer attention. Structure your spoken narrative around three clear acts before recording.",
       steps: [
         {
-          title: "Summarize your product & core buyer workflow",
-          body: "Fill in Product name & what it does and list only the 3 to 5 key workflows buyers care about in Features to show (skip boring login and settings screens).",
+          title: "Enter your product name and real product details",
+          body: "Fill in Product name (required) and provide factual context across Product description, Problem solved, Key features and benefits, and Unique selling points (or click Load Sample Product).",
         },
         {
-          title: "Set Who's watching and pick target spoken Length",
-          body: "Specify buyer persona (e.g. Sales leaders at B2B SaaS companies or DevOps engineers) and choose 60 seconds (homepage teaser), 2 minutes (landing explainer), or 3 minutes (buyer champion share).",
+          title: "Add audience, call to action, and pacing notes",
+          body: "Optionally specify Target audience, Supporting evidence, Desired call to action, and Additional instructions (for example, '2-minute live screen share, warm tone').",
         },
         {
-          title: "Generate scenes, rehearse, and voice or publish",
-          body: "Click Write demo script to inspect your Demo outline, numbered Action + Narration scenes, and Closing CTA, then click Copy to build your visual sequence.",
+          title: "Generate, review, copy, or export your script",
+          body: "Click Generate Script to create your three-act spoken script, copy individual acts or the full script, or export cleanly as `.txt` or `.md`.",
         },
       ],
     },
     environments: {
-      heading: "Built for founder launches, GTM teams, and interactive demos",
+      heading: "Built for founder launches, GTM teams, and live walkthroughs",
       intro:
-        "Pairing explicit visual cue directions with tight spoken lines prevents rambling mid-take.",
+        "A clear three-act arc keeps spoken walkthroughs focused on customer outcomes rather than drifting through settings screens.",
       cards: [
         {
-          title: "60-Second Teaser Scripts",
+          title: "Act 1: Hook",
           steps: [
-            "Opens with the customer's primary workflow challenge.",
-            "Alternates 3 high-impact UI screens tightly within ~140 spoken words.",
-            "Ends on a single unmistakable Closing CTA (`Book a demo`, `Start free`, or `Try it now`).",
+            "Opens with your audience's core frustration in plain spoken language.",
+            "Frames the stakes quickly before introducing UI details.",
+            "Draws strictly from the Problem solved field you provide.",
           ],
         },
         {
-          title: "2-3 Minute Deal Accelerators",
+          title: "Act 2: Product Walkthrough",
           steps: [
-            "Structured around value milestones buyers forward smoothly to economic decision makers.",
-            "On-screen cues tell editors cleanly when to zoom, highlight, or click menus.",
-            "Strict output prompt ensures zero fake URL claims or invented site scrapes.",
+            "Guides listeners through your key features and practical benefits.",
+            "Weaves in unique selling points and any supporting evidence you share.",
+            "Never invents unstated benchmarks, integrations, or URLs.",
           ],
         },
         {
-          title: "Script -> Voice -> Loop/Tour",
+          title: "Act 3: Call to Action",
           steps: [
-            "Copy narration straight into Voiceover Generator to audition studio audio speed.",
-            "Capture real screen scenes matching numbered Scene descriptions cleanly.",
-            "Package product flows as interactive walkthroughs in Marvedge.",
+            "Recaps core value in a tight closing takeaway.",
+            "Closes with the exact next step from Desired call to action.",
+            "Ready to copy straight into Voiceover Generator or a teleprompter.",
           ],
         },
       ],
-      note: "Why leading with buyer outcomes beats showing the login screen. Prospects already know how signup forms and workspace settings look. Listing only high-impact product actions inside 'Features to show' steers your script straight into the core payoff inside the first 10 seconds.",
+      note: "Why leading with real product details matters. Listing concrete workflows in Key features and benefits lets the generator craft persuasive spoken lines without fabricating claims or metrics.",
     },
     specs: {
-      heading: "Script structure and pacing specs",
+      heading: "Script structure and input limits",
       intro:
-        "Every generated script separates spoken voiceover cleanly from visual director notes.",
+        "Every run produces three structured acts with clear per-field character limits and live counters.",
       items: [
         {
-          label: "Duration targets",
-          value: "60s · 2m · 3m",
-          detail: "Matches typical homepage teaser, explainer, and deep-dive walkthrough lengths.",
+          label: "Output structure",
+          value: "3-Act Script",
+          detail: "Act 1 (Hook), Act 2 (Product Walkthrough), and Act 3 (Call to Action).",
         },
         {
-          label: "Script anatomy",
-          value: "Outline + Scenes + CTA",
-          detail: "Clean hierarchy built for editors, voice artists, and product marketers.",
+          label: "Total input budget",
+          value: "12,120 chars",
+          detail: "Spread across 9 guided fields with live character counters.",
         },
         {
-          label: "Scene pairing",
-          value: "Action + Narration",
-          detail: "Every numbered beat explicitly couples UI cursor movement with spoken phrasing.",
+          label: "Required input",
+          value: "Name + 10 chars",
+          detail: "Product name (2+ chars) plus at least 10 chars of real product context.",
+        },
+        {
+          label: "Export formats",
+          value: "Copy · .txt · .md",
+          detail: "Copy any single act, copy the full script, or download plain text or Markdown.",
+        },
+        {
+          label: "Sample loader",
+          value: "Load Sample Product",
+          detail: "Prefills a complete PulseDesk SaaS example so you can test output fast.",
         },
         {
           label: "Factual guard",
-          value: "No URL hallucination",
-          detail:
-            "Relies strictly on features you list; never fabricates details from outside URLs.",
-        },
-        {
-          label: "Max prompt box",
-          value: "40,000 chars",
-          detail:
-            "Handles full product PRDs or positioning briefs if pasted alongside core bullets.",
-        },
-        {
-          label: "State privacy",
-          value: "store: false",
-          detail:
-            "Pre-launch product positioning stays private with storage disabled on API calls.",
+          value: "No fabrication",
+          detail: "Uses only the product details you enter; never invents fake claims or URLs.",
         },
       ],
       callouts: [
         {
-          title: "Timing check: 130 to 150 spoken words per minute",
-          body: "After generating your script, read narration lines aloud once with a stopwatch. Trimming 20% of filler adjectives lets on-screen transitions breathe naturally.",
+          title: "Steer pacing via Additional instructions",
+          body: "Ask for a concise 60-second teaser or a relaxed 2-minute walkthrough directly inside Additional instructions.",
         },
         {
-          title: "Writing clearly for silent & captioned viewing",
-          body: "Even with clear narration, keep on-screen actions obvious visually so muted LinkedIn or landing-page visitors follow the story easily.",
+          title: "Read aloud with a stopwatch",
+          body: "Aim for 130 to 150 spoken words per minute. Regenerate anytime with tighter bullets if the script feels long.",
         },
         {
-          title: "Turn scenes straight into Marvedge hotspots",
-          body: "Each numbered Scene returned by this generator translates cleanly into one clickable tooltip/hotspot step inside an interactive Marvedge demo.",
+          title: "Pair cleanly with Voiceover Generator",
+          body: "Export as plain text or copy an individual act directly into Marvedge Voiceover Generator to preview spoken timing.",
         },
       ],
     },
     compatibility: {
       heading: "Demo formats supported cleanly",
       intro:
-        "Adapt numbered action-and-narration beats across video, live calls, or self-serve product tours.",
+        "Adapt three-act spoken scripts across video, live calls, or self-serve product tours.",
       columns: ["Demo destination", "Supported", "Usage tip"],
       rows: [
         {
           target: "Interactive clickable demos (Marvedge)",
           status: "Yes",
-          detail: "Map every numbered Scene directly into one guided click-through step.",
+          detail: "Use Act 2 beats as spoken narration for each guided click-through step.",
         },
         {
           target: "Product Hunt & launch announcement videos",
           status: "Yes",
-          detail: "Choose 60 seconds + send narration lines straight to Voiceover Generator.",
+          detail: "Set desired pacing in Additional instructions and voice with Voiceover Generator.",
         },
         {
           target: "Asynchronous sales Loom leave-behinds",
           status: "Yes",
-          detail:
-            "Use 2-minute length tailored to specific buyer role (e.g., VP Engineering vs RevOps).",
+          detail: "Tailor Target audience and Problem solved to the buyer role you are sending to.",
         },
         {
           target: "Live AE discovery call scripts",
           status: "Yes",
-          detail:
-            "Keep Demo outline beside Zoom as a guard against drifting into irrelevant menus.",
+          detail: "Keep the three acts visible beside Zoom to stay focused on core value.",
         },
         {
           target: "Automatic crawling of private app URLs",
           status: "No",
-          detail:
-            "Describe your product behavior directly in the input fields.",
+          detail: "Describe your product behavior directly in the input fields.",
         },
       ],
     },
     troubleshooting: {
       heading: "Troubleshooting demo scripts",
-      intro: "Fix vague action beats or overly long word counts rapidly.",
+      intro: "Fix vague wording or validation notices quickly.",
       items: [
         {
-          issue: "On-screen actions look too generic (e.g. 'Show dashboard')",
-          fix: "List real feature names and UI workflows inside 'Features to show' (e.g. 'Drop a video, set 480px width slider, drag start/end trim handles, copy link') for concrete visual direction.",
+          issue: "Walkthrough feels too generic",
+          fix: "List real feature names and UI workflows inside Key features and benefits instead of broad summaries.",
         },
         {
-          issue: "Script felt slightly long for a 60-second sprint",
-          fix: "Verify Length is selected as 60 seconds and trim secondary features out of 'Features to show', since showing 3 workflows clearly beats cramming 8.",
+          issue: "Script feels longer than your target slot",
+          fix: "Note your target pace in Additional instructions (for example, 'Keep under 150 words') and trim secondary features.",
         },
         {
           issue: "Need script tailored to different buyer personas",
-          fix: "Keep Product text untouched and rerun twice changing only 'Who's watching?' (for example: Marketing Directors vs Frontend Engineers).",
+          fix: "Keep Product description unchanged and rerun after updating Target audience and Problem solved.",
         },
         {
-          issue: "Forgot to clear prefilled Marvedge example text",
-          fix: "Click Clear example directly next to the Generate button to reset fields immediately before pasting your own product details.",
+          issue: "Validation asks for more product details",
+          fix: "Enter a Product name (2+ chars) and at least 10 characters across description, problem, features, or selling points.",
         },
       ],
     },
     privacy: {
       heading: "Unlaunched features stay private cleanly",
       paragraphs: [
-        "Inputs travel over HTTPS for one-shot generation with state persistence disabled. Tool never probes private staging links; only details typed explicitly enter the prompt.",
+        "Inputs travel over HTTPS for one-shot generation with state persistence disabled. The tool never probes private staging links; only details typed explicitly enter the prompt.",
         "Adapt, record, voice, and publish finished scripts freely across landing pages and sales teams.",
       ],
     },
