@@ -781,43 +781,43 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
   "demo-script-generator": [
     {
       q: "What is the 3-Act Demo Script structure?",
-      a: "Our framework follows a proven high-conversion narrative arc: 1) The Hook (pinpointing the user's frustrating pain point in the first 5 seconds), 2) The Solution Walkthrough (demonstrating the exact product workflow), and 3) The Conversion CTA (a clear closing next step).",
+      a: "Our framework follows a proven high-conversion narrative arc: Act 1 (Hook, capturing the audience's pain point), Act 2 (Product Walkthrough, demonstrating key features and benefits), and Act 3 (Call to Action, closing with a clear next step).",
     },
     {
       q: "What inputs should I provide to generate a great demo script?",
-      a: "Provide your product name, core value proposition, key feature workflow, and target customer profile (e.g. 'Founders who want to build interactive demos without coding').",
+      a: "Enter your product name plus at least 10 characters across product description, problem solved, key features, or unique selling points. Adding target audience, supporting evidence, and a call to action produces sharper scripts.",
     },
     {
-      q: "Does the script include visual directions and click cues?",
-      a: "Yes. Every line of narration is paired with explicit visual cues (e.g. '[Visual: Zoom into the 9:16 toggle button]' or '[Action: Click Export and highlight timer]').",
+      q: "Does the script include spoken delivery and stage cues?",
+      a: "Yes. The output is written as a spoken three-act demo presentation designed to be read aloud during live screen shares or recorded walkthroughs.",
     },
     {
-      q: "Can I customize the target duration of the demo?",
-      a: "Yes. Choose 60 seconds, 2 minutes, or 3 minutes under Length to control pacing, scene count, and total spoken word count.",
+      q: "Can I steer the target duration or pacing of the demo?",
+      a: "Yes. Use the Additional instructions field to specify your target pace or duration (for example, '2-minute live screen share' or 'concise 60-second overview').",
     },
     {
-      q: "How does the script optimize the opening 5 seconds to prevent viewer bounce?",
-      a: "The AI crafts opening lines that address an urgent, high-friction problem immediately rather than wasting time with generic brand logos or musical intros.",
+      q: "How does the script optimize the opening hook?",
+      a: "Act 1 focuses directly on the real frustration you entered in Problem the product solves rather than generic brand intros.",
     },
     {
       q: "Can I tailor the script for technical developers vs non-technical executives?",
-      a: "Yes. You can select between Technical/Architectural tone (emphasizing APIs, Wasm, and speed) or Executive/Business tone (emphasizing revenue, efficiency, and team output).",
+      a: "Yes. Describe who is watching in Target audience and specify your preferred tone in Additional instructions (for example, technical or warm conversational).",
     },
     {
       q: "Does it output narration lines ready for text-to-speech voiceovers?",
-      a: "Yes. The dialogue is formatted with short, spoken-word sentences that flow naturally when read aloud or pasted into our AI Voiceover Generator.",
+      a: "Yes. The script is formatted in spoken-word sentences that flow naturally when read aloud or pasted into our AI Voiceover Generator.",
     },
     {
-      q: "Can I copy the script or export it to Markdown?",
-      a: "Yes. One-click copy gives you clean, formatted Markdown ready for your video editor, recording software, or teleprompter.",
+      q: "Can I copy the script or export it as text or Markdown?",
+      a: "Yes. Copy any single act or the full script with one click, or export directly as a clean plain text (.txt) or Markdown (.md) file named after your product.",
     },
     {
       q: "How does a structured demo script bridge into the Marvedge platform?",
       a: "Once you have a tight narrative script, Marvedge allows you to turn that script into a live, interactive, click-through screen demo that converts visitors into customers automatically.",
     },
     {
-      q: "Can I generate multiple hook variations to test with prospects?",
-      a: "Yes. Every generation outputs 3 distinct opening hook angles so you can pick the one that resonates best with your audience.",
+      q: "Is there a quick way to test the tool before entering my own product?",
+      a: "Yes. Click Load Sample Product to prefill the PulseDesk example and generate a full three-act demo script right away.",
     },
   ],
 };
