@@ -729,35 +729,35 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
   "product-description-generator": {
     seoTitle: "AI Product Description & Copy Generator | Marvedge",
     metaDescription:
-      "Turn raw product details into benefit-led ecommerce headlines, 80-150 word descriptions, 5 feature bullets, and a 1-sentence hook across 5 brand tones.",
+      "Turn product photos and notes into benefit-led ecommerce headlines, descriptions, and 4 key benefit bullets across 16 writing tones and 9 languages.",
     primaryKeyword: "product description generator",
     applicationCategory: "BusinessApplication",
     definitionLead:
-      "Marvedge Product Description Generator transforms rough SKU specs and materials into clean ecommerce store copy. Enter product name, factual details, ideal buyer, and pick Warm, Luxury, Playful, Technical, or Minimal tone to generate a Headline, 80-150 word Description, 5 feature bullets, and a 1-sentence summary without invented specifications.",
-    lastUpdated: "November 2026",
-    lastUpdatedIso: "2026-11-12",
+      "Marvedge Product Description Generator transforms product photos and rough notes (up to 2,048 characters) into structured ecommerce copy. Choose from 9 languages, 16 writing tones (plus Custom), 12 ideal customer personas (plus Custom), format length, detail level, and 1–3 variants to generate a Headline, Product Story & Overview, and Key Benefits & Features bullets.",
+    lastUpdated: "December 2026",
+    lastUpdatedIso: "2026-12-29",
     capabilities: [
-      "Headline + 80-150w product story",
-      "5 scannable benefit bullets",
-      "1-sentence meta/ad short version",
-      "Strict zero-spec-hallucination guard",
+      "Headline + product story paragraph",
+      "Scannable benefit bullets (4 per variant)",
+      "16 writing tones + custom tone",
+      "1–3 distinct variants & .md export",
     ],
     howItWorks: {
       heading: "How to write grounded, conversion-ready product copy",
       intro:
-        "Most AI copywriters fabricate fake battery hours, waterproof ratings, or materials when sparse specs are given. This prompt forbids inventing unstated numbers.",
+        "Most AI copywriters fabricate fake battery hours, waterproof ratings, or materials when sparse specs are given. This prompt instructs the model to stay grounded in your notes and uploaded image.",
       steps: [
         {
-          title: "Enter Product name and true Key details",
-          body: "List accurate measurements, materials, care directions, and what comes in the box inside Key details & features so every output benefit anchors to truth.",
+          title: "Upload a product photo or enter Description notes",
+          body: "Drop a PNG, JPG, or WebP photo (up to 2 MB) and/or paste factual measurements, materials, and features in the Description field (up to 2,048 characters).",
         },
         {
-          title: "Define your Ideal customer and pick brand Tone",
-          body: "Specify who buys it (e.g. Coffee lovers who like slow mornings or Trail runners in wet winters) and pick Warm, Luxury, Playful, Technical, or Minimal tone.",
+          title: "Pick Language, Writing tone, Ideal customer & Write format",
+          body: "Choose from 9 languages, 16 writing tones (or Custom), 12 ideal customer personas (or Custom Persona), format (1 paragraph, 2 paragraphs, Bullet points, Full Ecommerce Listing, or Social Ad Copy), Concise/Detailed style, and 1–3 variants.",
         },
         {
-          title: "Generate and paste clean store-ready blocks",
-          body: "Click Write description to receive a ready-to-publish Headline, Description, 5 Feature bullets, and 1-sentence Short version ready for Shopify, Amazon, or Webflow.",
+          title: "Generate, copy, or export Markdown",
+          body: "Click Generate Description to receive your structured Headline, Product Story & Overview, and Key Benefits & Features bullets ready to copy or export as `.md`.",
         },
       ],
     },
@@ -769,17 +769,17 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
         {
           title: "Clean PDP Layout Blocks",
           steps: [
-            "Drop the Headline right beside gallery images; use Description as your emotional narrative intro.",
-            "Paste the 5 Feature bullets straight into accordion spec tabs or above-the-fold scannable lists.",
-            "Keep length crisp around 80 to 150 words so mobile shoppers read without fatigue.",
+            "Drop the Headline right beside gallery images; use Product Story & Overview as your narrative intro.",
+            "Paste the Key Benefits & Features bullets straight into accordion spec tabs or scannable lists.",
+            "Toggle Concise or Detailed under Make to tune output length for mobile or desktop PDPs.",
           ],
         },
         {
-          title: "The 1-Sentence Short Version",
+          title: "Multiple Variants & Markdown Export",
           steps: [
-            "Paste the included Short version straight into Shopify SEO meta descriptions or collection cards.",
-            "Double-check tone consistency across luxury cosmetics, B2B hardware, or cozy ceramics.",
-            "Click Clear example anytime to swap in new catalog SKUs rapidly.",
+            "Generate 1, 2, or 3 distinct variants in one run to compare hooks and phrasing side by side.",
+            "Double-check tone consistency across formal, luxury, casual, or persuasive voices.",
+            "Export all generated variants as a clean `.md` file anytime.",
           ],
         },
         {
@@ -800,36 +800,35 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
       items: [
         {
           label: "Output blocks",
-          value: "Headline + 3 sections",
+          value: "Headline + Story + Bullets",
           detail:
-            "Headline, 80-150 word Description, 5 Feature bullets, and 1-sentence Short version.",
+            "Headline, Product Story & Overview paragraph, and 4 Key Benefits & Features bullets per variant.",
         },
         {
           label: "Available tones",
-          value: "5 voice presets",
-          detail: "Warm, Luxury, Playful, Technical, and Minimal storefront tones.",
+          value: "16 presets + Custom",
+          detail: "Formal, Friendly, Casual, Professional, Luxury, Persuasive, Vivid, Academic, and more (custom up to 80 chars).",
         },
         {
-          label: "Spec integrity",
-          value: "Strictly grounded",
-          detail: "Prompt instructs zero invention of unstated measurements, alloys, or claims.",
+          label: "Languages",
+          value: "9 languages",
+          detail: "English, Spanish, French, German, Japanese, Chinese, Italian, Portuguese, and Hindi.",
         },
         {
-          label: "Ideal description",
-          value: "80 - 150 words",
+          label: "Variants per run",
+          value: "1, 2, or 3",
+          detail: "Generate up to 3 distinct variants and export all variants as Markdown (`.md`).",
+        },
+        {
+          label: "Max Description input",
+          value: "2,048 chars",
           detail:
-            "Balanced length built for both mobile PDP scannability and Google index context.",
+            "Plus optional PNG, JPG, or WebP product photo up to 2 MB for AI vision analysis.",
         },
         {
-          label: "Max field size",
-          value: "40,000 chars",
-          detail:
-            "Paste full manufacturer spec sheets or safety PDF text if translating messy data.",
-        },
-        {
-          label: "Storage policy",
-          value: "store: false",
-          detail: "Unlaunched private-label product catalogs stay off remote storage logs.",
+          label: "Format options",
+          value: "5 Write formats",
+          detail: "1 paragraph, 2 paragraphs, Bullet points, Full Ecommerce Listing, or Social Ad Copy.",
         },
       ],
       callouts: [
@@ -886,19 +885,19 @@ export const aiToolSeo: Record<string, ToolSeoData> = {
       items: [
         {
           issue: "Bullets feel shorter or thinner than hoped",
-          fix: "Feed at least 4 to 6 concrete specs, use cases, materials, or size details into Key details & features. Because the tool refuses to invent fake specifications, richer inputs yield sharper bullets.",
+          fix: "Feed at least 4 to 6 concrete specs, use cases, materials, or size details into Description (or upload a clear product photo). Because the tool refuses to invent fake specifications, richer inputs yield sharper bullets.",
         },
         {
           issue: "Description included phrasing too casual for B2B",
-          fix: "Change Tone dropdown from Warm/Playful to Technical or Minimal and click Write description again.",
+          fix: "Change Writing tone to Formal, Professional, or Direct and click Generate Description again.",
         },
         {
           issue: "Store platform has medical or regulatory rules",
           fix: "Review generated Headline and bullets against FDA, FTC, or marketplace compliance claims before publishing live.",
         },
         {
-          issue: "Write description button stays grayed out",
-          fix: "Check that text fields contain at least 3 meaningful characters after clicking Clear example.",
+          issue: "Validation error asks for more details",
+          fix: "Enter at least 5 characters in the Description field or upload a PNG, JPG, or WebP product photo (up to 2 MB).",
         },
       ],
     },
