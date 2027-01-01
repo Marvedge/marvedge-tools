@@ -668,7 +668,7 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "What tone variants can I generate?",
-      a: "Choose from 16 built-in tones including Formal, Friendly, Casual, Professional, Confident, Vivid, Luxury, Direct, and Persuasive — or enter a Custom tone (up to 80 characters).",
+      a: "Choose from 16 built-in tones including Formal, Friendly, Casual, Professional, Confident, Vivid, Luxury, Direct, and Persuasive, or enter a Custom tone (up to 80 characters).",
     },
     {
       q: "Does it generate scannable bullet points for shoppers?",
