@@ -16,6 +16,7 @@ import { checkAiStatus, runProductDescriptionTool } from "@/lib/ai.functions";
 import type { GatewayStatus } from "@/lib/ai/gateway.server";
 import { AiStatusBanner, TurnstileWidget, formatGatewayError, isTurnstileMisconfigured } from "./AiGatewayUi";
 import {
+  PRODUCT_DESC_LIMITS,
   formatAllVariantsAsMarkdown,
   formatVariantAsText,
   productDescriptionInputSchema,
@@ -145,7 +146,7 @@ export function ProductDescriptionGenerator() {
       .catch(() => setAiStatus(null));
   }, []);
 
-  // Close dropdowns when clicking outside
+  // Close dropdowns when clicking outside or pressing Escape
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (langRef.current && !langRef.current.contains(e.target as Node)) setIsLangOpen(false);
@@ -153,8 +154,20 @@ export function ProductDescriptionGenerator() {
       if (customerRef.current && !customerRef.current.contains(e.target as Node)) setIsCustomerOpen(false);
       if (writeRef.current && !writeRef.current.contains(e.target as Node)) setIsWriteOpen(false);
     }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setIsLangOpen(false);
+        setIsToneOpen(false);
+        setIsCustomerOpen(false);
+        setIsWriteOpen(false);
+      }
+    }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, []);
 
   // Toast timer
@@ -169,14 +182,19 @@ export function ProductDescriptionGenerator() {
   const handleFileUpload = (file: File) => {
     const supportedTypes = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp"]);
     if (!supportedTypes.has(file.type.toLowerCase())) {
-      showToast("Please upload a valid image (PNG, JPG, or WebP).");
+      const msg = "Please upload a valid image (PNG, JPG, or WebP).";
+      setErrMsg(msg);
+      showToast(msg);
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      showToast("Image size must be 2MB or under for AI vision analysis.");
+      const msg = "Image size must be 2MB or under for AI vision analysis.";
+      setErrMsg(msg);
+      showToast(msg);
       return;
     }
 
+    setErrMsg(null);
     const reader = new FileReader();
     reader.onload = (e) => {
       const dataUrl = e.target?.result as string;
@@ -313,6 +331,7 @@ export function ProductDescriptionGenerator() {
         onChange={(e) => {
           const file = e.target.files?.[0];
           if (file) handleFileUpload(file);
+          e.target.value = "";
         }}
       />
 
@@ -322,9 +341,9 @@ export function ProductDescriptionGenerator() {
           <Sparkles className="h-3.5 w-3.5 text-[#F97316]" />
           AI PRODUCT DESCRIPTION GENERATOR
         </div>
-        <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight text-[#000000] font-serif mb-2">
+        <h2 className="text-3xl md:text-4xl font-extrabold tracking-tight text-[#000000] font-serif mb-2">
           Turn product photos and specs into high-converting copy.
-        </h1>
+        </h2>
         <p className="text-sm md:text-base text-[#4A4740] max-w-xl mx-auto">
           Upload an image, set your tone, and generate benefit-driven descriptions that hook shoppers and drive conversions.
         </p>
@@ -467,7 +486,13 @@ export function ProductDescriptionGenerator() {
                     rows={4}
                     value={descriptionInput}
                     maxLength={2048}
-                    onChange={(e) => setDescriptionInput(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setDescriptionInput(next);
+                      if (errMsg && next.trim().length >= PRODUCT_DESC_LIMITS.notesMin) {
+                        setErrMsg(null);
+                      }
+                    }}
                     placeholder="Type or paste your text here"
                     className="w-full resize-none rounded-xl bg-transparent p-3 text-xs md:text-sm text-[#1A1917] placeholder:text-[#9E988D] focus:outline-none"
                   />
@@ -489,11 +514,11 @@ export function ProductDescriptionGenerator() {
                       setIsToneOpen(!isToneOpen);
                       setIsCustomerOpen(false);
                     }}
-                    className="flex items-center gap-2 rounded-xl border border-[#D6CCB5] bg-white px-3 py-2 text-xs font-bold text-[#1A1917] hover:border-[#000000] transition shadow-sm"
+                    className="flex max-w-[220px] items-center gap-2 rounded-xl border border-[#D6CCB5] bg-white px-3 py-2 text-xs font-bold text-[#1A1917] hover:border-[#000000] transition shadow-sm"
                   >
-                    <span className="text-base">{selectedTone.icon}</span>
-                    <span>{selectedTone.label}</span>
-                    <ChevronDown className="h-3.5 w-3.5 text-[#78716C]" />
+                    <span className="shrink-0 text-base">{selectedTone.icon}</span>
+                    <span className="truncate">{selectedTone.label}</span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#78716C]" />
                   </button>
                   <span className="block mt-1 text-[11px] text-[#78716C]">Writing tone</span>
 
@@ -537,11 +562,12 @@ export function ProductDescriptionGenerator() {
                           <input
                             type="text"
                             autoFocus
+                            maxLength={PRODUCT_DESC_LIMITS.toneMax}
                             value={customToneText}
-                            onChange={(e) => setCustomToneText(e.target.value)}
+                            onChange={(e) => setCustomToneText(e.target.value.slice(0, PRODUCT_DESC_LIMITS.toneMax))}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" && customToneText.trim()) {
-                                setSelectedTone({ id: "custom", label: customToneText.trim(), icon: "🧠" });
+                                setSelectedTone({ id: "custom", label: customToneText.trim().slice(0, PRODUCT_DESC_LIMITS.toneMax), icon: "🧠" });
                                 setIsToneOpen(false);
                                 setIsCustomMode(false);
                               }
@@ -554,7 +580,7 @@ export function ProductDescriptionGenerator() {
                             disabled={!customToneText.trim()}
                             onClick={() => {
                               if (customToneText.trim()) {
-                                setSelectedTone({ id: "custom", label: customToneText.trim(), icon: "🧠" });
+                                setSelectedTone({ id: "custom", label: customToneText.trim().slice(0, PRODUCT_DESC_LIMITS.toneMax), icon: "🧠" });
                                 setIsToneOpen(false);
                                 setIsCustomMode(false);
                               }
@@ -595,11 +621,11 @@ export function ProductDescriptionGenerator() {
                       setIsCustomerOpen(!isCustomerOpen);
                       setIsToneOpen(false);
                     }}
-                    className="flex items-center gap-2 rounded-xl border border-[#D6CCB5] bg-white px-3 py-2 text-xs font-bold text-[#1A1917] hover:border-[#000000] transition shadow-sm"
+                    className="flex max-w-[240px] items-center gap-2 rounded-xl border border-[#D6CCB5] bg-white px-3 py-2 text-xs font-bold text-[#1A1917] hover:border-[#000000] transition shadow-sm"
                   >
-                    <span className="text-base">{selectedCustomer.icon}</span>
-                    <span>{selectedCustomer.label}</span>
-                    <ChevronDown className="h-3.5 w-3.5 text-[#78716C]" />
+                    <span className="shrink-0 text-base">{selectedCustomer.icon}</span>
+                    <span className="truncate">{selectedCustomer.label}</span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#78716C]" />
                   </button>
                   <span className="block mt-1 text-[11px] text-[#78716C]">Ideal customer</span>
 
@@ -643,11 +669,12 @@ export function ProductDescriptionGenerator() {
                           <input
                             type="text"
                             autoFocus
+                            maxLength={PRODUCT_DESC_LIMITS.audienceMax}
                             value={customCustomerText}
-                            onChange={(e) => setCustomCustomerText(e.target.value)}
+                            onChange={(e) => setCustomCustomerText(e.target.value.slice(0, PRODUCT_DESC_LIMITS.audienceMax))}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" && customCustomerText.trim()) {
-                                setSelectedCustomer({ id: "custom", label: customCustomerText.trim(), icon: "🧠" });
+                                setSelectedCustomer({ id: "custom", label: customCustomerText.trim().slice(0, PRODUCT_DESC_LIMITS.audienceMax), icon: "🧠" });
                                 setIsCustomerOpen(false);
                                 setIsCustomCustomerMode(false);
                               }
@@ -660,7 +687,7 @@ export function ProductDescriptionGenerator() {
                             disabled={!customCustomerText.trim()}
                             onClick={() => {
                               if (customCustomerText.trim()) {
-                                setSelectedCustomer({ id: "custom", label: customCustomerText.trim(), icon: "🧠" });
+                                setSelectedCustomer({ id: "custom", label: customCustomerText.trim().slice(0, PRODUCT_DESC_LIMITS.audienceMax), icon: "🧠" });
                                 setIsCustomerOpen(false);
                                 setIsCustomCustomerMode(false);
                               }
@@ -727,7 +754,13 @@ export function ProductDescriptionGenerator() {
               </label>
               <button
                 type="button"
-                onClick={() => setIsWriteOpen(!isWriteOpen)}
+                aria-expanded={isWriteOpen}
+                onClick={() => {
+                  setIsWriteOpen((open) => !open);
+                  setIsLangOpen(false);
+                  setIsToneOpen(false);
+                  setIsCustomerOpen(false);
+                }}
                 className="w-full flex items-center justify-between rounded-xl border border-[#D6CCB5] bg-white px-3.5 py-2.5 text-xs md:text-sm font-semibold text-[#1A1917] hover:border-[#000000] transition shadow-sm"
               >
                 <span>{writeLength}</span>
@@ -843,8 +876,12 @@ export function ProductDescriptionGenerator() {
       </div>
 
       {/* AI Config Notice & Validation/API Errors */}
-      <div className="mt-6">
+      <div className="mt-6 space-y-2">
         <AiStatusBanner status={aiStatus} />
+        <p className="text-center text-xs text-[#4A4740]">
+          AI-generated copy may contain inaccuracies — always review specs and claims before
+          publishing. Fair-use rate limits apply per session.
+        </p>
       </div>
 
       {errMsg && (

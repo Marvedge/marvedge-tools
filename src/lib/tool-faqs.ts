@@ -656,35 +656,35 @@ export const toolFaqs: Record<string, ToolFaq[]> = {
     },
     {
       q: "What inputs should I provide for best results?",
-      a: "Provide your product name, core specifications, target audience persona, and primary customer pain point. The AI synthesizes these into compelling benefit-led narratives.",
+      a: "Upload a product photo (PNG, JPG, or WebP up to 2 MB) and/or enter factual materials, dimensions, and key benefits in the Description field (up to 2,048 characters), then pick your Writing tone and Ideal customer.",
     },
     {
-      q: "Can I use this for Shopify, Amazon listings, or SaaS landing pages?",
-      a: "Yes. It includes presets optimized for Shopify product pages, Amazon bullet listings (highlighting key features), and SaaS feature cards.",
+      q: "Can I format copy for different channels like ecommerce listings or social ads?",
+      a: "Yes. Use the Write dropdown to pick 1 paragraph, 2 paragraphs, Bullet points, Full Ecommerce Listing, or Social Ad Copy.",
     },
     {
       q: "Does it incorporate SEO keywords naturally?",
-      a: "Yes. Include key product terms inside your Key details input, and the generator weaves them naturally into the headline, description, and feature bullets without stuffing.",
+      a: "Yes. Include key product terms inside your Description notes, and the generator weaves them naturally into the headline, overview, and benefit bullets without stuffing.",
     },
     {
       q: "What tone variants can I generate?",
-      a: "You can toggle between Minimalist/Apple-style (restrained and confident), Luxury/Premium (sensory and refined), Technical/B2B (specifications and ROI-focused), or Bold/Playful.",
+      a: "Choose from 16 built-in tones including Formal, Friendly, Casual, Professional, Confident, Vivid, Luxury, Direct, and Persuasive — or enter a Custom tone (up to 80 characters).",
     },
     {
       q: "Does it generate scannable bullet points for shoppers?",
-      a: "Yes. It generates a high-impact editorial paragraph followed by 4–6 skimmable feature-benefit bullets designed for fast mobile shoppers.",
+      a: "Yes. Each generated variant includes a headline, overview paragraph, and skimmable Key Benefits & Features bullets (4 in the sample layout).",
     },
     {
       q: "Can I generate descriptions for physical goods as well as digital software?",
       a: "Yes. It handles physical hardware, consumer goods, digital subscriptions, SaaS tools, and digital downloads equally well.",
     },
     {
-      q: "Does it craft high-converting Call-to-Action (CTA) buttons?",
-      a: "Yes. Each description includes suggested high-urgency conversion button copy tailored to the product tier.",
+      q: "Can I compare multiple variations and export them?",
+      a: "Yes. Generate 1, 2, or 3 variants in one run, copy individual sections or the full listing, and export all variants as a Markdown (`.md`) file.",
     },
     {
       q: "Can I generate descriptions in multiple languages?",
-      a: "Yes. Native localized product copy is supported across 30+ international languages.",
+      a: "Yes. Choose from 9 languages: English, Spanish, French, German, Japanese, Chinese, Italian, Portuguese, and Hindi.",
     },
     {
       q: "How does benefit-led copy increase conversion rates?",
